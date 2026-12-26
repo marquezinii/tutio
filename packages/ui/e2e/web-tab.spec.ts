@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { EPISODES, pause, playSeries, position, watch, webVersion } from "./web";
+import { EPISODES, pause, playSeries, position, tell, watch, webVersion } from "./web";
 
 // The web version's tab (src/lib/web.svelte.ts, apps/web/worker.js): one tab at a time has the
 // database, a tab takes it over from another, and what happens when it doesn't open.
@@ -175,6 +175,129 @@ test.describe("in the browser's own language", () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "O Tutio não conseguiu abrir" })).toBeVisible();
   });
+});
+
+// Tapped in a browser, a link that opens a site: the test only wants to know which.
+const opened = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { opened: string[] };
+    w.opened = [];
+    window.open = (url) => (w.opened.push(String(url)), null);
+  });
+
+test("an add-on that needs setting up says so and opens the page where that is done", async ({ context, page }) => {
+  const core = await webVersion(context);
+  core.answers.addon_install = () => {
+    throw "addon_needs_setup";
+  };
+  await page.goto("/addons");
+  await opened(page);
+  await page.getByLabel("Add-on address").fill("addon.example/manifest.json");
+  await page.getByRole("button", { name: "Install", exact: true }).first().click();
+  await expect(page.getByRole("alert")).toHaveText(/has to be set up first/);
+  // What was typed stays, and so does the way to the add-on's page.
+  await expect(page.getByLabel("Add-on address")).toHaveValue("addon.example/manifest.json");
+  await page.getByRole("button", { name: "Configure" }).click();
+  expect(await page.evaluate(() => (window as unknown as { opened: string[] }).opened)).toEqual(["https://addon.example/configure"]);
+});
+
+const installed = (id: string, name: string) => ({
+  transportUrl: `https://${id}.example/manifest.json`,
+  enabled: true,
+  manifest: { id, name, version: "1", description: null, logo: null, types: ["movie"], catalogs: [], resources: [], idPrefixes: null, behaviorHints: { configurable: false, configurationRequired: false, adult: false, p2p: false } },
+});
+
+// The ones Tutio installs by itself on the first launch (R-ADD-1) arrive while the page is open.
+test("the Add-ons page shows what arrives by itself, and keeps an order still being saved", async ({ context, page }) => {
+  const core = await webVersion(context);
+  await page.goto("/addons");
+  await expect(page.getByText("No add-ons yet.")).toBeVisible();
+  core.answers.addons_list = [installed("one", "One"), installed("two", "Two")];
+  await tell(page, "addons-changed");
+  const names = page.locator("li .name");
+  await expect(names).toHaveText([/^One/, /^Two/]);
+  await expect(page.getByText("No add-ons yet.")).toHaveCount(0);
+
+  // Another change comes in while the new order is on its way to the database.
+  let saved = () => {};
+  core.answers.addons_reorder = () => new Promise<void>((r) => (saved = r));
+  await page.getByRole("button", { name: "Move Two up" }).click();
+  await expect(names).toHaveText([/^Two/, /^One/]);
+  const from = core.asked.length;
+  await tell(page, "addons-changed");
+  await expect.poll(() => core.asked.slice(from).map((a) => a.cmd)).toContain("addons_list");
+  await page.waitForTimeout(300);
+  await expect(names).toHaveText([/^Two/, /^One/]);
+  core.answers.addons_list = [installed("two", "Two"), installed("one", "One"), installed("three", "Three")];
+  saved();
+  await expect(names).toHaveText([/^Two/, /^One/, /^Three/]);
+});
+
+// A touch screen shows no tooltip: the words asking for the second tap are on the page (R-ADD-5).
+test("removing an add-on says that a second press removes it", async ({ context, page }) => {
+  const core = await webVersion(context);
+  core.answers.addons_list = [installed("one", "One")];
+  await page.goto("/addons");
+  await page.getByRole("button", { name: "Remove One" }).click();
+  await expect(page.getByText("Press again to remove One")).toBeVisible();
+  expect(core.asked.map((a) => a.cmd)).not.toContain("addon_remove");
+  await page.getByRole("button", { name: "Press again to remove One" }).click();
+  await expect.poll(() => core.asked.map((a) => a.cmd)).toContain("addon_remove");
+  await expect(page.getByText("Press again to remove One")).toHaveCount(0);
+});
+
+// R-SET-3: what a restore says stays to be read, and names what the family lock kept out.
+test("a restore says it is running, then what it brought and what stayed out", async ({ context, page }) => {
+  const core = await webVersion(context);
+  let done = () => {};
+  const restored = new Promise<void>((r) => (done = r));
+  core.answers.backup_import = async () => {
+    await restored;
+    return { profiles: [{ name: "Felipe", library: 1, progress: 0, watched: 0, lists: 0, listsLeftOut: 0 }], addonsAdded: 0, addonsFailed: [], addonsLocked: 3 };
+  };
+  await page.goto("/settings");
+  const data = page.locator("#dados");
+  const file = (text: string) => ({ name: "backup.json", mimeType: "application/json", buffer: Buffer.from(text) });
+  await data.locator('input[type="file"]').setInputFiles(file("{}"));
+  await expect(data.getByText("Restoring…")).toBeVisible();
+  done();
+  const said = data.getByRole("status");
+  await expect(said).toHaveText("Backup restored: 1 profile, 0 add-ons. 3 add-ons were left out: only the main profile can change add-ons.");
+  await expect(data.getByText("Restoring…")).toHaveCount(0);
+
+  core.answers.backup_import = () => {
+    throw "backup_wrong_format";
+  };
+  await data.locator('input[type="file"]').setInputFiles(file("{}"));
+  await expect(said).toHaveText("This file isn't a Tutio backup.");
+  // A passing note is gone after 3 seconds: too short for a sentence, and for a folder's path.
+  await page.waitForTimeout(3500);
+  await expect(said).toHaveText("This file isn't a Tutio backup.");
+});
+
+// Nuvio is read from a folder on the computer, which a page can't open (J-1).
+test("importing in a browser is from Stremio alone", async ({ context, page }) => {
+  const core = await webVersion(context);
+  core.answers.import_origins = { nuvio: null };
+  await page.goto("/settings");
+  await page.getByRole("link", { name: "Import from Stremio", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Sign in with your Stremio account" })).toBeVisible();
+  await expect(page.getByText("Nuvio")).toHaveCount(0);
+});
+
+// What the account says of itself is a whole sentence here: beside the button, on a phone, it was
+// a column of single words with the button over it.
+test("on a phone an account whose sign-in expired says so in lines that can be read", async ({ context, page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const core = await webVersion(context);
+  core.answers.sync_status = { available: true, email: "ana@example.com", lastSync: 1, error: null, needsSignIn: true };
+  await page.goto("/settings");
+  const account = page.locator("#sync .account");
+  await expect(account.getByText("This device's sign-in has expired")).toBeVisible();
+  const said = (await account.locator(".who").boundingBox())!;
+  const now = (await account.getByRole("button", { name: "Sync now" }).boundingBox())!;
+  expect(said.width).toBeGreaterThan(180);
+  expect(now.y).toBeGreaterThanOrEqual(said.y + said.height);
 });
 
 // The browser keeps no safety backup (R-SYNC-14): the warning says so, and how to make one.

@@ -107,12 +107,27 @@ describe("home rows", () => {
     ]);
   });
 
-  test("a_row_needs_its_list_among_the_browsable_ones_and_its_genre_or_year_in_it", () => {
-    // No list of years for series, and the movies' one doesn't have this year.
-    const known = discover.filter((c) => c.id !== "year" || c.type === "movie");
-    const rows = buildRows(board, known, { ...PLAIN, showReleases: true }, "2027");
+  test("a_row_needs_its_list_among_the_browsable_ones_and_its_genre_in_it", () => {
+    // No list of years for series, and the movies' one names no year.
+    const known = discover.filter((c) => c.id !== "year").concat(browsable(movieYear, ["Action", "Classics"], true));
+    const rows = buildRows(board, known, { ...PLAIN, showReleases: true }, "2026");
     expect(titles(rows)).toEqual(["Popular movies", "Popular series", "Top rated movies", "Top rated series"]);
     expect(buildRows(board, [], ALL, "2026")).toEqual([]);
+  });
+
+  test("new_is_the_newest_year_each_list_offers_and_never_a_later_one", () => {
+    const years = (movies: string[], series: string[]) => {
+      const known = [browsable(movieYear, movies, true), browsable(seriesYear, series, true)];
+      return buildRows([movieYear, seriesYear], known, { ...PLAIN, showReleases: true }, "2027").map((r) => [r.key, r.genre, r.title, r.more]);
+    };
+    const link = (type: string, year: string) => `/discover?type=${type}&catalog=${encodeURIComponent(`${CINEMETA}|year`)}&genre=${year}`;
+    // On January 1st the lists may still end in the year before: the row stays, and says which.
+    expect(years(["2026", "2025"], ["2025", "2026", "2024"])).toEqual([
+      ["movie|year|2026", "2026", "New movies of 2026", link("movie", "2026")],
+      ["series|year|2026", "2026", "New series of 2026", link("series", "2026")],
+    ]);
+    // Announced titles of the years to come aren't what came out.
+    expect(years(["2028", "2027", "2026"], ["2028"])).toEqual([["movie|year|2027", "2027", "New movies of 2027", link("movie", "2027")]]);
   });
 
   test("other_addons_keep_their_rows_in_addon_order_around_cinemetas", () => {

@@ -105,7 +105,7 @@ impl EpisodeTags {
 
 /// Everything an add-on wrote about a stream, lower-cased, each field on its own line.
 pub(super) fn label(s: &Stream) -> String {
-    [
+    let text = [
         s.name.as_deref(),
         s.title.as_deref(),
         s.description.as_deref(),
@@ -115,7 +115,77 @@ pub(super) fn label(s: &Stream) -> String {
     .flatten()
     .collect::<Vec<_>>()
     .join(" \n ")
-    .to_lowercase()
+    .to_lowercase();
+    without_age(text)
+}
+
+/// The label without a release's age ("📅 3d", "age: 23h"), which would read as a 3D film.
+fn without_age(mut text: String) -> String {
+    for mark in ["📅", "age:"] {
+        let mut from = 0;
+        while let Some(at) = text[from..].find(mark).map(|i| from + i + mark.len()) {
+            let rest = text[at..].trim_start_matches([' ', '\u{fe0f}']);
+            let start = text.len() - rest.len();
+            let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            if digits > 0 && rest[digits..].starts_with(['d', 'h']) {
+                text.replace_range(start..start + digits + 1, "");
+            }
+            from = at;
+        }
+    }
+    text
+}
+
+/// What the label says of the sound: without the parts that list subtitles ("📝 🇧🇷 / 🇪🇸",
+/// "Legendas: Português", "SUB ITA"), up to where the sound is named again on the same line.
+pub(super) fn sound_of(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let marks = [
+            "📝",
+            "subs /",
+            "subs:",
+            "subtitles:",
+            "legenda:",
+            "legendas:",
+        ];
+        let mut line = line.to_owned();
+        if let Some(at) = marks.iter().filter_map(|m| line.find(m)).min() {
+            let again = ["áudio", "audio"]
+                .iter()
+                .filter_map(|a| line[at..].find(a))
+                .min();
+            let rest = again.map_or(String::new(), |i| line[at + i..].to_owned());
+            line = format!("{} {rest}", &line[..at]);
+        }
+        for word in ["sub", "subs"] {
+            let named = line.match_indices(word).find(|&(i, _)| {
+                let open = line[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_alphanumeric());
+                open && line[i + word.len()..].starts_with([' ', '.', '_', '-'])
+            });
+            if let Some((i, _)) = named {
+                let after = i + word.len() + 1;
+                let language = line[after..]
+                    .find(|c: char| !c.is_alphabetic())
+                    .map_or(line.len(), |n| after + n);
+                line.replace_range(i..language, " ");
+            }
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+/// Whether the label says that only the subtitles are in Portuguese.
+pub(super) fn subtitled_only(text: &str) -> bool {
+    let word = |w: &str| w == "leg" || w.starts_with("legendad");
+    text.split(|c: char| !c.is_alphanumeric()).any(word)
+        && !["dublado", "dual", "nacional"]
+            .iter()
+            .any(|m| has_word(text, m))
 }
 
 /// The digits and separators right after `marker` ("👤 1,234 💾" → "1,234"), without a
@@ -281,10 +351,13 @@ pub fn traits(s: &Stream) -> Traits {
         size_gb,
         low_quality,
         torrent,
-        cache: cache(s.name.as_deref().unwrap_or_default()),
+        cache: cache(
+            s.name.as_deref().unwrap_or_default(),
+            s.description.as_deref().unwrap_or_default(),
+        ),
         source: release(&tags),
         episodes: episode_tags(&text),
-        three_d: any(&["3d", "sbs", "hsbs", "half-sbs", "half-ou", "h-ou"]),
+        three_d: any(&["3d", "hsbs", "half-sbs", "h-sbs", "half-ou", "h-ou"]),
         av1: any(&["av1"]),
         dolby_vision_only: !hdr && any(&["dv", "dovi", "dolby vision", "dolbyvision"]),
         hevc_10bit: any(&["x265", "h265", "h.265", "hevc"])
@@ -322,7 +395,7 @@ fn resolution(text: &str) -> (u32, bool) {
     } else if any(&["fhd", "full hd", "fullhd"]) {
         (1080, true)
     } else if has_word(text, "sd") {
-        (480, true)
+        (480, false)
     } else if has_word(text, "hd") {
         (720, true)
     } else {
@@ -422,21 +495,34 @@ fn last_number(text: &str) -> Option<f64> {
 /// - Comet: `[RD⚡]` cached, `[RD⬇️]` not;
 /// - MediaFusion: `RD ⚡️` cached, `RD ⏳` not; StremThru: `⚡️ [RD]` cached.
 ///
-/// An uncached mark wins, as in AIOStreams (which reads all of them).
-fn cache(name: &str) -> Cache {
-    let name = name.to_lowercase();
-    let uncached = ["⏳", "⬇", "☁", " download]"]
-        .iter()
-        .any(|m| name.contains(m))
-        || has_word(&name, "uncached");
+/// An uncached mark wins, as in AIOStreams (which reads all of them), whose own formatters
+/// write the person's library as ☁ beside the cache's mark, 1080p as "🚀 FHD", and the state in
+/// the description ("⚡Ready", "❌ Not Ready": of a plain web link too, where it means nothing).
+fn cache(name: &str, description: &str) -> Cache {
+    let (name, description) = (name.to_lowercase(), description.to_lowercase());
+    if description.contains("not ready") {
+        return if description.contains("web link") {
+            Cache::Unknown
+        } else {
+            Cache::Uncached
+        };
+    }
+    if description.contains("⚡ready") {
+        return Cache::Cached;
+    }
+    let rocket = name.replace("🚀 fhd", "").contains('🚀');
+    let uncached =
+        ["⏳", "⬇", " download]"].iter().any(|m| name.contains(m)) || has_word(&name, "uncached");
     // `[RD+]`: a debrid service's code with a plus. Only known codes, so a `[HDR10+]` isn't one.
     let plus = DEBRID_CODES
         .iter()
         .any(|code| name.contains(&format!("[{code}+]")));
     if uncached {
         Cache::Uncached
-    } else if plus || name.contains('⚡') || name.contains('🚀') || has_word(&name, "cached") {
+    } else if plus || name.contains('⚡') || rocket || has_word(&name, "cached") {
         Cache::Cached
+    } else if name.contains('☁') {
+        Cache::Uncached
     } else {
         Cache::Unknown
     }
@@ -477,7 +563,7 @@ fn release(tags: &str) -> Release {
 
 /// What joins the first and the last of a run, in the app's languages.
 const JOINTS: &[&str] = &[
-    "-", "–", "~", "&", "to", "a", "à", "ao", "até", "e", "y", "al", "bis", "et", "und",
+    "-", "–", "~", "&", "+", "to", "a", "à", "ao", "até", "e", "y", "al", "bis", "et", "und",
 ];
 
 /// Episode and season tags: `s01e03`, `s01e01-e03`, `s01e01e02`, `1x03`, `s01`, `s01-s03`,
@@ -507,27 +593,88 @@ fn episode_tags(text: &str) -> EpisodeTags {
             .count();
         (gap <= 3 && at(j + gap, 'e') && number(j + gap + 1, 3).is_some()).then_some(j + gap)
     };
-    // Where a run of episodes goes on after a joint with room around it ("e01 - e10", "e01 to
-    // e10", "e01 ao e10"): at the `e`, or the `s` of its season.
-    let run_on = |k: usize| {
-        let blank = |i: usize| i + c[i..].iter().take_while(|ch| **ch == ' ').count();
-        let joint = blank(k);
-        let after = if matches!(c.get(joint), Some('-' | '~' | '–')) {
-            joint + 1
-        } else {
-            let word: String = c[joint..]
-                .iter()
-                .take_while(|ch| ch.is_alphabetic())
-                .collect();
-            if joint == k || !JOINTS.contains(&word.as_str()) {
-                return None;
+    let blank = |i: usize| {
+        let i = i.min(c.len());
+        i + c[i..].iter().take_while(|ch| **ch == ' ').count()
+    };
+    // Past a joint with room around it, and whether it is a word ("e01 - e10", "e01 to e10",
+    // "e01 ao 10") or only lists what comes next ("e01, e02", "e01 & e02").
+    enum Joint {
+        Dash,
+        Word,
+        List,
+    }
+    let joint = |k: usize| -> Option<(usize, Joint)> {
+        let at_joint = blank(k);
+        let (after, kind) = match c.get(at_joint)? {
+            '-' | '~' | '–' => (at_joint + 1, Joint::Dash),
+            '&' | '+' | ',' => (at_joint + 1, Joint::List),
+            _ => {
+                let word: String = c[at_joint..]
+                    .iter()
+                    .take_while(|ch| ch.is_alphabetic())
+                    .collect();
+                if at_joint == k || !JOINTS.contains(&word.as_str()) {
+                    return None;
+                }
+                (at_joint + word.chars().count(), Joint::Word)
             }
-            joint + word.chars().count()
         };
         let next = blank(after);
+        (next > at_joint).then_some((next, kind))
+    };
+    let whole = |i: usize| {
+        number(i, 3).filter(|&(_, m)| {
+            let decimal = at(m, '.') && c.get(m + 1).is_some_and(char::is_ascii_digit);
+            ends(m) && !decimal
+        })
+    };
+    // Where a run that began with episode `first` goes on: at the `e`, at the `s` of its season,
+    // or at a bare number where it can only be the last episode ("e01 - 24", not "e05 - 12
+    // Monkeys").
+    let run_on = |k: usize, first: u32| {
+        let (next, kind) = joint(k)?;
         let episode = |i: usize| at(i, 'e') && number(i + 1, 3).is_some();
         let named = at(next, 's') && number(next + 1, 2).is_some_and(|(_, m)| episode(m));
-        (next > joint && (episode(next) || named)).then_some(next)
+        let bare = match kind {
+            Joint::Word => true,
+            Joint::Dash => first == 1,
+            Joint::List => false,
+        } && whole(next).is_some_and(|(n, _)| n > first);
+        (episode(next) || named || bare).then_some(next)
+    };
+    // The run of episodes at the `e` in `j`: its first, its last, where it ends, and whether
+    // something that may be its end was left unread.
+    let run = |season: u32, j: usize| -> Option<(u32, u32, usize, bool)> {
+        let (first, mut k) = number(j + 1, 3)?;
+        // Up to its last: s01e01-e03, s01e01-03, s01e01e02e03, s01e01-e02-e03, s01e01-s01e03.
+        let mut last = first;
+        loop {
+            let mut r = run_on(k, first).unwrap_or(k);
+            if at(r, '-') {
+                r += 1;
+            }
+            if at(r, 's')
+                && let Some((again, m)) = number(r + 1, 2)
+                && again == season
+                && at(m, 'e')
+            {
+                r = m;
+            }
+            if at(r, 'e') {
+                r += 1;
+            }
+            // The next number must end there or carry the run on ("e02e03").
+            match number(r, 3) {
+                Some((l, m)) if r > k && l > last && (ends(m) || at(m, 'e')) => {
+                    last = l;
+                    k = m;
+                }
+                _ => break,
+            }
+        }
+        let unread = joint(k).is_some_and(|(next, _)| whole(next).is_some());
+        ends(k).then_some((first, last, k, unread))
     };
     // `t04·e21`, Portuguese for the same: add-ons write there the episode asked for, so it
     // only speaks when the file's own name says nothing.
@@ -541,65 +688,44 @@ fn episode_tags(text: &str) -> EpisodeTags {
         if c[i] == 't'
             && let Some((season, j)) = number(i + 1, 2)
             && let Some(j) = episode_mark(j)
-            && let Some((episode, k)) = number(j + 1, 3)
-            && ends(k)
+            && let Some((first, last, k, unread)) = run(season, j)
         {
-            asked.push((season, episode, episode));
+            if !unread {
+                asked.push((season, first, last));
+            }
             i = k;
             continue;
         }
         if c[i] == 's'
             && let Some((season, j)) = number(i + 1, 2)
         {
-            let j = episode_mark(j).unwrap_or(j);
-            if at(j, 'e')
-                && let Some((first, mut k)) = number(j + 1, 3)
+            let mark = episode_mark(j).unwrap_or(j);
+            if at(mark, 'e')
+                && let Some((first, last, k, unread)) = run(season, mark)
             {
-                // A run of episodes, up to its last: s01e01-e03, s01e01-03, s01e01e02e03,
-                // s01e01-e02-e03, s01e01-s01e03.
-                let mut last = first;
-                loop {
-                    let mut r = run_on(k).unwrap_or(k);
-                    if at(r, '-') {
-                        r += 1;
-                    }
-                    if at(r, 's')
-                        && let Some((again, m)) = number(r + 1, 2)
-                        && again == season
-                        && at(m, 'e')
-                    {
-                        r = m;
-                    }
-                    if at(r, 'e') {
-                        r += 1;
-                    }
-                    // The next number must end there or carry the run on ("e02e03").
-                    match number(r, 3) {
-                        Some((l, m)) if r > k && l > last && (ends(m) || at(m, 'e')) => {
-                            last = l;
-                            k = m;
-                        }
-                        _ => break,
-                    }
-                }
-                if ends(k) {
+                // "S04 E05 - 12…": it may be a run or a title. The season is sure.
+                if unread && mark != j {
+                    tags.seasons.push((season, season));
+                } else {
                     tags.episodes.push((season, first, last));
-                    i = k;
-                    continue;
                 }
-            } else {
-                // A season pack, maybe of several: s01-s03, s01-03.
+                i = k;
+                continue;
+            }
+            if !at(mark, 'e') {
+                // A season pack, maybe of several: s01-s03, s01-03, s01 - s03 (never "s01 - 03",
+                // which is how anime releases write episode 3).
                 let mut last = season;
                 let mut k = j;
-                if at(j, '-') {
-                    let r = if at(j + 1, 's') { j + 2 } else { j + 1 };
-                    if let Some((l, m)) = number(r, 2)
-                        && ends(m)
-                        && l >= season
-                    {
-                        last = l;
-                        k = m;
-                    }
+                let glued = at(j, '-').then(|| if at(j + 1, 's') { j + 2 } else { j + 1 });
+                let apart = joint(j).and_then(|(next, _)| at(next, 's').then_some(next + 1));
+                if let Some(r) = glued.or(apart)
+                    && let Some((l, m)) = number(r, 2)
+                    && ends(m)
+                    && l >= season
+                {
+                    last = l;
+                    k = m;
                 }
                 if ends(k) {
                     tags.seasons.push((season, last));
@@ -666,16 +792,19 @@ fn episode_tags(text: &str) -> EpisodeTags {
             tags.seasons.push((first, last));
         }
     }
-    // "4ª Temporada", "4th Season", and runs: "1ª a 5ª Temporada", "1ª, 2ª e 3ª Temporada".
+    // "4ª Temporada", "4th Season", and runs: "1ª a 5ª Temporada", "1 a 5ª Temporada", "1ª, 2ª e
+    // 3ª Temporada", "1ª até a 5ª Temporada".
     let words: Vec<&str> = text.split_whitespace().collect();
+    let bare = |word: &str| -> Option<u32> {
+        let word = word.trim_end_matches(',');
+        (1..=2).contains(&word.len()).then(|| word.parse().ok())?
+    };
     let ordinal = |word: &str| -> Option<u32> {
         let word = word.trim_end_matches(',');
         ["ª", "º", "a", "st", "nd", "rd", "th"]
             .iter()
             .find_map(|end| word.strip_suffix(end))
-            .filter(|n| (1..=2).contains(&n.len()))?
-            .parse()
-            .ok()
+            .and_then(bare)
     };
     for (i, word) in words.iter().enumerate().skip(1) {
         if !["temporada", "season"].contains(&word.trim_end_matches(['.', ',', ')', ']'])) {
@@ -685,23 +814,28 @@ fn episode_tags(text: &str) -> EpisodeTags {
             continue;
         };
         let (mut first, mut at) = (last, i - 1);
+        // A joint whose other end can't be read says that there is more than this one.
+        let mut unread = false;
         while at > 0 {
-            // "1ª, 2ª": the comma is the joint.
-            let joined = words[at - 1].ends_with(',') || JOINTS.contains(&words[at - 1]);
-            let before = if words[at - 1].ends_with(',') {
-                Some(at - 1)
-            } else {
-                at.checked_sub(2)
-            };
-            match before
-                .filter(|_| joined)
-                .and_then(|b| Some((b, ordinal(words[b])?)))
-            {
+            let comma = words[at - 1].ends_with(',');
+            let joints = (0..2)
+                .take_while(|n| at > *n && JOINTS.contains(&words[at - 1 - n]))
+                .count();
+            if !comma && joints == 0 {
+                break;
+            }
+            let before = at.checked_sub(if comma { 1 } else { joints + 1 });
+            match before.and_then(|b| Some((b, ordinal(words[b]).or_else(|| bare(words[b]))?))) {
                 Some((b, n)) if n <= first => (first, at) = (n, b),
-                _ => break,
+                _ => {
+                    unread = at == i - 1;
+                    break;
+                }
             }
         }
-        tags.seasons.push((first, last));
+        if !unread {
+            tags.seasons.push((first, last));
+        }
     }
     if tags.episodes.is_empty() && tags.seasons.is_empty() {
         tags.asked = !asked.is_empty();
@@ -836,6 +970,35 @@ mod tests {
         assert_eq!(fit("Show 4ª Temporada 1080p"), EpisodeFit::Pack);
         assert_eq!(fit("Show 3ª Temporada 1080p"), EpisodeFit::OtherSeason);
         assert_eq!(fit("Show 4th Season"), EpisodeFit::Pack);
+        // The Portuguese form runs too, and a run may name its last episode with no `e`.
+        for label in [
+            "Serie T04E01-E24 1080p Castellano",
+            "Serie T4 E01 ao E24",
+            "Show S04 E01 - 24 1080p",
+            "Show S04 E01 ao 24",
+            "Show S04 E20 & E21",
+            "Show S04 E19, E20, E21",
+        ] {
+            assert_eq!(fit(label), EpisodeFit::Match, "{label}");
+        }
+        // Words after a dash are a title, not a run; one that can't be read is a season's pack.
+        assert_eq!(fit("Show S04 E05 - 99 Problems"), EpisodeFit::Pack);
+        assert_eq!(fit("Show S04E05 - 5.1 1080p"), EpisodeFit::Mismatch);
+        for label in [
+            "Show S01 - S05 Complete 1080p",
+            "Show S01 a S05",
+            "Show 1 a 5ª Temporada",
+            "Show 1ª até a 5ª Temporada",
+            "Show 3ª + 4ª Temporada",
+        ] {
+            assert_eq!(fit(label), EpisodeFit::Pack, "{label}");
+        }
+        assert_eq!(
+            fit("Show S2 - 05"),
+            EpisodeFit::OtherSeason,
+            "an anime's episode 5"
+        );
+        assert_eq!(fit("Assista a 3ª Temporada"), EpisodeFit::Unknown);
         // A film's name is no tag.
         assert_eq!(fit("T2 Trainspotting 1080p"), EpisodeFit::Unknown);
         // Whole runs, the number first.
@@ -990,6 +1153,46 @@ mod tests {
     }
 
     /// The cache marks of each debrid addon, as their source code writes them.
+    /// AIOStreams' own formatters: the library mark beside the cache's, a rocket that is part of
+    /// the resolution, the state in the description, the age of a release in days.
+    #[test]
+    fn reads_aggregator_labels() {
+        let of = |name: &str, description: &str| {
+            traits(
+                &serde_json::from_value(serde_json::json!({
+                    "name": name, "description": description, "url": "https://x/1"
+                }))
+                .unwrap(),
+            )
+        };
+        assert_eq!(of("[TB☁️⚡] AIOStreams 1080p", "").cache, Cache::Cached);
+        assert_eq!(of("[TB☁️⏳] AIOStreams 1080p", "").cache, Cache::Uncached);
+        assert_eq!(of("[TB☁️] AIOStreams 1080p", "").cache, Cache::Uncached);
+        assert_eq!(of("🚀 FHD", "❌ Not Ready").cache, Cache::Uncached);
+        assert_eq!(of("🚀 FHD", "⚡Ready").cache, Cache::Cached);
+        assert_eq!(of("🚀 FHD", "").cache, Cache::Unknown);
+        assert_eq!(
+            of("🚀 FHD", "❌ Not Ready 💻 Web Link").cache,
+            Cache::Unknown
+        );
+        assert!(!of("[TB⚡] 1080p", "Show.S02E05 💾 2.4 GB 📅 3d").three_d);
+        assert!(!of("[TB⚡] 1080p", "Show.S02E05 | Age: 3d").three_d);
+        assert!(
+            !of("Show.S01E01.1080p.SBS.WEB-DL", "").three_d,
+            "a broadcaster"
+        );
+        for label in [
+            "Film 1080p 3D",
+            "Film 3D SBS",
+            "Film HSBS 1080p",
+            "Film Half-SBS",
+        ] {
+            assert!(of(label, "").three_d, "{label}");
+        }
+        // "SD" says what it is as well as "480p" does.
+        assert!(!of("Site SD", "").vague && of("Site Full HD", "").vague);
+    }
+
     #[test]
     fn reads_debrid_cache_marks() {
         let cache = |name: &str| traits(&http(name, "https://x/1")).cache;

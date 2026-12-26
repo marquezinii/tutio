@@ -82,6 +82,7 @@ pub const COMMANDS: &[&str] = &[
     "catalog_page",
     "streams",
     "auto_sources",
+    "addons_answer",
     "prefetch_sources",
     "source_report",
     "skip_segments",
@@ -93,6 +94,7 @@ pub const COMMANDS: &[&str] = &[
     "trailers",
     "title_cast",
     "person",
+    "saga",
     "for_you",
     "taste_starters",
     "taste_marks",
@@ -121,6 +123,7 @@ pub const COMMANDS: &[&str] = &[
     "list_remove",
     "watched_for",
     "watched_set",
+    "seen_titles",
     "setting_get",
     "setting_set",
     "player_prefs_get",
@@ -244,9 +247,17 @@ impl Web {
         tutio_core::sync::cloud_config(store, built)
     }
 
-    /// What runs once the state exists: the default add-ons still pending (R-ADD-1).
+    /// What runs once the state exists: the default add-ons still pending (R-ADD-1) and, a
+    /// little later, what the installed ones gained (R-ADD-10).
     pub fn start(self: &Rc<Self>) {
         self.offer_default_addons();
+        if !self.addons.lock().unwrap().is_empty() {
+            let web = self.clone();
+            self.host.spawn(Box::pin(async move {
+                tutio_core::rt::sleep(tutio_core::manifests::AFTER_START).await;
+                web.refresh_manifests().await;
+            }));
+        }
     }
 
     /// One command, as the interface calls it: its name and its arguments object. The answer
@@ -288,6 +299,7 @@ impl Web {
             // Playing.
             "streams" => ok(self.streams(a).await?),
             "auto_sources" => ok(self.auto_sources(a).await?),
+            "addons_answer" => ok(self.addons_answer().await),
             "prefetch_sources" => ok(self.prefetch_sources(a).await?),
             "source_report" => ok(self.source_report(a)?),
             "skip_segments" => ok(self.skip_segments(a).await?),
@@ -331,6 +343,11 @@ impl Web {
                     .tmdb
                     .person(&self.store, profile, &name, known, &title, &locale)
                     .await)
+            }
+            "saga" => {
+                let (title, locale): (TitleRef, String) = (arg(a, "title")?, arg(a, "locale")?);
+                let profile = self.profile();
+                ok(self.tmdb.saga(&self.store, profile, &title, &locale).await)
             }
             // For you (R-DESC-5, R-DESC-7 to R-DESC-10).
             "for_you" => ok(self.for_you(arg(a, "refresh")?).await?),
@@ -393,6 +410,9 @@ impl Web {
             }
             "watched_for" => ok(self.watched_for(&arg::<String>(a, "metaId")?)?),
             "watched_set" => ok(self.watched_set(arg(a, "items")?, arg(a, "seen")?)?),
+            "seen_titles" => {
+                ok(tutio_core::seen::seen_titles(&self.store, self.profile()).map_err(err)?)
+            }
             // Settings.
             "setting_get" => ok(self.setting_get(&arg::<String>(a, "key")?)?),
             "setting_set" => {

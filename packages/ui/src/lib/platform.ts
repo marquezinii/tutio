@@ -10,3 +10,9 @@ export const isAndroid = !inBrowser && /Android/i.test(agent);
 
 /** The Windows app: its window has the desktop layout at any size. */
 export const isDesktopApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && !isAndroid;
+
+/**
+ * Whether Nuvio could be imported here (R-IMP-1): it is read from its folder on a computer, which
+ * neither a phone nor a browser tab has. Elsewhere importing is from Stremio alone.
+ */
+export const nuvioHere = !inBrowser && !isAndroid;

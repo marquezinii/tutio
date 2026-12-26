@@ -232,6 +232,15 @@ tries at most), and can start with the title's page open. The new weights and wa
 v2 from 6.2 to 5.7 s (median) and from 21.9 to 18.9 s (p90) at the same share of good evenings; the
 page open for 6 s takes them to 3.6 and 14.4 s. Servers behind an add-on aren't modelled.
 
+**A second reading of all this on 2026-12-24** found nine more faults, each now with a test: since
+the player asks again after every failure, an add-on that was down took every try (what was tried
+of an add-on now makes room for the others, `rank_left`); "Legendado PT-BR" and lists of subtitles
+counted as the sound's language; a 4K torrent of 20 to 40 GB lost to a web 1080p though the
+sharpest was asked for; aggregator labels (`☁⚡`, `🚀 FHD`, `❌ Not Ready`, `📅 3d`) and Portuguese
+runs (`T04E01-E24`, `1 a 5ª Temporada`) were misread; a picture's name passed for a server's. The
+corpus knows none of these labels: it moves by the wider spread and the size rule alone (p90 18.9 →
+18.5 s, good unchanged), and two regression evenings hold the first and the third.
+
 **What this can and can't show.** The truth model encodes assumptions: that a cache mark means
 what the add-on says, that more seeders mean a healthier torrent, that a viewer wants their own
 language or the original. Under those assumptions the evaluation measures whether each strategy
@@ -262,6 +271,8 @@ Regression scenarios (verdict, resolution, dub, time to picture):
 | 1.2 TB pack under a 20 GB limit (en) | good 1080p (57.2 s) | good 1080p (57.2 s) | good 1080p (6.9 s) | good 1080p (6.9 s) |
 | Dolby Vision only on a phone (en, best) | bad picture (3.6 s) | bad picture (3.6 s) | good 2160p (3.6 s) | good 2160p (3.6 s) |
 | twelve dead, then one (en) | nothing played (22.1 s) | nothing played (22.1 s) | nothing played (22.1 s) | good 720p (24.4 s) |
+| an add-on down with 26 links, another works (en) | nothing played (22.2 s) | good 720p (6.5 s) | good 720p (8.3 s) | good 720p (6.5 s) |
+| 4K torrent beside a web 1080p (en, best) | good 2160p (7.9 s) | good 2160p (7.9 s) | good 2160p (7.9 s) | good 2160p (7.9 s) |
 | audio preference over app language | good 1080p (4.9 s) | good 1080p (4.9 s) | good 1080p dub (5.4 s) | good 1080p dub (5.4 s) |
 
 Generated corpus (400 evenings, seed 20261219):
@@ -270,13 +281,13 @@ Generated corpus (400 evenings, seed 20261219):
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | first source | 57.0% | 2.8% | 10.0% | 18.5% | 6.2% | 5.5% | 8.5 | 56.3 | 1.66 | 37.7% | 24.8% |
 | v1 | 69.0% | 2.8% | 7.8% | 14.5% | 1.2% | 4.8% | 6.7 | 25.6 | 1.35 | 89.5% | 85.0% |
-| v2 ranking only | 90.5% | 0.2% | 2.2% | 2.0% | 0.2% | 4.8% | 5.8 | 14.7 | 1.36 | 89.0% | 83.1% |
-| v2 | 95.2% | 0.2% | 2.0% | 0.0% | 0.5% | 2.0% | 5.7 | 18.9 | 1.49 | 89.0% | 84.0% |
+| v2 ranking only | 90.2% | 0.2% | 2.0% | 2.5% | 0.2% | 4.8% | 5.8 | 14.7 | 1.36 | 89.2% | 83.1% |
+| v2 | 95.2% | 0.2% | 2.0% | 0.0% | 0.5% | 2.0% | 5.7 | 18.5 | 1.49 | 88.7% | 83.5% |
 
 The last two columns are over each strategy's own good evenings, which differ (v2's include
 harder ones). Evening by evening, the fair comparison: good with both **273**, only with v2
-**108**, only with v1 **3**. Over the 273: the resolution asked for v1 244 / v2 241, an
-own-language dub v1 157 / v2 167, v2 faster on 124 evenings and slower on 46.
+**108**, only with v1 **3**. Over the 273: the resolution asked for v1 244 / v2 242, an
+own-language dub v1 157 / v2 165, v2 faster on 124 evenings and slower on 45.
 
 Where each evening went (v1's verdict in rows, v2's in columns):
 
@@ -300,33 +311,33 @@ Other seeds (good evenings; evenings good only with v2 / only with v1):
 
 | seed | first source | v1 | v2 ranking only | v2 | only v2 / only v1 |
 |---|---|---|---|---|---|
-| 1 | 55.5% | 67.2% | 89.0% | 93.8% | 113 / 7 |
+| 1 | 55.5% | 67.2% | 88.8% | 94.0% | 114 / 7 |
 | 2 | 57.2% | 72.2% | 90.5% | 94.2% | 91 / 3 |
-| 3 | 53.8% | 65.5% | 89.8% | 93.8% | 117 / 4 |
-| 4 | 58.5% | 67.8% | 89.8% | 94.5% | 112 / 5 |
-| 5 | 55.5% | 68.2% | 91.8% | 94.2% | 106 / 2 |
-| 6 | 56.0% | 65.5% | 88.8% | 95.0% | 122 / 4 |
-| 7 | 54.8% | 67.2% | 92.5% | 95.0% | 114 / 3 |
-| 8 | 52.2% | 70.8% | 91.0% | 95.2% | 102 / 4 |
+| 3 | 53.8% | 65.5% | 89.8% | 93.5% | 116 / 4 |
+| 4 | 58.5% | 67.8% | 89.0% | 93.5% | 109 / 6 |
+| 5 | 55.5% | 68.2% | 91.8% | 94.5% | 107 / 2 |
+| 6 | 56.0% | 65.5% | 88.5% | 94.8% | 121 / 4 |
+| 7 | 54.8% | 67.2% | 92.5% | 94.8% | 113 / 3 |
+| 8 | 52.2% | 70.8% | 91.0% | 95.0% | 102 / 5 |
 
 A harsher world (`Model::harsh`: 60 % of uncached debrid sources unmarked, 8 % of sources the wrong
 episode with no tag, 12 % foreign dubs with no tag, 40 % stale seeders, 60 % of histories out of
-date): v2 83.0 %, v1 61.3 %, first source 48.0 %; evening by evening 100 only with v2, 13 only with
+date): v2 83.0 %, v1 61.3 %, first source 48.0 %; evening by evening 102 only with v2, 15 only with
 v1. The gain shrinks as labels say less, and stays.
 
 Alternatives not built, same corpus:
 
 | approach | good | median s to good picture | p90 s | sources opened per evening |
 |---|---|---|---|---|
-| v2, one source at a time | 95.2% | 5.7 | 18.9 | 1.49 |
-| v2, the title's page open for 3 s (built) | 95.2% | 3.8 | 16.9 | 1.50 |
+| v2, one source at a time | 95.2% | 5.7 | 18.5 | 1.49 |
+| v2, the title's page open for 3 s (built) | 95.2% | 3.8 | 16.2 | 1.50 |
 | v2, the title's page open for 6 s (built) | 95.2% | 3.6 | 14.4 | 1.50 |
 | v2, 2 sources at once | 93.0% | 5.2 | 10.4 | 2.27 |
 | v2, 3 sources at once | 92.5% | 4.8 | 9.5 | 3.18 |
-| v2, the next source joins after 4 s without a picture | 95.0% | 5.7 | 12.5 | 1.60 |
+| v2, the next source joins after 4 s without a picture | 95.0% | 5.7 | 12.5 | 1.61 |
 | v2, the next source joins after 8 s without a picture | 95.0% | 5.7 | 13.7 | 1.47 |
 
-The hedged start at 4 s cuts the slowest tenth from 18.9 s to 12.5 s and opens 7 % more sources,
+The hedged start at 4 s cuts the slowest tenth from 18.5 s to 12.5 s and opens 8 % more sources,
 for one good evening in 400 (not looked into one by one; likely a second source that shows its
 picture first while being the worse one);
 racing two sources cuts more but loses nine and opens half again as many.

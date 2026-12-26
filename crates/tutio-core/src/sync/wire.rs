@@ -32,8 +32,8 @@ impl Session {
     }
 }
 
-/// What one sync moved: pulled rows that changed something here (add-on rows aren't counted)
-/// and rows sent to the account.
+/// What one sync moved: pulled rows that changed something here (an add-on to install counts
+/// once it is, in `Cycle::installed`) and rows sent to the account.
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncReport {
@@ -46,6 +46,8 @@ pub struct SyncReport {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AddonChanges {
     pub install: Vec<String>,
+    /// Add-ons removed, switched or moved here by the pull.
+    pub changed: usize,
 }
 
 // ---- wire rows -------------------------------------------------------------------

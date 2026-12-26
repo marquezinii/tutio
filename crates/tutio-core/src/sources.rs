@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use crate::Addon;
 use crate::addon::AddonClient;
+use crate::aggregate::AddonResult;
 use crate::autopick::{self, BrowserCaps, Candidate, Found, Gathering, History, Prefs, Timing};
+use crate::error::{Error, Result};
 use crate::rt::BoxFuture;
 use crate::store::Store;
 use crate::types::Stream;
@@ -22,6 +24,13 @@ const KEEP: usize = 8;
 /// At most this many sources go to the player at once; it asks again (without the ones it
 /// tried) when they all failed.
 pub const BATCH: usize = 12;
+
+/// What a title's gathering is kept by. The add-on list is part of it: one turned off must not
+/// keep serving sources.
+fn key(addons: &[Addon], kind: &str, id: &str) -> String {
+    let order: Vec<&str> = addons.iter().map(|a| a.transport_url.as_str()).collect();
+    format!("{kind}|{id}|{}", order.join(","))
+}
 
 /// One title's sources, as a device asks for them.
 #[derive(Clone, Copy)]
@@ -38,14 +47,13 @@ pub struct Ask<'a> {
 }
 
 impl Ask<'_> {
-    /// The add-on list is part of the key: one turned off must not keep serving sources.
     fn key(&self) -> String {
-        let order: Vec<&str> = self
-            .addons
-            .iter()
-            .map(|a| a.transport_url.as_str())
-            .collect();
-        format!("{}|{}|{}", self.kind, self.id, order.join(","))
+        key(self.addons, self.kind, self.id)
+    }
+
+    /// Whether there is nothing at all to try in `found`, whatever failed already.
+    fn has_none(&self, found: &[Found]) -> bool {
+        batch(found, &History::default(), self.prefs, &[], self.browser).is_empty()
     }
 
     /// Whether a browser's `<video>` plays the source (the apps play them all).
@@ -84,13 +92,15 @@ impl SourceCache {
     }
 
     /// The title's gathering: the one under way or done lately, else a new one, whose requests
-    /// `spawn` runs in the background. One that found nothing at all is worth no memory: the
-    /// next try asks again. The add-ons that failed in one kept are asked again, beside whatever
-    /// the others had.
+    /// `spawn` runs in the background. One that found nothing, or nothing this device would try,
+    /// is worth no memory: the next try asks again. The add-ons that failed in one kept are asked
+    /// again, beside whatever the others had.
     pub fn gathering(&self, ask: &Ask<'_>, spawn: impl FnOnce(BoxFuture<()>)) -> Arc<Gathering> {
         let key = ask.key();
         let mut entries = self.entries.lock().unwrap();
-        entries.retain(|(_, g)| g.age() < FRESH_FOR && !g.came_to_nothing());
+        entries.retain(|(k, g)| {
+            g.age() < FRESH_FOR && !g.came_to_nothing(|found| *k == key && ask.has_none(found))
+        });
         let kept = entries.iter().find(|(k, _)| *k == key);
         if let Some(g) = kept.map(|(_, g)| g.clone()) {
             drop(entries);
@@ -109,16 +119,45 @@ impl SourceCache {
         gathering
     }
 
+    /// For the list the person opens on a title's page: the answers its gathering has so far, and
+    /// the add-ons still to ask (those that failed or had nothing among them). It gathers
+    /// nothing itself.
+    pub fn gathered(
+        &self,
+        addons: &[Addon],
+        kind: &str,
+        id: &str,
+    ) -> (Vec<AddonResult<Vec<Stream>>>, Vec<Addon>) {
+        let key = key(addons, kind, id);
+        let entries = self.entries.lock().unwrap();
+        let kept = entries
+            .iter()
+            .find(|(k, g)| *k == key && g.age() < FRESH_FOR);
+        let mut found = kept.map(|(_, g)| g.so_far()).unwrap_or_default();
+        let (mut answers, mut left) = (Vec::new(), Vec::new());
+        for addon in addons {
+            match found
+                .iter()
+                .position(|f| f.addon_url == addon.transport_url)
+            {
+                Some(i) => answers.push(AddonResult::new(addon, Ok(found.swap_remove(i).streams))),
+                None => left.push(addon.clone()),
+            }
+        }
+        (answers, left)
+    }
+
     /// Automatic mode's next [`batch`] for the title, without the sources in `exclude`: it
     /// waits for slower add-ons as [`Ask::timing`] says, and for every one while there is
-    /// nothing left to try.
+    /// nothing left to try. With nothing to try at all and add-ons that never answered, it is
+    /// an error (`sources_unanswered`): nobody said that there is no source.
     pub async fn auto_batch(
         &self,
         ask: Ask<'_>,
         exclude: &[String],
         history: &History,
         spawn: impl FnOnce(BoxFuture<()>),
-    ) -> Vec<Candidate> {
+    ) -> Result<Vec<Candidate>> {
         let gathering = self.gathering(&ask, spawn);
         let found = gathering
             .wait(ask.timing, |f| {
@@ -127,7 +166,11 @@ impl SourceCache {
                 })
             })
             .await;
-        batch(&found, history, ask.prefs, exclude, ask.browser)
+        let next = batch(&found, history, ask.prefs, exclude, ask.browser);
+        if next.is_empty() && exclude.is_empty() && gathering.unanswered() {
+            return Err(Error::Invalid("sources_unanswered".into()));
+        }
+        Ok(next)
     }
 }
 
@@ -152,11 +195,11 @@ pub fn batch(
     let left = |s: &Stream| {
         !tried(s, exclude) && browser.is_none_or(|caps| autopick::browser_playable(s, caps).is_ok())
     };
-    let mut next = autopick::rank(found, history, prefs);
+    let mut next = autopick::rank_left(found, history, prefs, |s| tried(s, exclude));
     next.retain(|c| left(&c.stream));
-    if next.is_empty() && !exclude.is_empty() {
-        // What was tried may have ruled out the rest (it named the episode, they named another):
-        // now that it failed, they are the last resort.
+    if next.is_empty() && (browser.is_some() || !exclude.is_empty()) {
+        // What was tried, or what this browser can't play, may have ruled out the rest (it named
+        // the episode, they named another): now they are the last resort.
         let mut rest = found.to_vec();
         for f in &mut rest {
             f.streams.retain(|s| left(s));
@@ -192,7 +235,7 @@ pub struct Report<'a> {
 }
 
 /// The player reports how each attempt went; this is what makes automatic mode learn.
-pub fn report(store: &Store, r: Report<'_>) -> crate::error::Result<()> {
+pub fn report(store: &Store, r: Report<'_>) -> Result<()> {
     if let Some(key) = r.source_key.filter(|k| !k.is_empty()) {
         store.record_source_attempt(key, r.ok)?;
     }
@@ -280,6 +323,68 @@ mod tests {
             Some(&BrowserCaps::default()),
         );
         assert!(none.is_empty());
+    }
+
+    /// An add-on that is down today doesn't get every try, although the player asks anew after
+    /// each failure: what was tried of it counts against the next.
+    #[test]
+    fn a_broken_add_on_cannot_burn_every_try() {
+        let link = |addon: &str, i: usize, label: &str| -> Stream {
+            serde_json::from_value(
+                serde_json::json!({ "name": label, "url": format!("https://{addon}/{i}") }),
+            )
+            .unwrap()
+        };
+        let of = |addon: &str, position: usize, streams: Vec<Stream>| Found {
+            addon_url: addon.into(),
+            addon_name: addon.into(),
+            position,
+            streams,
+        };
+        let down = (0..30)
+            .map(|i| link("down", i, "[RD+] 1080p WEB-DL"))
+            .collect();
+        let found = [
+            of("down", 0, down),
+            of("fine", 1, vec![link("fine", 0, "Site 720p")]),
+        ];
+        let store = Store::open_in_memory().unwrap();
+        let mut tried: Vec<String> = Vec::new();
+        while !tried.iter().any(|t| t.contains("fine")) {
+            let next = batch(&found, &history(&store), &Prefs::default(), &tried, None);
+            let key = autopick::source_key(&next[0].stream);
+            // The report sinks the link itself: the next one of its add-on takes its place.
+            let failed = Report {
+                addon_url: &next[0].addon_url,
+                torrent: Some(false),
+                source_key: Some(&key),
+                ..Default::default()
+            };
+            report(&store, failed).unwrap();
+            tried.push(key);
+        }
+        assert!(tried.len() <= 5, "{} tries", tried.len());
+    }
+
+    /// In a browser, torrents that name the episode rule nothing out: it can't play them.
+    #[test]
+    fn what_a_browser_cannot_play_rules_nothing_out() {
+        let found = [Found {
+            addon_url: "a".into(),
+            addon_name: "A".into(),
+            position: 0,
+            streams: vec![
+                serde_json::from_value(serde_json::json!({ "infoHash": "abc", "title": "Show S02E05 1080p 👤 90" })).unwrap(),
+                serde_json::from_value(serde_json::json!({ "url": "https://c.example/x.mp4", "title": "Show S01E17 1080p" })).unwrap(),
+            ],
+        }];
+        let prefs = Prefs {
+            episode: Some((2, 5)),
+            ..Prefs::default()
+        };
+        let caps = BrowserCaps::default();
+        let next = batch(&found, &History::default(), &prefs, &[], Some(&caps));
+        assert_eq!(next.len(), 1);
     }
 
     #[test]

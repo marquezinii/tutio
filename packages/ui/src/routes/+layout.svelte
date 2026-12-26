@@ -20,6 +20,7 @@
   import { locale, setLocale, systemLocale, t } from "#lib/i18n/index.svelte.ts";
   import { showSavedLanguage, startLanguage } from "#lib/savedLanguage.ts";
   import { gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
+  import { refreshSeen } from "#lib/seenTitles.svelte.ts";
   import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
   import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { noticeDue, syncNotice, watchUpdates } from "#lib/updater.svelte.ts";
@@ -178,6 +179,7 @@
     // with it clears the rest (`loadProfiles`).
     const offSync = listen("sync-changed", () => {
       cacheExpire();
+      void refreshSeen(true);
       void loadPersonal();
       loadProfiles().catch(() => {});
     });
@@ -203,6 +205,15 @@
     };
   }
   const ready = $derived(session.ready && localeReady && welcomeChecked);
+
+  // What was seen, for the posters (R-LIB-11): asked again as each page opens, back from the
+  // player too, and when somebody else starts watching. Before the page is there: its rows wait
+  // a moment for this answer (R-LIB-12).
+  $effect.pre(() => {
+    if (!ready || isPlayer) return;
+    void [page.url.pathname, viewer()];
+    untrack(() => void refreshSeen());
+  });
 
   // In a browser the page opens with a still screen of its own (apps/web/build.mjs) while the
   // program downloads: it leaves when there is something to show instead.

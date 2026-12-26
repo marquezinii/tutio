@@ -29,7 +29,8 @@ erDiagram
 
 Without an account, the device is the household: the same entities, nothing leaves it.
 "Continue watching" is not stored: it is a query over progress and seen marks
-(`core/store/progress.rs` `continue_watching`).
+(`core/store/progress.rs` `continue_watching`). Neither is "this series was seen whole": it is
+worked out from the seen marks and the title pages the device keeps (`core/seen.rs`, R-LIB-11).
 
 ## Identity
 
@@ -159,7 +160,8 @@ These exist only to move data between devices; people never see them.
 - **In the cloud**: a profile the server already has (`profiles.in_cloud`); a device past the
   account's cap holds the rest back instead of losing them.
 - **Safety copy**: the backup Tutio writes by itself before signing out with changes that didn't
-  reach the account (`before-sign-out-<time>.json`).
+  reach the account (`before-sign-out-<time>.json`, in the app's own folder: a last resort no
+  screen promises, since on Android nobody can pick a file from there).
 - **Sign-in code**: GoTrue's email OTP (`/auth/v1/otp` with `create_user: false`, then
   `/auth/v1/verify` with `type: "email"`), sent with the `magic_link` template. It is a way into
   an existing **Account**, never a new identity: the device that uses it gets an ordinary session

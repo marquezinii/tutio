@@ -1,9 +1,10 @@
 //! The active profile's library, playback positions and seen marks.
 
+use tauri::Manager;
 use tutio_core::store::{CustomList, LibraryItem, Progress, SeenMark};
 
 use super::{CmdResult, err};
-use crate::state::Shared;
+use crate::state::{AppState, Shared};
 use tutio_core::tmdb_service::TitleRef;
 
 /// A title of the profile's history, as the kids filter asks about it.
@@ -48,6 +49,9 @@ pub fn progress_get(state: Shared<'_>, video_id: String) -> CmdResult<Option<Pro
 /// the profile connected (R-TRK-2); without it (the next episode queued at 0) they hear nothing.
 /// `profile` is the uid of the profile the video was opened in: the position is that profile's
 /// even when another one is in use by now, and nobody's when it is gone (`Store::viewer`).
+/// `unmoved`: the film is where the player last saved it, so there is no new position to date: the
+/// row stays as it is (another device may have gone on from there) and only the services hear it,
+/// with no new date for that place either (`Scrobbler::step_unmoved`).
 #[tauri::command]
 pub fn progress_save(
     app: tauri::AppHandle,
@@ -55,18 +59,22 @@ pub fn progress_save(
     progress: Progress,
     playback: Option<String>,
     profile: Option<String>,
+    unmoved: Option<bool>,
 ) -> CmdResult<()> {
     let progress = Progress {
         updated_at: 0,
         ..progress
     };
+    let unmoved = unmoved == Some(true);
     let active = state.profile();
     let p = {
         let st = state.store.lock().unwrap();
         let Some(p) = st.viewer(profile.as_deref(), active).map_err(err)? else {
             return Ok(());
         };
-        st.save_progress(p, &progress).map_err(err)?;
+        if !unmoved {
+            st.save_progress(p, &progress).map_err(err)?;
+        }
         p
     };
     if progress.duration_secs > 0.0 {
@@ -77,6 +85,7 @@ pub fn progress_save(
             &progress.meta_type,
             progress.position_secs / progress.duration_secs,
             playback.as_deref(),
+            unmoved,
         );
     }
     Ok(())
@@ -242,6 +251,20 @@ pub fn watched_for(state: Shared<'_>, meta_id: String) -> CmdResult<Vec<String>>
         .unwrap()
         .seen_marks_for(p, &meta_id)
         .map_err(err)
+}
+
+/// The titles the profile has seen (R-LIB-11), for the posters: ids only, as the cards have
+/// them, and the profile's own marks (a kids profile learns nothing new). Reading the title
+/// pages of a long history takes a moment, so off the async threads.
+#[tauri::command]
+pub async fn seen_titles(app: tauri::AppHandle, state: Shared<'_>) -> CmdResult<Vec<String>> {
+    let p = state.profile();
+    tauri::async_runtime::spawn_blocking(move || {
+        tutio_core::seen::seen_titles(&app.state::<AppState>().store, p)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
 }
 
 /// Marking seen also tells the services the profile connected (R-TRK-3); unmarking never

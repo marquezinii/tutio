@@ -30,10 +30,11 @@ pub use wire::{
 use std::collections::HashSet;
 use std::sync::Mutex;
 
+use crate::addon::STOCK_ADDONS;
 pub(crate) use crate::clock::now;
 use crate::error::{Error, Result};
 use crate::keys;
-use crate::store::Store;
+use crate::store::{CARRIED_OVER, Store};
 
 /// How long deletion markers are kept, here and on the server.
 const TOMBSTONE_DAYS: i64 = 180;
@@ -133,13 +134,16 @@ fn pending_key(user: &str) -> String {
 impl Store {
     /// Forget sent deletions older than the server keeps them (see the 20261216 migration).
     /// Not the seen marks of a profile connected to Trakt or SIMKL: they keep the history for
-    /// good, and the next import would bring back what the person took off here.
+    /// good, and the next import would bring back what the person took off here. Nor a stock
+    /// add-on's: every new device brings its own to the account, which would install it again.
     fn drop_old_tombstones(&self) -> Result<()> {
+        let [catalog, subtitles] = STOCK_ADDONS;
         self.conn.execute(
             "DELETE FROM tombstones WHERE dirty = 0 AND deleted_at < ?1
                AND NOT (kind = 'watched' AND EXISTS (SELECT 1 FROM tracker_accounts a
-                        WHERE a.profile_id = tombstones.profile_id))",
-            [now() - TOMBSTONE_DAYS * 86_400],
+                        WHERE a.profile_id = tombstones.profile_id))
+               AND NOT (kind = 'addon' AND item_key IN (?2, ?3))",
+            rusqlite::params![now() - TOMBSTONE_DAYS * 86_400, catalog, subtitles],
         )?;
         Ok(())
     }
@@ -175,6 +179,7 @@ impl Store {
         // As the account holds them: a row under another spelling is retired once its add-on
         // is installed here, which only its own address can tell.
         let changes = self.apply_addons(&rows.addons)?;
+        pulled += changes.changed;
         self.track_pending_addons(user_id, &rows.addons, &changes.install)?;
         pulled += self.apply_library(&rows.library)?;
         pulled += self.apply_progress(&rows.progress)?;
@@ -244,12 +249,18 @@ impl Store {
         // stock add-on's stays, which keeps it from being installed again at launch.
         tx.execute(
             "DELETE FROM tombstones WHERE kind <> 'addon' OR item_key NOT IN (?1, ?2)",
-            [crate::CINEMETA_URL, crate::OPENSUBTITLES_URL],
+            STOCK_ADDONS,
         )?;
         // The family lock is that account's too (`family_locked`), and PIN lockouts go with the PINs.
         tx.execute(
             "DELETE FROM settings WHERE key = ?1 OR key LIKE ?2 || '%'",
             [keys::FAMILY_LOCK, keys::PIN_TRIES_PREFIX],
+        )?;
+        // Whose this device is stays, but another account that already has its main profile
+        // keeps its own, however long ago it was chosen.
+        tx.execute(
+            "UPDATE settings SET updated_at = ?1 WHERE key = ?2",
+            rusqlite::params![CARRIED_OVER, keys::MAIN_PROFILE],
         )?;
         let keys = TABLES
             .iter()
@@ -330,81 +341,59 @@ pub async fn sync_once(
     store: &Mutex<Store>,
 ) -> Result<SyncOutcome> {
     let mut report = SyncReport::default();
-    let epoch = EPOCH.to_owned();
-    let cursor = |table: &str| -> Result<String> {
-        Ok(store
-            .lock()
-            .unwrap()
-            .setting(&cursor_key(&session.user_id, table))?
-            .unwrap_or_else(|| epoch.clone()))
-    };
 
-    // 1. pull (profiles first so the other tables can map profile uids)
-    // The first sync of this device with this account: recorded once it succeeds, not read
-    // off the cursor, which stays at the start while the account is still empty (and would
-    // run the joining steps again on every sync).
-    let joined_key = keys::joined(&session.user_id);
-    // Devices that synced before this marker existed have a cursor past the start.
-    let first_sync =
-        store.lock().unwrap().setting(&joined_key)?.is_none() && cursor("profiles")? == epoch;
+    // 1. pull
+    let (first_sync, since) = {
+        let st = store.lock().unwrap();
+        let mut since = TABLES.map(|_| EPOCH.to_owned());
+        for (table, since) in TABLES.iter().zip(&mut since) {
+            if let Some(cursor) = st.setting(&cursor_key(&session.user_id, table))? {
+                *since = cursor;
+            }
+        }
+        // The first sync of this device with this account: recorded once it succeeds, not read
+        // off the cursor, which stays at the start while the account is still empty (and would
+        // run the joining steps again on every sync). Devices that synced before this marker
+        // existed have a cursor past the start.
+        let joined = st.setting(&keys::joined(&session.user_id))?.is_some();
+        (!joined && since[0] == EPOCH, since)
+    };
+    let [s1, s2, s3, s4, s5, s6, s7, s8] = &since;
+    // The profiles alone: they open the connection the other tables then share, and a session
+    // refused costs one request. The others together, as the push waits for them all. The order
+    // rows depend on (profiles first, lists before their titles) is `apply_pull`'s.
     let (profiles, c1) = cloud
-        .pull::<ProfileRow>(http, session, "profiles", "uid", &cursor("profiles")?)
+        .pull::<ProfileRow>(http, session, "profiles", "uid", s1)
         .await?;
-    let (addons, c2) = cloud
-        .pull::<AddonRow>(http, session, "addons", "transport_url", &cursor("addons")?)
-        .await?;
-    let (library, c3) = cloud
-        .pull::<LibraryRow>(
+    let (addons, library, progress, watched, settings, lists, list_items) = futures::join!(
+        cloud.pull::<AddonRow>(http, session, "addons", "transport_url", s2),
+        cloud.pull::<LibraryRow>(http, session, "library", "profile_uid,meta_id", s3),
+        cloud.pull::<ProgressRow>(http, session, "progress", "profile_uid,video_id", s4),
+        cloud.pull::<WatchedRow>(http, session, "watched", "profile_uid,item_id", s5),
+        cloud.pull::<SettingRow>(http, session, "settings", "key", s6),
+        cloud.pull::<ListRow>(http, session, "lists", "profile_uid,uid", s7),
+        cloud.pull::<ListItemRow>(
             http,
             session,
-            "library",
-            "profile_uid,meta_id",
-            &cursor("library")?,
-        )
-        .await?;
-    let (progress, c4) = cloud
-        .pull::<ProgressRow>(
-            http,
-            session,
-            "progress",
-            "profile_uid,video_id",
-            &cursor("progress")?,
-        )
-        .await?;
-    let (watched, c5) = cloud
-        .pull::<WatchedRow>(
-            http,
-            session,
-            "watched",
-            "profile_uid,item_id",
-            &cursor("watched")?,
-        )
-        .await?;
-    let (settings, c6) = cloud
-        .pull::<SettingRow>(http, session, "settings", "key", &cursor("settings")?)
-        .await?;
-    // Lists before their titles, so a title's list is known when it lands.
+            "list_items",
+            "profile_uid,list_uid,meta_id",
+            s8
+        ),
+    );
+    let (addons, c2) = addons?;
+    let (library, c3) = library?;
+    let (progress, c4) = progress?;
+    let (watched, c5) = watched?;
+    let (settings, c6) = settings?;
     let mut newer_missing = false;
-    let (lists, c7) = match cloud
-        .pull::<ListRow>(http, session, "lists", "profile_uid,uid", &cursor("lists")?)
-        .await
-    {
+    let (lists, c7) = match lists {
         Err(e) if missing_table("lists", &e) => {
             newer_missing = true;
             (Vec::new(), None)
         }
         other => other?,
     };
-    let (list_items, c8) = match cloud
-        .pull::<ListItemRow>(
-            http,
-            session,
-            "list_items",
-            "profile_uid,list_uid,meta_id",
-            &cursor("list_items")?,
-        )
-        .await
-    {
+    let (list_items, c8) = match list_items {
         Err(e) if missing_table("list_items", &e) => {
             newer_missing = true;
             (Vec::new(), None)
@@ -512,37 +501,72 @@ mod tests {
     use crate::store::{Progress, SEEDED_PROFILE};
 
     /// Trakt and SIMKL never forget: the mark a person took off here comes back with an import
-    /// unless its deletion is still known, however old (R-TRK-4).
+    /// unless its deletion is still known, however old (R-TRK-4). So does a stock add-on, with
+    /// the next device that signs in: each one brings its own.
     #[test]
-    fn old_deletions_go_except_seen_marks_of_a_connected_profile() {
+    fn old_deletions_go_except_seen_marks_of_a_connected_profile_and_stock_addons() {
         let s = Store::open_in_memory().unwrap();
         let other = s.create_profile("Bia", "#000", None).unwrap().id;
         s.connect_tracker(SEEDED_PROFILE, "trakt", "t", None, None, None)
             .unwrap();
         let old = now() - (TOMBSTONE_DAYS + 1) * 86_400;
-        for (profile, kind) in [
-            (SEEDED_PROFILE, "watched"),
-            (SEEDED_PROFILE, "library"),
-            (other, "watched"),
+        for (profile, kind, key) in [
+            (SEEDED_PROFILE, "watched", "tt1"),
+            (SEEDED_PROFILE, "library", "tt1"),
+            (other, "watched", "tt1"),
+            (0, "addon", crate::CINEMETA_URL),
+            (0, "addon", NORMAL),
         ] {
             s.conn
                 .execute(
                     "INSERT INTO tombstones (profile_id, kind, item_key, deleted_at, dirty)
-                     VALUES (?1, ?2, 'tt1', ?3, 0)",
-                    rusqlite::params![profile, kind, old],
+                     VALUES (?1, ?2, ?3, ?4, 0)",
+                    rusqlite::params![profile, kind, key, old],
                 )
                 .unwrap();
         }
         s.drop_old_tombstones().unwrap();
         let left: Vec<(i64, String)> = s
             .conn
-            .prepare("SELECT profile_id, kind FROM tombstones")
+            .prepare("SELECT profile_id, item_key FROM tombstones ORDER BY profile_id")
             .unwrap()
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        assert_eq!(left, [(SEEDED_PROFILE, "watched".to_owned())]);
+        assert_eq!(
+            left,
+            [
+                (0, crate::CINEMETA_URL.to_owned()),
+                (SEEDED_PROFILE, "tt1".to_owned())
+            ]
+        );
+
+        // A new device brought its own to the account, which no longer knew: it is told again,
+        // once. One somebody installed is theirs, and arrives.
+        let stock = addon_row(crate::CINEMETA_URL, 0, false);
+        s.apply_pull(
+            "u",
+            &pull_of(vec![stock.clone()]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        assert!(s.pending_addons("u").unwrap().is_empty());
+        let out = s.outbox().unwrap();
+        let told: Vec<_> = out.addons.iter().filter(|r| r.deleted).collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].transport_url, crate::CINEMETA_URL);
+        s.mark_pushed(&out).unwrap();
+        assert!(s.outbox().unwrap().addons.iter().all(|r| !r.deleted));
+        s.apply_pull(
+            "u",
+            &pull_of(vec![addon_row(crate::CINEMETA_URL, now(), false)]),
+            &Default::default(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(s.pending_addons("u").unwrap().len(), 1);
     }
 
     /// A position in an episode of "tt1", with a source that must never leave the device.
@@ -801,6 +825,31 @@ mod tests {
         assert_eq!(installed(&st), [NORMAL]);
     }
 
+    /// The screens load again only after a pull that counted something: an add-on removed,
+    /// switched off or moved on another device is one, and its rows read again are not.
+    #[test]
+    fn an_addon_removed_or_switched_elsewhere_counts_as_a_change() {
+        let st = Store::open_in_memory().unwrap();
+        let pull = |row: &AddonRow| {
+            let rows = pull_of(vec![row.clone()]);
+            st.apply_pull("u", &rows, &Default::default(), false)
+                .unwrap()
+        };
+        pull(&addon_row(NORMAL, 5, false));
+        install_pending(&st);
+
+        let off = AddonRow {
+            enabled: false,
+            ..addon_row(NORMAL, 6, false)
+        };
+        assert_eq!((pull(&off), pull(&off)), (1, 0), "switched off");
+        let gone = addon_row(NORMAL, 7, true);
+        assert_eq!((pull(&gone), pull(&gone)), (1, 0), "removed");
+        assert!(installed(&st).is_empty());
+        let never_here = addon_row("https://y.example/manifest.json", 7, true);
+        assert_eq!(pull(&never_here), 0, "nothing of it on screen");
+    }
+
     /// A removal on another device takes the add-on out of the waiting list under whatever
     /// spelling either row has.
     #[test]
@@ -939,6 +988,37 @@ mod tests {
             out.library.iter().all(|r| !r.deleted),
             "X's deletions don't go to Y"
         );
+    }
+
+    /// The main profile manages the add-ons and never becomes a kids one: whose it is, in a
+    /// family that already chose, isn't changed by a device that comes from a deleted account.
+    #[test]
+    fn after_deleting_the_account_another_one_keeps_its_main_profile() {
+        let st = Store::open_in_memory().unwrap();
+        st.settle_main_profile().unwrap();
+        let own = st.setting(keys::MAIN_PROFILE).unwrap().unwrap();
+        st.mark_pushed(&st.outbox().unwrap()).unwrap();
+        st.forget_deleted_account("x").unwrap();
+        assert_eq!(st.setting(keys::MAIN_PROFILE).unwrap(), Some(own.clone()));
+
+        // Account Y chose its own long before this device settled on one.
+        let y = Store::open_in_memory().unwrap();
+        let theirs = y.create_profile("Leo", "#8CA0C8", None).unwrap().uid;
+        let family = Outbox {
+            profiles: y.outbox().unwrap().profiles,
+            settings: vec![SettingRow {
+                key: keys::MAIN_PROFILE.into(),
+                value: theirs.clone(),
+                updated_at: 100,
+            }],
+            ..Default::default()
+        };
+        st.mark_all_dirty().unwrap();
+        st.apply_pull("y", &family, &Default::default(), true)
+            .unwrap();
+        assert_eq!(st.setting(keys::MAIN_PROFILE).unwrap(), Some(theirs));
+        let sent = st.outbox().unwrap().settings;
+        assert!(sent.iter().all(|r| r.value != own), "{sent:?}");
     }
 
     #[tokio::test]
