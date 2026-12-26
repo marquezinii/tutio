@@ -61,6 +61,22 @@ describe("modal", () => {
     expect(bar.inert).toBe(false);
   });
 
+  it("only_the_kept_part_of_a_sibling_stays_usable", () => {
+    const { bar, dialog } = page();
+    // The Windows app's bar: the window's own buttons at the end of it.
+    bar.innerHTML = `<nav><a href="/">home</a></nav><div class="end"><button id="me">me</button><div id="controls" data-modal-keep><button>close</button></div></div>`;
+    const [nav, me, controls] = ["nav", "#me", "#controls"].map((s) => bar.querySelector<HTMLElement>(s)!);
+    const lower = modal(dialog("trailer"));
+    const upper = modal(dialog("pin"));
+    // An inert ancestor would take the buttons with it.
+    expect([bar.inert, bar.querySelector<HTMLElement>(".end")!.inert, controls.inert]).toEqual([false, false, false]);
+    expect([nav.inert, me.inert]).toEqual([true, true]);
+    lower.destroy();
+    expect([nav.inert, me.inert]).toEqual([true, true]);
+    upper.destroy();
+    expect([nav.inert, me.inert]).toEqual([false, false]);
+  });
+
   it("focus_self_focuses_the_dialog_not_its_first_control", async () => {
     const { dialog } = page();
     const d = dialog("gate");

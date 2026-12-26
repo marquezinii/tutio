@@ -95,6 +95,9 @@ export type ViewingStatusOut = { on: boolean; empty: boolean; account: boolean }
 
 export type RustCommands = {
   addon_install: { args: { url: string }; ret: AddonOut };
+  addon_link_take: { args: void; ret: string | null };
+  addon_links_on: { args: void; ret: boolean };
+  addon_links_set: { args: { on: boolean }; ret: void };
   addon_remove: { args: { transportUrl: string }; ret: void };
   addon_set_enabled: { args: { transportUrl: string; enabled: boolean }; ret: void };
   addons_answer: { args: void; ret: boolean };

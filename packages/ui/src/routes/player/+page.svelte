@@ -16,10 +16,12 @@
   import { trackLabel } from "#lib/langs.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
   import { castOfVideo, peopleOn } from "#lib/cast.ts";
+  import { answerClosing, saveBeforeClosing } from "#lib/closing.ts";
+  import { wheelNotches } from "#lib/windowInput.ts";
   import type { Playback } from "#lib/commands.ts";
   import { FINISHED, endOf, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
@@ -1299,18 +1301,15 @@
   }
 
   /**
-   * Mouse wheel over the picture: 5% per notch (a menu's own list still scrolls). Touchpads
-   * send many small steps per swipe, so the distance adds up to whole notches first.
+   * Mouse wheel over the picture: 5% per notch (a menu's own list still scrolls). With Ctrl it
+   * is the size of the interface, not the volume (the window's in the app, a browser's own).
    */
-  let wheel = 0;
+  const wheel = wheelNotches();
   function onWheel(e: WheelEvent) {
-    if ((e.target as Element | null)?.closest?.(".menu")) return;
+    if (e.ctrlKey || (e.target as Element | null)?.closest?.(".menu")) return;
     poke();
-    wheel += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-    const notches = Math.trunc(wheel / 100);
-    if (!notches) return;
-    wheel -= notches * 100;
-    changeVolume(-notches * 5);
+    const notches = wheel(e);
+    if (notches) changeVolume(-notches * 5);
   }
 
   function changeVolume(delta: number) {
@@ -1524,6 +1523,7 @@
       cardOpen: !!nextInCredits,
       fullscreen,
       onButton: e.target instanceof HTMLButtonElement,
+      f11: isDesktopApp,
     });
     switch (action?.kind) {
       case "toggle":
@@ -1577,15 +1577,29 @@
     }
   }
 
+  /**
+   * The Windows app's page was reloaded in the middle of a film (nothing in the app asks for it,
+   * a WebView still can): the film would go on out of sight, and the window refuse to close.
+   */
+  function endWhatWasOn(win: Window) {
+    answerClosing(win);
+    api.playerStop().catch(() => {});
+    api.discordPresence(null).catch(() => {});
+    api.mediaControls(null).catch(() => {});
+    hideVideo();
+    win.isFullscreen().then((full) => (full ? win.setFullscreen(false) : undefined)).catch(() => {});
+  }
+
   $effect(() => {
     if (!request) {
+      if (win && !isAndroid) endWhatWasOn(win);
       // In this page's place: Back would come here again and be sent away again.
       goto("/", { replace: true });
       return;
     }
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
-    const unclose = win && !isAndroid ? win.onCloseRequested(async () => saveProgress(true, "stopped")) : Promise.resolve(() => {});
+    const unclose = win && !isAndroid ? saveBeforeClosing(win, () => saveProgress(true, "stopped")) : undefined;
     // A browser's tab waits for nobody: the place is saved as it goes out of sight (a phone may
     // end it there), and as it closes, sent too, if there is still time.
     const hiding = () => {
@@ -1718,7 +1732,7 @@
       if (subDelay !== 0) api.playerSet("sub-delay", 0).catch(() => {});
       if (audioDelay !== 0) api.playerSet("audio-delay", 0).catch(() => {});
       unlisten.then((f) => f(), () => {});
-      unclose.then((f) => f(), () => {});
+      unclose?.();
       unback.then((l) => l?.unregister()).catch(() => {});
     };
   });

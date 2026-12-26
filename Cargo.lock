@@ -5789,6 +5789,7 @@ dependencies = [
  "tutio-player",
  "tutio-shell",
  "windows 0.101.0",
+ "windows-registry",
  "wiremock",
 ]
 

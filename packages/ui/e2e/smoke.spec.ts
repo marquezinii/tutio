@@ -172,6 +172,28 @@ test("a title opens and lists its sources", async ({ page }) => {
   await expect(sources.getByRole("link", { name: /add-ons/i })).toBeVisible();
 });
 
+test("enlarged in its smallest window, the Windows app keeps the window's buttons in sight", async ({ page }) => {
+  // The app has this layout at any width (lib/layout.svelte.ts); a browser this narrow, the phone's.
+  await page.route("**/layout.svelte.ts*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace(/PHONE_MAX = \d+/, "PHONE_MAX = 0") });
+  });
+  await openHome(page);
+  // 960x600 at 150% and at 200%.
+  for (const [width, height] of [[640, 400], [480, 300]]) {
+    await page.setViewportSize({ width, height });
+    for (const name of ["Minimize", "Maximize", "Close"]) {
+      await expect(page.locator("header.bar").getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    // The last of the links is still there for the keyboard, which brings it into view.
+    const links = page.locator("header.bar nav").getByRole("link");
+    const addons = links.filter({ hasText: "Add-ons" });
+    await links.first().focus();
+    await addons.focus();
+    await expect(addons).toBeInViewport({ ratio: 0.9 });
+  }
+});
+
 test("a trailer plays over the title's page, the next one when YouTube refuses one", async ({ page }) => {
   await openHome(page);
   // A stand-in for YouTube's player: it refuses the first trailer the way YouTube does when
@@ -187,6 +209,12 @@ test("a trailer plays over the title's page, the next one when YouTube refuses o
   await expect(box).toBeVisible();
   await expect(box.locator("iframe")).toHaveAttribute("src", /\/embed\/secondTrail\?/);
   await expect(box.getByRole("button", { name: "Open on YouTube" })).toBeVisible();
+  // The window's own buttons stay above it and are the window's: a click there used to fall
+  // through to the backdrop and close the trailer. The rest of the bar is covered.
+  await page.getByRole("button", { name: "Maximize" }).click();
+  await expect(box).toBeVisible();
+  await expect(page.locator("header.bar nav")).toHaveAttribute("inert");
+  await box.getByRole("button", { name: "Open on YouTube" }).focus();
   await page.keyboard.press("Escape");
   await expect(box).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Trailer" })).toBeFocused();
@@ -713,6 +741,77 @@ test("settings switch Discord's \"Watching\" on and keep it", async ({ page }) =
   await page.getByRole("link", { name: "Home" }).first().click();
   await page.getByRole("link", { name: "Settings" }).first().click();
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toBeChecked();
+});
+
+const linkArrives = (page: Page, address: string) =>
+  page.evaluate((detail) => dispatchEvent(new CustomEvent("mock:addon-link", { detail })), address);
+
+test("settings let install links open Tutio, and keep it", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const links = page.getByRole("checkbox", { name: "Open install links with Tutio" });
+  await expect(links).not.toBeChecked();
+  await page.locator("#complementos label.switch", { has: links }).click();
+  await expect(links).toBeChecked();
+  await page.getByRole("link", { name: "Home" }).first().click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(links).toBeChecked();
+});
+
+test("an install link fills in the address and waits for the person, never over a film", async ({ page }) => {
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("button", { name: "Watch", exact: true }).click();
+  await expect(page).toHaveURL(/\/player/);
+  await linkArrives(page, "https://addon.example/key=secret/manifest.json");
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/player/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/addons$/);
+  const address = page.getByLabel("Add-on address");
+  await expect(address).toHaveValue("https://addon.example/key=secret/manifest.json");
+  // Who asks is said without the key, and it says so only of that address.
+  const asked = page.getByRole("status").filter({ hasText: "A page asked to install the add-on at addon.example" });
+  await expect(asked).toBeVisible();
+  // Enter goes nowhere: the button is not under the person's fingers. (Trying to install says
+  // here that a browser can't.)
+  const tried = page.getByRole("alert");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  await expect(tried).toHaveCount(0);
+  await address.fill("https://other.example/manifest.json");
+  await expect(asked).toHaveCount(0);
+  // Another one, with the page already open.
+  await linkArrives(page, "https://second.example/manifest.json");
+  await expect(address).toHaveValue("https://second.example/manifest.json");
+  // The Enter that let the browser open Tutio may still be down: the field no longer has the focus.
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  await expect(tried).toHaveCount(0);
+  await page.locator("form").getByRole("button", { name: "Install" }).click();
+  await expect(tried).toBeVisible();
+});
+
+test("an install link waits for \"Who's watching?\" and for the first-launch guide, the last one of many", async ({ page }) => {
+  await fixedCinemeta(page);
+  const address = page.getByLabel("Add-on address");
+  await page.goto("/?seed");
+  const gate = page.getByRole("dialog", { name: "Who's watching?" });
+  await expect(gate).toBeVisible();
+  for (const host of ["one", "two", "three"]) await linkArrives(page, `https://${host}.example/manifest.json`);
+  await page.waitForTimeout(300);
+  await expect(gate).toBeVisible();
+  await expect(page).toHaveURL(/\/\?seed$/);
+  await gate.getByRole("button", { name: /Felipe/ }).click();
+  await expect(address).toHaveValue("https://three.example/manifest.json");
+  await expect(page).toHaveURL(/\/addons$/);
+
+  const guide = await openFirstLaunch(page);
+  await linkArrives(page, "https://first.example/manifest.json");
+  await page.waitForTimeout(300);
+  await expect(guide).toBeVisible();
+  await guide.getByRole("button", { name: "Skip setup" }).click();
+  await expect(address).toHaveValue("https://first.example/manifest.json");
 });
 
 test("settings connect Trakt with a code, show who is connected, and disconnect", async ({ page }) => {
@@ -1607,6 +1706,11 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.locator("ul.profiles").getByRole("button", { name: "Edit" })).toHaveCount(0);
   // The language decides which country rates its titles: not the kid's to change.
   await expect(page.getByRole("combobox", { name: "Language", exact: true })).toBeDisabled();
+  // Install links are refused, and there is nothing to switch.
+  await expect(page.locator("#complementos")).toHaveCount(0);
+  await linkArrives(page, "https://addon.example/manifest.json");
+  await expect(page.getByRole("alert").filter({ hasText: "Only the main profile can change add-ons." })).toBeVisible();
+  await expect(page).toHaveURL(/\/settings/);
   // Nothing goes to Discord from a kids profile.
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toHaveCount(0);
   // Nor to Trakt or SIMKL.

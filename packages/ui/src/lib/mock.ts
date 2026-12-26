@@ -204,6 +204,15 @@ export function lockFamily(on: boolean) {
   settings.set("account.addons_locked", on ? "1" : "0");
   tell("sync-changed");
 }
+// Install links (the Windows app): `mock:addon-link` (detail: the address) is one arriving.
+let linksOn = false;
+let linkWaiting: string | null = null;
+if (typeof window !== "undefined")
+  window.addEventListener("mock:addon-link", (e) => (linkWaiting = (e as CustomEvent<string>).detail));
+/** The backend's rule for who changes add-ons (R-ADD-4). */
+function changeAddons() {
+  if (isKids() || (familyLocked() && active !== mainId())) throw new Error("addons_locked");
+}
 const blockedNow = () => (tmdbRests && isKids() ? "resting" as const : null);
 
 // Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a
@@ -794,6 +803,17 @@ const handlers: Handlers = {
   device_insets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   discord_available: () => true,
   discord_presence: () => {},
+  addon_links_on: () => linksOn,
+  addon_links_set: ({ on }) => {
+    changeAddons();
+    linksOn = on;
+  },
+  addon_link_take: () => {
+    const waiting = linkWaiting;
+    linkWaiting = null;
+    if (waiting) changeAddons();
+    return waiting;
+  },
   media_controls: () => {},
 };
 
