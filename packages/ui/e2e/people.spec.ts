@@ -1,0 +1,209 @@
+import { devices, expect, test, type Page } from "@playwright/test";
+import { androidBack, askedOf, inApp } from "./app";
+
+// Who is watching, their PINs and what the account's page changed meanwhile (R-PROF-4, R-PROF-9,
+// R-PROF-10, R-PROF-11), over the preview's own family: Felipe (the main profile), Ana, Clarissa
+// (whose PIN is 1234), Nilson and Bia (a child).
+const titles = (type: string) =>
+  Array.from({ length: 8 }, (_, i) => ({ id: `tt${type === "movie" ? 100 : 200}${i}`, type, name: `${type === "movie" ? "Film" : "Show"} ${i + 1}`, genres: ["Drama", "Family"] }));
+
+async function catalogs(page: Page) {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "v3-cinemeta.strem.io") return route.abort();
+    const path = decodeURIComponent(url.pathname);
+    const extra = [{ name: "search" }, { name: "genre", options: ["Drama"] }];
+    if (path.endsWith("/manifest.json"))
+      return route.fulfill({
+        json: {
+          id: "com.linvo.cinemeta", version: "3.0.0", name: "Cinemeta", resources: ["catalog", "meta"], types: ["movie", "series"], idPrefixes: ["tt"],
+          catalogs: ["movie", "series"].map((type) => ({ type, id: "top", name: "Popular", extra })),
+        },
+      });
+    const catalog = path.match(/\/catalog\/(movie|series)\//);
+    if (catalog) return route.fulfill({ json: { metas: titles(catalog[1]) } });
+    const meta = path.match(/\/meta\/(movie|series)\/([^/]+)\.json$/);
+    return route.fulfill({ json: meta ? { meta: { ...titles(meta[1]).find((m) => m.id === meta[2]), videos: [] } } : {} });
+  });
+}
+
+const gate = (page: Page) => page.getByRole("dialog", { name: "Who's watching?" });
+const who = (page: Page, name: RegExp) => gate(page).getByRole("button", { name });
+const card = (page: Page) => page.locator("a.card").first();
+const avatar = (page: Page) => page.getByRole("link", { name: /Switch profile/ });
+async function library(page: Page) {
+  await page.getByRole("link", { name: "Library", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/library$/);
+}
+/** What the account's page changed, arriving with a sync. */
+const accountSays = (page: Page, detail: object[]) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("mock:sync-changed", { detail })), detail);
+
+async function open(page: Page, name = /Felipe/, query = "seed") {
+  await catalogs(page);
+  await page.goto(`/?${query}`);
+  await who(page, name).click();
+  if (query !== "seed" || !/Clarissa/.test(name.source)) await expect(card(page)).toBeVisible();
+}
+
+test.describe("on a phone", () => {
+  const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
+  test.use(phone);
+
+  test("who's watching opened by mistake goes back to the page as it was left", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => scrollTo(0, 200));
+    await expect.poll(() => page.evaluate(() => Math.round(scrollY))).toBe(200);
+    await avatar(page).evaluate((a: HTMLElement) => a.click());
+    await expect(gate(page)).toBeVisible();
+    await expect(card(page)).toBeHidden();
+    await gate(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(gate(page)).toHaveCount(0);
+    await expect(card(page)).toBeAttached();
+    expect(await page.evaluate(() => Math.round(scrollY))).toBe(200);
+    // Choosing oneself is the same; somebody else starts at home.
+    await library(page);
+    await avatar(page).click();
+    await who(page, /Felipe/).click();
+    await expect(page).toHaveURL(/\/library$/);
+    await avatar(page).click();
+    await who(page, /Ana/).click();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+  });
+
+  test("nobody goes back to a profile that another device deleted", async ({ page }) => {
+    await open(page, /Ana/);
+    await avatar(page).click();
+    await expect(gate(page).getByRole("button", { name: "Cancel" })).toBeVisible();
+    // What a deletion does to the list: the backend goes on as another one.
+    await accountSays(page, [{ id: 2, uid: "somebody-else" }]);
+    await expect(gate(page).getByRole("button", { name: "Cancel" })).toHaveCount(0);
+    await expect(gate(page)).toBeVisible();
+  });
+});
+
+test.describe("in the Android app", () => {
+  const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
+  test.use(phone);
+  test.beforeEach(({ page }) => inApp(page));
+
+  test("Back leaves who's watching, not the page under it", async ({ page }) => {
+    await open(page);
+    await library(page);
+    await avatar(page).tap();
+    await expect(gate(page)).toBeVisible();
+    await androidBack(page);
+    await expect(gate(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/library$/);
+  });
+});
+
+test("five wrong PINs: the pause is said once, the field keeps the focus, and the account's page ends it", async ({ page }) => {
+  await open(page, /Clarissa/);
+  const prompt = page.getByRole("dialog", { name: "Enter Clarissa's PIN" });
+  const field = prompt.getByLabel("PIN");
+  await expect(prompt.getByText("Forgot it?")).toHaveCount(0);
+  for (let i = 0; i < 4; i++) {
+    await field.fill("0000");
+    await prompt.getByRole("button", { name: "Open" }).click();
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+  }
+  await expect(prompt.getByRole("alert")).toHaveText("That's not the PIN. Try again.");
+  await expect(prompt.getByRole("button", { name: "My account" })).toBeVisible();
+  // Nothing under the prompt answers the keyboard, wherever in it the focus is.
+  await prompt.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("/");
+  await expect(page).toHaveURL((url) => url.pathname === "/");
+  await field.fill("0000");
+  await prompt.getByRole("button", { name: "Open" }).click();
+  const said = prompt.getByRole("alert").locator("span").first();
+  await expect(said).toHaveText("Too many tries. Wait 30 s.");
+  await expect(prompt.getByText(/Wait 2\d s\./)).toBeVisible();
+  await expect(said).toHaveText("Too many tries. Wait 30 s.");
+  await expect(field).toBeFocused();
+  await expect(field).not.toBeEditable();
+  // Another PIN was set on the account's page: it can be typed at once.
+  await accountSays(page, [{ id: 3, locked: true }]);
+  await expect(field).toBeEditable();
+  await field.fill("1234");
+  await page.keyboard.press("Enter");
+  await expect(prompt).toHaveCount(0);
+  await expect(gate(page)).toHaveCount(0);
+});
+
+test("a profile whose PIN was taken away while it was asked opens", async ({ page }) => {
+  await open(page, /Clarissa/);
+  await expect(page.getByRole("dialog", { name: "Enter Clarissa's PIN" })).toBeVisible();
+  await accountSays(page, [{ id: 3, locked: false }]);
+  await expect(gate(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Profile: Clarissa/ })).toBeVisible();
+});
+
+test("leaving a kids profile says whose PIN it takes", async ({ page }) => {
+  await open(page, /Bia/);
+  await accountSays(page, [{ id: 1, locked: true }]);
+  await page.getByRole("button", { name: /Switch profile/ }).click();
+  const menu = page.getByRole("menu");
+  // The menu says who is a child and who has a PIN.
+  await expect(menu.getByRole("menuitemradio", { name: /Bia/ }).getByText("Kids")).toBeVisible();
+  await expect(menu.getByRole("menuitemradio", { name: /Clarissa/ }).getByRole("img", { name: "Locked with a PIN" })).toBeVisible();
+  await menu.getByRole("menuitemradio", { name: /Ana/ }).click();
+  const prompt = page.getByRole("dialog", { name: "Ask Felipe to enter their PIN" });
+  await prompt.getByLabel("PIN").fill("0000");
+  await prompt.getByRole("button", { name: "Open" }).click();
+  // A child is told, and not taken there.
+  await expect(prompt.getByText("Forgot it?")).toBeVisible();
+  await expect(prompt.getByRole("button", { name: "My account" })).toHaveCount(0);
+});
+
+test("asked again after a while, the same person finds the page where they left it", async ({ page }) => {
+  await page.clock.install();
+  await open(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const after = page.getByRole("combobox", { name: "Ask again after" });
+  await after.selectOption("5");
+  await after.focus();
+  const row = page.getByRole("heading", { name: "Player shortcuts" });
+  await row.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const at = await page.evaluate(() => Math.round(scrollY));
+  expect(at).toBeGreaterThan(500);
+  await page.clock.runFor("05:10");
+  await expect(gate(page).getByRole("button", { name: "Cancel" })).toHaveCount(0);
+  await who(page, /Felipe/).hover();
+  await page.mouse.wheel(0, 400);
+  await who(page, /Felipe/).click();
+  await expect(row).toBeVisible();
+  await expect(after).toBeFocused();
+  expect(await page.evaluate(() => Math.round(scrollY))).toBe(at);
+});
+
+test.describe("the Windows app", () => {
+  test.beforeEach(({ page }) => inApp(page));
+
+  // The browser in front of the window hides nothing: only the focus tells the person is back.
+  test("looks for what the account's page changed as the person comes back from it", async ({ page }) => {
+    await open(page, /Clarissa/);
+    const syncs = async () => (await askedOf(page, "sync_now")).length;
+    const back = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const prompt = page.getByRole("dialog", { name: "Enter Clarissa's PIN" });
+    await prompt.getByLabel("PIN").fill("0000");
+    await prompt.getByRole("button", { name: "Open" }).click();
+    await back();
+    expect(await syncs()).toBe(0);
+    await prompt.getByRole("button", { name: "My account" }).click();
+    expect(await askedOf(page, "open_link")).toEqual([{ url: "https://tutio.online/en/account" }]);
+    await back();
+    await back();
+    expect(await syncs()).toBe(2);
+  });
+
+  test("sends a new profile to the account at once", async ({ page }) => {
+    await open(page);
+    await page.getByRole("link", { name: "Settings" }).first().click();
+    await page.getByRole("button", { name: "Add profile" }).click();
+    await page.getByLabel("Name").fill("Lia");
+    await page.getByRole("button", { name: "Create profile" }).click();
+    await expect(page.locator("ul.profiles li", { hasText: "Lia" })).toBeVisible();
+    expect(await askedOf(page, "sync_now")).toHaveLength(1);
+  });
+});

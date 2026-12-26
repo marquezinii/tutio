@@ -1,11 +1,13 @@
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
   import { goto } from "$app/navigation";
-  import { MAX_PROFILES, isKids, session, switchProfile, viewer } from "#lib/session.svelte.ts";
+  import { MAX_PROFILES, isKids, mayGoBack, pageWaits, session, switchProfile, viewer } from "#lib/session.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { modal } from "#lib/a11y.ts";
+  import { closeOnBack } from "#lib/back.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
+  import ProfileMarks from "./ProfileMarks.svelte";
 
   const size = $derived(layout.mobile ? 92 : 132);
 
@@ -27,12 +29,18 @@
   async function pick(id: number) {
     // Read first: choosing somebody clears it.
     const next = session.next;
-    const was = viewer();
+    const waits = pageWaits() ? viewer() : null;
     if (!(await open(id))) return;
-    if (next === null && viewer() === was) return;
+    if (viewer() === waits) return;
     // Add-ons are not for a kids profile.
     goto(isKids() ? "/" : (next ?? "/"), { replace: true });
   }
+
+  // Opened by hand: back to the page it covers, as whoever was there.
+  const back = $derived(mayGoBack() ? () => void open(session.active) : undefined);
+  $effect(() => {
+    if (back) return closeOnBack(back);
+  });
 
   /** Settings opens as the profile in use, which nobody chose yet: its PIN is asked too. */
   async function manage(page: string) {
@@ -41,8 +49,17 @@
 </script>
 
 <!-- Opens by itself at launch: the dialog takes focus, not the first profile, so no focus ring
-     shows until the keyboard is used (Tab reaches the profiles). -->
-<div class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title" tabindex="-1" use:modal={{ focusSelf: true }}>
+     shows until the keyboard is used (Tab reaches the profiles). Kept out of the inert cover of a
+     sheet left open on the page under it. -->
+<div
+  class="gate"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="gate-title"
+  tabindex="-1"
+  data-modal-keep
+  use:modal={{ focusSelf: true, onEscape: back }}
+>
   <h1 id="gate-title">{t("profile.whoIsWatching")}</h1>
   {#if failed}<p class="err" role="alert">{t("profile.switchFailed")}</p>{/if}
   <ul>
@@ -50,7 +67,7 @@
       <li style:--i={i}>
         <button onclick={() => pick(p.id)}>
           <Avatar name={p.name} color={p.color} avatar={p.avatar} {size} />
-          <span>{p.name}{#if p.kids}<span class="kids">{t("kids.badge")}</span>{/if}{#if p.locked}<span class="lock" aria-label={t("pin.locked")}><Icon name="lock" size={14} /></span>{/if}</span>
+          <span>{p.name}<ProfileMarks profile={p} /></span>
         </button>
       </li>
     {/each}
@@ -63,7 +80,10 @@
       </li>
     {/if}
   </ul>
-  <button class="btn" onclick={() => manage("/settings#perfis")}>{t("profile.manage")}</button>
+  <div class="foot">
+    <button class="btn" onclick={() => manage("/settings#perfis")}>{t("profile.manage")}</button>
+    {#if back}<button class="btn" onclick={back}>{t("common.cancel")}</button>{/if}
+  </div>
 </div>
 
 <style>
@@ -162,19 +182,11 @@
   li button:active :global(.avatar) {
     transform: scale(0.98);
   }
-  .kids {
-    margin-left: 6px;
-    padding: 1px 6px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.12);
-    font-size: 0.75em;
-    vertical-align: 1px;
-  }
-  .lock {
-    display: inline-flex;
-    margin-left: 6px;
-    vertical-align: -1px;
-    opacity: 0.75;
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
   }
   .plus {
     display: grid;

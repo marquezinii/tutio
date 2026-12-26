@@ -24,8 +24,8 @@
   import { errorTextOr, locale, setLocale, systemLocale, t } from "#lib/i18n/index.svelte.ts";
   import { showSavedLanguage, startLanguage } from "#lib/savedLanguage.ts";
   import { idle, watchIdle } from "#lib/idle.svelte.ts";
-  import { answerPin } from "#lib/pin.svelte.ts";
-  import { activeProfile, askWhoIsWatching, gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
+  import { answerPin, pinPrompt } from "#lib/pin.svelte.ts";
+  import { activeProfile, askWhoIsWatching, gateNeeded, loadProfiles, pageWaits, session, viewer } from "#lib/session.svelte.ts";
   import { refreshSeen } from "#lib/seenTitles.svelte.ts";
   import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
   import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
@@ -117,10 +117,13 @@
     api.openLink(a.href).catch(() => {});
   }
 
+  // A page nobody sees doesn't move: the guide, "who's watching?" or a PIN is asked over it.
+  const covered = $derived(onboarding.open || gateNeeded() || !!pinPrompt.profile);
+
   // "/" or Ctrl+K (Ctrl+F too: the WebView's find bar is no use here) opens search from anywhere
   // but the player and text fields; on the search page it focuses the box.
   function searchShortcut(e: KeyboardEvent) {
-    if (e.defaultPrevented || !ready || onboarding.open || showGate || page.url.pathname.startsWith("/player")) return;
+    if (e.defaultPrevented || !ready || covered || page.url.pathname.startsWith("/player")) return;
     const typing = (e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
     // Not while typing: an add-on address or a profile name half written would be lost.
     if (typing) return;
@@ -146,6 +149,7 @@
       const action = windowKey(e);
       if (!action) return;
       e.preventDefault();
+      if (covered && (action === "back" || action === "forward")) return;
       if (action === "back") history.back();
       else if (action === "forward") history.forward();
       else zoom(action);
@@ -377,23 +381,30 @@
   <TitleBar {solid} bare={onboarding.open || showGate} />
   {#if onboarding.open}
     <Welcome />
-  {:else if showGate}
-    <ProfileGate />
   {:else}
     <!-- Keyed by who is watching so every page reloads its data after a switch, and when a sync
          makes the profile in use a kids one (or no longer). -->
     {@const notice = phone && page.url.pathname === "/" && noticeDue()}
-    {#key viewer()}
-      <!-- Room below the last row for the update notice, which floats over the page. -->
-      <main class:with-notice={notice} class:came-back={cameBack}>
-        {@render children()}
-      </main>
-    {/key}
-    {#if layout.mobile}<BottomNav />{/if}
-    {#if notice}<UpdateNotice />{/if}
-    {#if linkRefused}<p class="toast" role="alert">{linkRefused}</p>{/if}
-    <!-- What is on this device still opens; what add-ons give waits for the internet (R-UPD-6). -->
-    {#if !net.online && !notice}<p class="offline" role="status">{t("net.offline")}</p>{/if}
+    <!-- Asked again in the middle of a page, "who's watching?" leaves it there, out of sight:
+         whoever comes back finds it as it was, scroll included (R-PROF-11). -->
+    {#if !showGate || pageWaits()}
+      {#key viewer()}
+        <!-- Room below the last row for the update notice, which floats over the page. -->
+        <main class:with-notice={notice} class:came-back={cameBack} class:waits={showGate}>
+          {@render children()}
+        </main>
+      {/key}
+    {/if}
+    <!-- After the page: it is in sight again, and can take the focus back, as this leaves. -->
+    {#if showGate}
+      <ProfileGate />
+    {:else}
+      {#if layout.mobile}<BottomNav />{/if}
+      {#if notice}<UpdateNotice />{/if}
+      {#if linkRefused}<p class="toast" role="alert">{linkRefused}</p>{/if}
+      <!-- What is on this device still opens; what add-ons give waits for the internet (R-UPD-6). -->
+      {#if !net.online && !notice}<p class="offline" role="status">{t("net.offline")}</p>{/if}
+    {/if}
   {/if}
   <PinPrompt />
 {:else if slow}
@@ -447,6 +458,14 @@
   }
   main.came-back {
     overflow-anchor: none;
+  }
+  main.waits {
+    visibility: hidden;
+  }
+  /* Nor does it scroll under the question. */
+  :global(html:has(main.waits)) {
+    overflow: hidden;
+    scrollbar-gutter: stable;
   }
   main.with-notice {
     padding-bottom: calc(var(--bottomnav-h) + 84px);

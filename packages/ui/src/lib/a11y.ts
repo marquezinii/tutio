@@ -83,7 +83,8 @@ export function modal(node: HTMLElement, opts: { onEscape?: () => void; focusSel
       observer?.disconnect();
       node.removeEventListener("keydown", onKey);
       for (const el of made) release(el);
-      if (opener?.isConnected) opener.focus();
+      // The page is where the person left it, also when what had the focus is out of sight there.
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     },
   };
 }

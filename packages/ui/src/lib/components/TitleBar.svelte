@@ -13,6 +13,7 @@
   import { menuKey } from "#lib/a11y.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
+  import ProfileMarks from "./ProfileMarks.svelte";
 
   /**
    * The window's only chrome: brand, navigation and window controls in one floating bar.
@@ -163,6 +164,7 @@
               <button role="menuitemradio" aria-checked={p.id === session.active} onclick={() => pick(p.id)}>
                 <Avatar name={p.name} color={p.color} avatar={p.avatar} size={28} />
                 <span>{p.name}</span>
+                <ProfileMarks profile={p} />
                 {#if p.id === session.active}<Icon name="check" size={16} />{/if}
               </button>
             {/each}
@@ -190,7 +192,7 @@
       onclick={(e) => {
         if (session.profiles.length > 1) {
           e.preventDefault();
-          askWhoIsWatching();
+          askWhoIsWatching(null, true);
         }
       }}
     >
