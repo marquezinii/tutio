@@ -52,6 +52,19 @@ export const MAX_PROFILE_NAME = 48;
 /** The colour behind a letter nobody chose one for (`PROFILE_COLOR` in store/household.rs). */
 export const PROFILE_COLOR = "#8CA0C8";
 
+/**
+ * What goes blank in a row that is deleted, as in a device's own deletions (`outbox` in
+ * crates/tutio-core/src/sync/outbox.rs): others only need its ids and date to learn of it. The
+ * server blanks the titles' names and posters by itself (`tutio_hollow_deleted`), not the rest. A
+ * profile's PIN and kids mark aren't here: they stay, or one brought back would come open
+ * (supabase/migrations/20261222000000_deleted_profile_keeps_its_locks.sql).
+ */
+const BLANKS = {
+  profiles: { name: "-", color: "#000000", avatar: null },
+  progress: { meta_id: "", meta_type: "", name: "", poster: null, background: null, position_secs: 0, duration_secs: 0 },
+  watched: { meta_id: "", meta_type: "", name: "", marked_at: 0 },
+};
+
 /** Rows asked for at a time: PostgREST answers at most a thousand. */
 const PAGE = 1000;
 
@@ -718,14 +731,14 @@ export class Account {
     this.requireRecent();
     const { mainUid } = await this.household();
     if (uid === mainUid) throw new AccountError("main_profile_delete");
-    await this.editProfile(uid, { deleted: true });
+    await this.editProfile(uid, { ...BLANKS.profiles, deleted: true });
     await this.cutViewing(await this.viewingRows(), uid, null, this.now());
   }
 
   /**
    * Takes a title out of what `uid` watched, on every device; without `metaId`, all of it. The
-   * rows stay as deletion marks dated after each of them, which is how a device learns of it; one
-   * watched again meanwhile is newer and stays.
+   * rows stay as deletion marks, blank but for their ids, dated after each of them, which is how a
+   * device learns of it; one watched again meanwhile is newer and stays.
    */
   async forgetWatched(uid, metaId = null) {
     if (metaId === null) this.requireRecent();
@@ -743,7 +756,7 @@ export class Account {
           method: "PATCH",
           token: s.accessToken,
           prefer: "return=minimal",
-          body: { deleted: true, updated_at: Math.max(this.now(), Number(newest.updated_at) + 1) },
+          body: { ...BLANKS[table], deleted: true, updated_at: Math.max(this.now(), Number(newest.updated_at) + 1) },
         }),
       );
     }
@@ -762,7 +775,7 @@ export class Account {
     const marked = new Set(seen.map((r) => r.item_id));
     const rows = stopped
       .filter((r) => !marked.has(r.video_id))
-      .map((r) => ({ profile_uid: uid, item_id: r.video_id, meta_id: "", meta_type: "", name: "", marked_at: 0, updated_at: Math.max(this.now(), Number(r.updated_at) + 1), deleted: true }));
+      .map((r) => ({ profile_uid: uid, item_id: r.video_id, ...BLANKS.watched, updated_at: Math.max(this.now(), Number(r.updated_at) + 1), deleted: true }));
     for (let i = 0; i < rows.length; i += PAGE) await this.upsert("watched", rows.slice(i, i + PAGE));
   }
 
@@ -778,7 +791,7 @@ export class Account {
     ]);
     const at = Math.max(this.now(), ...[...rows, ...marks].map((r) => Number(r.updated_at) + 1));
     // A deletion as a device's push sends it (sync/outbox.rs).
-    await this.upsert("watched", [{ profile_uid: uid, item_id: item, meta_id: "", meta_type: "", name: "", marked_at: 0, updated_at: at, deleted: true }]);
+    await this.upsert("watched", [{ profile_uid: uid, item_id: item, ...BLANKS.watched, updated_at: at, deleted: true }]);
     await this.cutViewing(rows, uid, metaId, at + 1);
   }
 

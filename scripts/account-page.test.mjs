@@ -508,11 +508,14 @@ test("a new profile goes last, with its language there before it", async () => {
 
 test("a profile is deleted with a mark the apps follow; never the main one", async () => {
   const profiles = [person("a", 0), person("b", 1)];
-  const { acc, clock } = account(rowsServer({ profiles, settings: [] }));
+  const { acc, server, clock } = account(rowsServer({ profiles, settings: [] }));
   await acc.signIn("ana@example.com", "pw");
   await rejects(acc.deleteProfile("a"), "main_profile_delete");
   await acc.deleteProfile("b");
   assert.deepEqual([profiles[1].deleted, profiles[1].updated_at], [true, clock.now]);
+  // Whose it was goes with it; its PIN and kids mark stay, for a device that brings it back.
+  const sent = server.calls.find((c) => c.method === "PATCH").body;
+  assert.deepEqual(sent, { name: "-", color: "#000000", avatar: null, deleted: true, updated_at: clock.now });
   clock.now += REAUTH_AFTER_SECS + 1;
   await rejects(acc.deleteProfile("b"), "reauth_needed");
 });
@@ -527,9 +530,15 @@ test("taking a title out of the history marks its rows, dated after the newest",
     { profile_uid: "a", item_id: "m", meta_id: "m", updated_at: 5 },
     { profile_uid: "a", item_id: "s:1:1", meta_id: "s", updated_at: 5 },
   ];
-  const { acc, clock } = account(rowsServer({ progress, watched, settings: [] }));
+  const { acc, server, clock } = account(rowsServer({ progress, watched, settings: [] }));
   await acc.signIn("ana@example.com", "pw");
   await acc.forgetWatched("a", "s");
+  // What was watched goes, as when a device deletes it: only the row's ids and its date stay.
+  const bodies = server.calls.filter((c) => c.method === "PATCH").map((c) => [c.path.split("/").pop(), c.body]);
+  assert.deepEqual(bodies, [
+    ["progress", { meta_id: "", meta_type: "", name: "", poster: null, background: null, position_secs: 0, duration_secs: 0, deleted: true, updated_at: 4_000_001 }],
+    ["watched", { meta_id: "", meta_type: "", name: "", marked_at: 0, deleted: true, updated_at: clock.now }],
+  ]);
   assert.deepEqual(progress.map((r) => [r.deleted ?? false, r.updated_at]), [[true, 4_000_001], [true, 4_000_001], [false, 5]]);
   assert.deepEqual(watched.slice(0, 2).map((r) => [r.deleted ?? false, r.updated_at]), [[false, 5], [true, clock.now]]);
   // The one stopped without a mark leaves the mark's deletion, or an import would bring it back.
