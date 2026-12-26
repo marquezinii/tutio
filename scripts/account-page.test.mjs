@@ -831,7 +831,7 @@ test("the app host's build: strict CSP naming only the sync server, kept out of 
     );
     assert.doesNotMatch(csp, /unsafe|cloudflareinsights/, "no inline code, no analytics beacon");
     assert.match(headers, /X-Robots-Tag: noindex/);
-    assert.equal(readFileSync(join(out, "robots.txt"), "utf8"), "User-agent: *\nDisallow: /\n");
+    assert.equal(readFileSync(join(out, "robots.txt"), "utf8"), "User-agent: *\nAllow: /\n", "a page it may not ask for is one whose noindex it never reads");
     const html = readFileSync(join(out, "account.html"), "utf8");
     assert.match(html, /<meta name="tutio-sync-url" content="https:\/\/abc123\.supabase\.co">/);
     assert.match(html, /<meta name="tutio-sync-key" content="fake-public-key-for-tests">/);
