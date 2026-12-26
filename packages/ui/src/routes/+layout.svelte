@@ -392,8 +392,8 @@
     {#if layout.mobile}<BottomNav />{/if}
     {#if notice}<UpdateNotice />{/if}
     {#if linkRefused}<p class="toast" role="alert">{linkRefused}</p>{/if}
-    <!-- Kept in the browser, Tutio opens without internet: what is on this device is all there is. -->
-    {#if inWeb && !net.online}<p class="offline" role="status">{t("net.offline")}</p>{/if}
+    <!-- What is on this device still opens; what add-ons give waits for the internet (R-UPD-6). -->
+    {#if !net.online && !notice}<p class="offline" role="status">{t("net.offline")}</p>{/if}
   {/if}
   <PinPrompt />
 {:else if slow}
