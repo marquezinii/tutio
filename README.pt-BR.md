@@ -139,14 +139,15 @@ usam filmes abertos da Blender Foundation (CC-BY).
 ## Privacidade
 
 - Tudo fica salvo primeiro no seu computador (SQLite na sua pasta de usuário) e funciona offline.
-- A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcas de visto, tempo assistido, os
-  endereços dos addons e as configurações da conta (o perfil principal, a trava); as fontes nunca
-  saem do seu aparelho. Cada linha é protegida por segurança por usuário (RLS).
+- A sincronização é opcional. Só viajam perfis, biblioteca, listas, progresso, marcas de visto, tempo
+  assistido, os endereços dos addons, o que cada perfil escolheu para si (idioma, áudio, legendas,
+  próximo episódio, pular aberturas) e as configurações da conta (o perfil principal, a trava); as
+  fontes, as buscas, a qualidade do vídeo, o som e a aparência nunca vão para a conta. Cada linha é protegida por segurança por usuário (RLS).
 - Os endereços dos addons viajam como são. Alguns addons põem uma chave pessoal no endereço (uma
   chave de debrid, por exemplo): com a sincronização ligada, essa chave fica guardada na sua conta
   na nuvem, que só a sua conta acessa. No aparelho, a lista de addons e a sessão ficam no banco local do Tutio
   sem criptografia extra; levar isso para o cofre do sistema está nos planos.
-- Apague sua conta na nuvem em Ajustes quando quiser; isso apaga tudo que estava guardado nela.
+- Apague sua conta na nuvem na página dela (tutio.online/conta) quando quiser; isso apaga tudo que estava guardado nela.
 - O app não tem analytics, anúncios nem rastreadores de terceiros. A verificação de atualização é
   contada por dia e por plataforma, e só isso (sem IP, sem aparelho). Nomes, capas e trailers no
   seu idioma, o elenco e a saga de um filme vêm do TMDB, que recebe o código do título e o idioma (e, como qualquer site, o

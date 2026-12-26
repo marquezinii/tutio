@@ -193,16 +193,16 @@ const L = {
     ],
     privacyTitle: "Seus dados são seus.",
     privacy: [
-      "Sem anúncios, sem rastreamento e sem venda de dados. Sem conta, o que você assiste fica só no seu aparelho; com ela, só a biblioteca, o progresso e o tempo assistido viajam, para sincronizar.",
+      "Sem anúncios, sem rastreamento e sem venda de dados. Sem conta, o que você assiste fica só no seu aparelho; com ela, só viaja o que seus aparelhos precisam para ficar iguais.",
       'Quer sair? Excluir a conta em <a href="/conta">Minha conta</a> apaga tudo na hora. <a href="/privacidade">Leia a política de privacidade</a>.',
     ],
     travels: {
       h: "Com a conta, viajam",
-      items: ["os perfis", "a biblioteca", "o progresso, as marcas de visto e o tempo assistido", "os endereços dos add‑ons", "o perfil principal e a trava dos add‑ons", "os PINs e os perfis infantis"],
+      items: ["os perfis", "a biblioteca e as listas", "o progresso, as marcas de visto e o tempo assistido", "o idioma, o áudio e as legendas de cada perfil, e se ele pula aberturas e emenda episódios", "os endereços dos add‑ons", "o perfil principal e a trava dos add‑ons", "os PINs e os perfis infantis"],
     },
     stays: {
       h: "Nunca vão para a conta",
-      items: ["as fontes dos vídeos", "suas buscas", "idioma, player e aparência", "o histórico das fontes"],
+      items: ["as fontes dos vídeos", "suas buscas", "qualidade do vídeo, som e aparência", "o histórico das fontes"],
     },
     faqTitle: "Perguntas frequentes",
     faq: [
@@ -344,16 +344,16 @@ const L = {
     ],
     privacyTitle: "Your data stays yours.",
     privacy: [
-      "No ads, no tracking and no data sales. Without an account, what you watch stays on your device; with one, only your library, progress and time watched travel, to sync.",
+      "No ads, no tracking and no data sales. Without an account, what you watch stays on your device; with one, only what your devices need to match travels.",
       'Want out? Deleting the account in <a href="/en/account">My account</a> erases everything at once. <a href="/en/privacy">Read the privacy policy</a>.',
     ],
     travels: {
       h: "With an account, these travel",
-      items: ["profiles", "the library", "progress, seen marks and time watched", "add‑on addresses", "the main profile and the add‑on lock", "PINs and kids profiles"],
+      items: ["profiles", "the library and lists", "progress, seen marks and time watched", "each profile's language, audio and subtitles, and whether it skips intros and plays the next episode", "add‑on addresses", "the main profile and the add‑on lock", "PINs and kids profiles"],
     },
     stays: {
       h: "These never go to the account",
-      items: ["video sources", "your searches", "language, player and appearance", "the source history"],
+      items: ["video sources", "your searches", "video quality, sound and appearance", "the source history"],
     },
     faqTitle: "Questions",
     faq: [
@@ -919,12 +919,12 @@ write(
 - Content: Tutio hosts, provides and indexes no films or series. Everything comes from the
   add-ons each person installs; it ships only with free catalogs and subtitles (Cinemeta and
   OpenSubtitles). People choose their other add-ons and are responsible for what they watch.
-- Account: optional and free, only to sync profiles, library, lists, progress and add-on
-  addresses between a household's devices. Without one, the app is complete on its device.
+- Account: optional and free, only to sync profiles, library, lists, progress, time watched,
+  each profile's language and subtitle choices and add-on addresses between a household's devices. Without one, the app is complete on its device.
 - Account page: ${SITE}/account (pt-BR: ${SITE}/conta) changes the password, a profile's PIN,
   kids profiles and the family add-on lock, and deletes the account.
-- Privacy: no ads, no tracking, no data sales. Video sources, searches and device preferences
-  never leave the device.
+- Privacy: no ads, no tracking, no data sales. Video sources, searches and the device's own
+  settings (video quality, sound, appearance) never go to the account.
 - Languages: English, Portuguese, Spanish, French and German.
 
 ## Pages

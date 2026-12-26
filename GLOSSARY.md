@@ -84,8 +84,9 @@ The household's choices that belong to the **Account** and reach every **Device*
 _Avoid_: global settings, shared settings
 
 **Device settings** (ajustes do aparelho):
-The choices that stay on one **Device**: language, player, appearance, which **Rows** show,
-**Subtitles**, **Automatic mode** or **Manual mode**.
+The choices that stay on one **Device**: video quality, sound, appearance, which **Rows** show,
+**Automatic mode** or **Manual mode**. What a **Profile** chose for itself (language, audio,
+**Subtitles**, next episode, skipping intros) goes with it to every **Device** of the **Account**.
 _Avoid_: preferences (when the device is meant), synced settings
 
 ## Add-ons and what they give

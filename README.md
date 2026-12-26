@@ -140,8 +140,10 @@ open movies from the Blender Foundation (CC-BY).
 ## Privacy
 
 - Everything is stored locally first (SQLite in your user folder) and works offline.
-- Sync is opt-in. Only profiles, library, progress, seen marks, time watched, add-on addresses and the
-  account settings (the main profile, the family lock) travel; sources never leave your device. Rows are protected by per-user row-level security.
+- Sync is opt-in. Only profiles, library, lists, progress, seen marks, time watched, add-on addresses,
+  what each profile chose for itself (language, audio, subtitles, next episode, skipping intros) and
+  the account settings (the main profile, the family lock) travel; sources, searches, video quality,
+  sound and appearance never go to the account. Rows are protected by per-user row-level security.
 - Add-on addresses travel as they are. Some add-ons put a personal key in the address (a debrid
   key, for instance): with sync on, that key is stored in your cloud account, which only your
   account can read. On the device, the add-on list and the sign-in session are kept in Tutio's local database
