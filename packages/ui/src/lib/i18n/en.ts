@@ -453,6 +453,7 @@ export const en = {
   "web.elsewhereText": "In a browser, Tutio opens in one tab at a time. Use it here and the other tab lets it go.",
   "web.useHere": "Use here",
   "web.failedText": "This browser won't let Tutio keep its data. Private windows and some settings block it: try a regular window of an up-to-date browser.",
+  "web.programText": "Tutio didn't finish loading. Check your connection and reload the page. If it keeps happening, try an up-to-date browser.",
   "web.brokenText": "Tutio's data in this browser can't be read. Reloading may help. If it doesn't, starting over erases it here: what was synced comes back when you sign in, the rest is lost.",
   "web.startOver": "Start over",
   "web.startOverSure": "Press again to erase it all",

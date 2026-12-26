@@ -447,6 +447,7 @@ export default {
   "web.elsewhereText": "Im Browser öffnet sich Tutio immer nur in einem Tab. Nutze es hier, dann gibt der andere Tab es frei.",
   "web.useHere": "Hier nutzen",
   "web.failedText": "Dieser Browser lässt Tutio keine Daten speichern. Private Fenster und manche Einstellungen verhindern das: Versuch es in einem normalen Fenster eines aktuellen Browsers.",
+  "web.programText": "Tutio wurde nicht fertig geladen. Prüf deine Verbindung und lade die Seite neu. Wenn es wieder passiert, versuch es mit einem aktuellen Browser.",
   "web.brokenText": "Tutios Daten in diesem Browser lassen sich nicht lesen. Neu laden kann helfen. Sonst löscht ein Neuanfang sie hier: Synchronisiertes kommt nach der Anmeldung zurück, der Rest geht verloren.",
   "web.startOver": "Neu anfangen",
   "web.startOverSure": "Zum Löschen erneut drücken",

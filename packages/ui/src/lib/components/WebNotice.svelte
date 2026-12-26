@@ -1,6 +1,7 @@
 <script lang="ts">
   // Tutio in a browser: what shows instead of the app when this tab can't have it (another tab
-  // has it open, the browser won't keep a database) or is taking long to get it.
+  // has it open, the browser won't keep a database, the program didn't come) or is taking long to
+  // get it.
   import { t } from "#lib/i18n/index.svelte.ts";
   import { startOver, useHere, web } from "#lib/web.svelte.ts";
 
@@ -18,7 +19,7 @@
     <button class="btn primary" onclick={useHere}>{t("web.useHere")}</button>
   {:else}
     <h1>{kind === "slow" ? t("web.slowTitle") : t("start.failed")}</h1>
-    <p>{kind === "slow" ? t("web.slowText") : broken ? t("web.brokenText") : t("web.failedText")}</p>
+    <p>{t(kind === "slow" ? "web.slowText" : broken ? "web.brokenText" : web.program ? "web.programText" : "web.failedText")}</p>
     <div class="ways">
       <button class="btn primary" onclick={() => location.reload()}>{t("web.reload")}</button>
       <a class="btn" href="https://tutio.online/">{t("web.getApp")}</a>

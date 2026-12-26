@@ -444,6 +444,7 @@ export default {
   "web.elsewhereText": "No navegador, o Tutio abre em uma aba por vez. Use aqui e a outra aba o libera.",
   "web.useHere": "Usar aqui",
   "web.failedText": "Este navegador não deixa o Tutio guardar os dados dele. Janelas anônimas e algumas configurações bloqueiam isso: tente uma janela normal de um navegador atualizado.",
+  "web.programText": "O Tutio não terminou de carregar. Confira a conexão e recarregue a página. Se continuar acontecendo, tente um navegador atualizado.",
   "web.brokenText": "Os dados do Tutio neste navegador não podem ser lidos. Recarregar pode resolver. Se não resolver, começar de novo apaga tudo aqui: o que estava sincronizado volta quando você entrar na conta, o resto se perde.",
   "web.startOver": "Começar de novo",
   "web.startOverSure": "Toque de novo para apagar tudo",

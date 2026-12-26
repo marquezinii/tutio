@@ -139,7 +139,18 @@ test.describe("a database that doesn't open", () => {
     await leaveDatabase(page);
     await page.goto("/");
     await expect(failed(page)).toBeVisible();
+    // Nor is the browser's storage blamed for it: reloading is what may help.
+    await expect(page.getByText("Tutio didn't finish loading.")).toBeVisible();
     await page.waitForTimeout(300);
+    await expect(startOver(page)).toHaveCount(0);
+  });
+
+  test("nor when not even the worker came", async ({ page, context }) => {
+    await webVersion(context);
+    await context.route("**/tutio-worker.js", (route) => route.abort());
+    await page.goto("/");
+    await expect(failed(page)).toBeVisible();
+    await expect(page.getByText("Tutio didn't finish loading.")).toBeVisible();
     await expect(startOver(page)).toHaveCount(0);
   });
 
@@ -150,6 +161,7 @@ test.describe("a database that doesn't open", () => {
     };
     await page.goto("/");
     await expect(failed(page)).toBeVisible();
+    await expect(page.getByText("This browser won't let Tutio keep its data.")).toBeVisible();
     await page.waitForTimeout(300);
     await expect(startOver(page)).toHaveCount(0);
   });

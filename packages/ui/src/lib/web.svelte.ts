@@ -25,7 +25,17 @@ export const web = $state({
   error: "",
   /** Failed because the database kept here doesn't open: starting over is a way out (`startOver`). */
   broken: false,
+  /** Failed because the program didn't come whole, or stopped: reloading may be all it takes. */
+  program: false,
 });
+
+/** What the worker says about why it failed. */
+interface Failure {
+  error?: string;
+  /** The database is there and doesn't open. */
+  database?: boolean;
+  program?: boolean;
+}
 
 type Local = { [K in CommandName]?: (args: ArgsOf<K>) => RetOf<K> | Promise<RetOf<K>> };
 
@@ -143,7 +153,7 @@ function boot(take: boolean) {
         void close("elsewhere");
         return;
       case "failed":
-        void close("failed", String(data.error ?? ""), !!data.database);
+        void close("failed", { error: String(data.error ?? ""), database: !!data.database, program: !!data.program });
         return;
       case "event": {
         let payload: unknown;
@@ -172,7 +182,8 @@ function boot(take: boolean) {
       }
     }
   };
-  worker.onerror = (e) => void close("failed", e.message || "worker");
+  // The worker's own script didn't come, or the core stopped on an error nothing caught.
+  worker.onerror = (e) => void close("failed", { error: e.message || "worker", program: true });
   worker.postMessage({ type: "start", take });
 }
 
@@ -181,24 +192,24 @@ function boot(take: boolean) {
  * language it is in) comes before the calls fail: what they start would otherwise run on a page
  * that still says it is opening.
  */
-async function close(status: "elsewhere" | "failed", error = "", database = false) {
-  closedReason = status === "elsewhere" ? "web_elsewhere" : error || "web_failed";
+async function close(status: "elsewhere" | "failed", failure: Failure = {}) {
+  closedReason = status === "elsewhere" ? "web_elsewhere" : failure.error || "web_failed";
   stopBackgroundSync();
   // The tab that has Tutio decides when a new version comes in: it would take that tab over too.
   if (status === "elsewhere") holdProgram(Infinity);
   worker?.terminate();
   worker = null;
-  await noDatabase(status, error, database);
+  await noDatabase(status, failure);
   dropPending(closedReason);
   markOpened();
 }
 
 /** Why this tab has no database, for the notice (WebNotice.svelte). */
-async function noDatabase(status: "elsewhere" | "failed", error = "", database = false) {
+async function noDatabase(status: "elsewhere" | "failed", { error = "", database = false, program = false }: Failure) {
   // The language chosen in Settings is in the database too: until it was read, the browser's own.
   if (web.status === "starting") await setLocale(systemLocale()).catch(() => {});
   const broken = database && (await databaseKept());
-  Object.assign(web, { status, error, broken });
+  Object.assign(web, { status, error, broken, program });
 }
 
 /** Set by "Use here", for the page that opens next. */
