@@ -355,6 +355,7 @@ export default {
   "reset.title": "Neues Passwort festlegen",
   "reset.text": "Wir schicken dir einen Code per E-Mail, um ein neues Passwort festzulegen.",
   "reset.send": "Code senden",
+  "reset.haveCode": "Ich habe schon einen Code",
   "reset.sentTo": "Wir haben einen Code an {email} geschickt. Er gilt 15 Minuten; sieh auch im Spam-Ordner nach.",
   "reset.code": "Code aus der E-Mail",
   "reset.newPassword": "Neues Passwort",

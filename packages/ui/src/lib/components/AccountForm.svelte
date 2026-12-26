@@ -90,6 +90,14 @@
       </button>
       {#if step === "signIn"}
         <button type="button" class="link" onclick={() => open("reset")}>{t("reset.forgot")}</button>
+      {:else}
+        <!-- The password goes along with the code, which may have come before Tutio was closed. -->
+        <button
+          type="button"
+          class="link"
+          onclick={() => ((step = "confirm"), (error = null))}
+          disabled={busy || !email || password.length < 8}>{t("reset.haveCode")}</button
+        >
       {/if}
     </form>
   {/if}

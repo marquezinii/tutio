@@ -201,7 +201,8 @@ img {
   background: rgba(240, 122, 122, 0.2);
   color: var(--danger);
 }
-.btn:disabled {
+.btn:disabled,
+.link:disabled {
   opacity: 0.55;
   cursor: default;
 }

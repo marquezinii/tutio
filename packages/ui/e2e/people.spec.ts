@@ -202,6 +202,32 @@ test("a device the account no longer takes says so on Home and in the profile me
   await expect(page.getByRole("menuitem", { name: "Sign in again" })).toHaveCount(0);
 });
 
+// Android ended Tutio while the email was read (R-SYNC-2): the code in hand is still good, and asking
+// for another would end it.
+test("a code that came by email is typed in after Tutio opens again", async ({ page }) => {
+  await open(page);
+  await page.goto("/settings?seed#conta");
+  const have = page.getByRole("button", { name: "I already have a code" });
+  await page.getByRole("button", { name: "Forgot your password?" }).click();
+  await expect(have).toBeDisabled();
+  await page.getByLabel("Email").fill("ana@example.com");
+  await have.click();
+  await expect(page.getByLabel("Code from the email")).toBeFocused();
+  await page.getByRole("button", { name: "Back to sign in" }).click();
+  await page.getByRole("button", { name: "Get a code by email instead" }).click();
+  await have.click();
+  await expect(page.getByRole("textbox", { name: /code/i })).toBeFocused();
+  await page.getByRole("button", { name: "Back to sign in" }).click();
+  // A new account: its password goes along with the code.
+  await page.getByRole("button", { name: /Create an account/ }).click();
+  await expect(have).toBeDisabled();
+  await page.getByLabel("Password", { exact: true }).fill("a long password");
+  await have.click();
+  await page.getByRole("textbox", { name: /code/i }).fill("123456");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Signed in as ana@example.com")).toBeVisible();
+});
+
 test.describe("the Windows app", () => {
   test.beforeEach(({ page }) => inApp(page));
 

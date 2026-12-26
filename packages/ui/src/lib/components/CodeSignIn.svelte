@@ -66,6 +66,10 @@
       <button class="btn primary" disabled={busy || !email}>{t("invite.send")}</button>
       <button type="button" class="btn" onclick={oncancel}>{t("invite.back")}</button>
     </div>
+    <!-- The system may have closed Tutio while the email was read: asking again would end that code. -->
+    <button type="button" class="link" onclick={() => ((step = "code"), (error = null))} disabled={busy || !email}>
+      {t("reset.haveCode")}
+    </button>
   </form>
 {:else}
   <form onsubmit={signIn}>

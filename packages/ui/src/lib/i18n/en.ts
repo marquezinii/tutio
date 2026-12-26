@@ -361,6 +361,7 @@ export const en = {
   "reset.title": "Set a new password",
   "reset.text": "We'll email you a code to set a new password.",
   "reset.send": "Email me a code",
+  "reset.haveCode": "I already have a code",
   "reset.sentTo": "We sent a code to {email}. It's valid for 15 minutes; check the spam folder too.",
   "reset.code": "Code from the email",
   "reset.newPassword": "New password",

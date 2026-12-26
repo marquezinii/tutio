@@ -353,6 +353,7 @@ export default {
   "reset.title": "Criar nova senha",
   "reset.text": "Vamos mandar um código para o seu e-mail para você criar uma nova senha.",
   "reset.send": "Enviar código",
+  "reset.haveCode": "Já tenho um código",
   "reset.sentTo": "Mandamos um código para {email}. Ele vale por 15 minutos; confira também a caixa de spam.",
   "reset.code": "Código do e-mail",
   "reset.newPassword": "Nova senha",
