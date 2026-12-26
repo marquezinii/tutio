@@ -208,12 +208,14 @@ pub async fn first_meta(
         while let Some(answer) = answers.get_mut(next).and_then(Option::take) {
             match answer {
                 Ok(meta) => return Ok(meta),
+                // One that didn't answer may still have it: that is what is told.
+                Err(e) if last_err.is_some() && e.is_no_details() => {}
                 Err(e) => last_err = Some(e),
             }
             next += 1;
         }
     }
-    Err(last_err.unwrap_or_else(|| Error::Invalid(format!("no_details: {id}"))))
+    Err(last_err.unwrap_or_else(|| Error::no_details(id)))
 }
 
 /// How long one catalog gets to answer a search before its row shows as failed (less right after
@@ -315,6 +317,49 @@ mod tests {
         };
         assert!(failed(vec![down]).await.starts_with("bad_answer: HTTP 500"));
         assert_eq!(failed(Vec::new()).await, "no_details: tt1");
+    }
+
+    /// An add-on that answered that it doesn't have the title isn't a connection to check.
+    #[tokio::test]
+    async fn a_title_no_addon_has_is_no_connection_problem() {
+        let says = |body: serde_json::Value| ResponseTemplate::new(200).set_body_json(body);
+        let failed = |addons: Vec<Addon>| async move {
+            let e = first_meta(&AddonClient::default(), &addons, "movie", "tt1").await;
+            e.unwrap_err().to_string()
+        };
+        let (_down, down) = meta_addon("down", ResponseTemplate::new(500)).await;
+        for answer in [
+            ResponseTemplate::new(404),
+            says(serde_json::json!({ "meta": null })),
+            says(serde_json::json!({ "meta": {} })),
+            says(serde_json::json!({})),
+            // Cinemeta's, for a film it doesn't know.
+            says(serde_json::json!({ "meta": {
+                "id": "tt1", "type": "movie", "behaviorHints": { "hasScheduledVideos": false }
+            } })),
+        ] {
+            let (_without, without) = meta_addon("without", answer).await;
+            assert_eq!(failed(vec![without.clone()]).await, "no_details: tt1");
+            // One that is down may have it, whichever comes first.
+            for both in [[&without, &down], [&down, &without]] {
+                let e = failed(both.map(Addon::clone).to_vec()).await;
+                assert!(e.starts_with("bad_answer: HTTP 500"), "{e}");
+            }
+        }
+        // A page that is there and can't be read is the add-on's trouble.
+        let (_odd, odd) = meta_addon("odd", says(serde_json::json!({ "meta": "soon" }))).await;
+        assert!(failed(vec![odd]).await.starts_with("bad_answer"));
+    }
+
+    /// An add-on that doesn't have the title leaves it to the one after it.
+    #[tokio::test]
+    async fn an_addon_without_the_title_gives_way_to_the_next() {
+        let nothing = serde_json::json!({ "meta": { "id": "tt1", "type": "movie" } });
+        let nothing = ResponseTemplate::new(200).set_body_json(nothing);
+        let (_a, without) = meta_addon("without", nothing).await;
+        let (_b, with) = meta_addon("with", meta_from("One")).await;
+        let got = first_meta(&AddonClient::default(), &[without, with], "movie", "tt1").await;
+        assert_eq!(got.unwrap().preview.name, "One");
     }
 
     /// Some add-ons answer with their own id for a title asked by its IMDb one. The library, the

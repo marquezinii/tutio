@@ -23,6 +23,36 @@ where
     })
 }
 
+/// People's names: [`lenient_vec`] of them, each as [`plain`] text, the blank ones left out.
+fn names<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let mut names: Vec<String> = lenient_vec(deserializer)?;
+    for name in &mut names {
+        *name = plain(name);
+    }
+    names.retain(|n| !n.is_empty());
+    Ok(names)
+}
+
+/// A person's name as text: Cinemeta sends some with HTML in them ("Josh O&apos;Connor"). It is
+/// shown, searched for and compared with TMDB's.
+fn plain(name: &str) -> String {
+    let mut name = name.trim().to_owned();
+    for (code, text) in [
+        ("&apos;", "'"),
+        ("&#39;", "'"),
+        ("&quot;", "\""),
+        ("&amp;", "&"),
+    ] {
+        if name.contains(code) {
+            name = name.replace(code, text);
+        }
+    }
+    name
+}
+
 /// Optional text: a string (empty counts as missing) or a number; `null`, objects and lists
 /// are taken as missing instead of failing the whole item.
 fn text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -357,9 +387,9 @@ pub struct Meta {
     pub preview: MetaPreview,
     #[serde(default, deserialize_with = "string_or_number")]
     pub runtime: Option<String>,
-    #[serde(default, deserialize_with = "lenient_vec")]
+    #[serde(default, deserialize_with = "names")]
     pub cast: Vec<String>,
-    #[serde(default, deserialize_with = "lenient_vec")]
+    #[serde(default, deserialize_with = "names")]
     pub director: Vec<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub videos: Vec<Video>,
@@ -551,7 +581,30 @@ pub(crate) struct FullCatalogResponse {
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct MetaResponse {
-    pub meta: Meta,
+    /// `None`: the add-on doesn't have the title ([`known`]).
+    #[serde(default, deserialize_with = "known")]
+    pub meta: Option<Meta>,
+}
+
+/// A title's page, unless it says nothing of the title: `null`, empty, or only the id sent back
+/// (Cinemeta's answer for a film it doesn't know).
+fn known<'de, D>(deserializer: D) -> Result<Option<Meta>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let meta: Meta = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Null => return Ok(None),
+        serde_json::Value::Object(o) if o.is_empty() => return Ok(None),
+        serde_json::Value::Array(a) if a.is_empty() => return Ok(None),
+        value => serde_json::from_value(value).map_err(serde::de::Error::custom)?,
+    };
+    let p = &meta.preview;
+    let blank = p.name.is_empty()
+        && meta.videos.is_empty()
+        && [&p.poster, &p.background, &p.description]
+            .iter()
+            .all(|said| said.is_none());
+    Ok((!blank).then_some(meta))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -594,6 +647,19 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(meta.preview.moviedb_id.as_deref(), Some("42"));
+    }
+
+    /// Cinemeta sends some names with HTML in them. The page shows them, and asks TMDB for the
+    /// person by them.
+    #[test]
+    fn peoples_names_are_plain_text() {
+        let meta: Meta = serde_json::from_value(serde_json::json!({
+            "id": "tt1", "type": "movie", "name": "X",
+            "cast": ["Josh O&apos;Connor", " ", "Zoë Kravitz", {}], "director": "Tom &amp; Jerry"
+        }))
+        .unwrap();
+        assert_eq!(meta.cast, ["Josh O'Connor", "Zoë Kravitz"]);
+        assert_eq!(meta.director, ["Tom & Jerry"]);
     }
 
     #[test]

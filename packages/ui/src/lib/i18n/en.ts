@@ -92,12 +92,13 @@ export const en = {
   "detail.watchEpisodeOnly": "Watch episode {n}",
   "detail.torrent": "Torrent",
   "detail.link": "Link",
+  "detail.opensOutside": "Opens outside Tutio",
   "detail.sources": "Sources",
   "detail.sourcesFor": "S{s} E{e}",
   "detail.pickEpisode": "Choose an episode to see where to watch it.",
   "detail.addonFailed": "This add-on didn't answer.",
   "detail.noSources": "None of your installed add-ons has sources for this title.",
-  "detail.sourcesFailed": "None of your add-ons answered. Check your connection and open the title again.",
+  "detail.sourcesFailed": "None of your add-ons answered. Check your connection and try again.",
   "detail.manageAddons": "Manage add-ons",
 
   // search
@@ -791,6 +792,8 @@ export const en = {
   "detail.earlierOne": "The episode before this one isn't marked as seen.",
   "detail.earlierMany": "{n} earlier episodes aren't marked as seen.",
   "detail.markEarlier": "Mark them too",
+  "detail.marked.one": "{n} episode marked as seen",
+  "detail.marked.other": "{n} episodes marked as seen",
   "detail.copyLink": "Copy link",
   "detail.copyLinkHint": "Copy the link to open it in another player (VLC, mpv…)",
   "detail.linkCopied": "Link copied",

@@ -210,6 +210,7 @@ const installed = (id: string, name: string) => ({
 // The ones Tutio installs by itself on the first launch (R-ADD-1) arrive while the page is open.
 test("the Add-ons page shows what arrives by itself, and keeps an order still being saved", async ({ context, page }) => {
   const core = await webVersion(context);
+  core.answers.addons_list = [];
   await page.goto("/addons");
   await expect(page.getByText("No add-ons yet.")).toBeVisible();
   core.answers.addons_list = [installed("one", "One"), installed("two", "Two")];

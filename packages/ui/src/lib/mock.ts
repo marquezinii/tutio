@@ -3,7 +3,7 @@
 // and reviewed with real artwork. Never bundled in production builds.
 import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
-import { seriesEpisodes, upcoming } from "./episodes";
+import { FINISHED, seriesEpisodes, upcoming } from "./episodes";
 import { mockForYou } from "./mockForYou";
 import { mockSaga } from "./mockSaga";
 import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop, mockTorrent } from "./mockPlayer";
@@ -577,12 +577,20 @@ const handlers: Handlers = {
     }
     return library.size - before;
   },
-  continue_watching: () => [...progress.values()],
+  // The backend's rule, short (crates/tutio-core/src/store/progress.rs): where each title was left
+  // last, unless it was finished or marked as seen since; the latest first.
+  continue_watching: () => {
+    const last = new Map<string, Progress>();
+    for (const p of progress.values()) if (p.updatedAt >= (last.get(p.metaId)?.updatedAt ?? 0)) last.set(p.metaId, p);
+    return [...last.values()]
+      .filter((p) => p.positionSecs / p.durationSecs < FINISHED && (marks.get(p.videoId)?.addedAt ?? -1) < p.updatedAt)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  },
   progress_get: ({ videoId }) => progress.get(videoId) ?? null,
   progress_save: ({ progress: p, profile, played, unmoved }) => {
     if (unmoved) return;
     const owner = profile ? profiles.find((x) => x.uid === profile)?.id : active;
-    if (owner !== undefined) ownOf(owner).progress.set(p.videoId, p);
+    if (owner !== undefined) ownOf(owner).progress.set(p.videoId, { ...p, updatedAt: Math.floor(Date.now() / 1000) });
     view(profile, p.metaId, played?.secs);
   },
   viewing_add: ({ title, played, profile }) => view(profile, title.metaId, played.secs),

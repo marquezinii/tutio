@@ -18,6 +18,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
+  import { navigating } from "$app/state";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
   import { castOfVideo, peopleOn } from "#lib/cast.ts";
   import { answerClosing, saveBeforeClosing } from "#lib/closing.ts";
@@ -36,6 +37,7 @@
   import { StallWatch } from "#lib/player/stall.ts";
   import { DubChoice, wantedRegion } from "#lib/player/audio.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
+  import { askForSources } from "#lib/titleView.ts";
   import { focusIn, menuKey } from "#lib/a11y.ts";
   import { isAndroid, isDesktopApp } from "#lib/platform.ts";
   import { touchPlayer } from "#lib/layout.svelte.ts";
@@ -63,6 +65,10 @@
   // the film (a sync, another tab) takes this page away, and its last save comes after that.
   const ownerUid = activeProfile()?.uid || null;
   const request = takePlayback();
+  // The title's page this film was started from, right behind this one in the history: going for
+  // its sources goes back to it.
+  const opener = untrack(() => navigating.from);
+  const fromTitle = request?.fromTitle ?? (opener?.route.id === "/detail/[type]/[id]" ? opener.url.pathname : undefined);
   // mpv can go past the file's own level; a <video> can't.
   const MAX_VOLUME = maxVolume(inWeb);
   // No window outside the app (the browser preview): full screen is the page's own then.
@@ -1102,7 +1108,7 @@
       // Manual mode: let the person pick the next episode's source.
       await api.playerStop().catch(() => {});
       await leaveFull();
-      goto(sourcesPage(request.meta.type, request.meta.id, v.id), { replace: true });
+      toSources(v.id);
       return;
     }
     // Paused, not stopped: stopping would close the torrent, and the next episode of the same
@@ -1118,7 +1124,7 @@
       await leaveFull();
       return;
     }
-    queuePlayback({ meta: request.meta, video: v, videoId: v.id, speed, binge, dub: dub.picked ?? undefined });
+    queuePlayback({ fromTitle, meta: request.meta, video: v, videoId: v.id, speed, binge, dub: dub.picked ?? undefined });
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replace: true });
   }
 
@@ -1340,18 +1346,30 @@
 
   /** Leave for the title page (sources list), e.g. when every link failed. */
   async function otherSource() {
-    if (!request) return;
-    await leaveFor(sourcesPage(request.meta.type, request.meta.id, request.video ? request.videoId : undefined));
+    if (!request || exiting) return;
+    const videoId = request.video ? request.videoId : undefined;
+    await leaveFor(() => toSources(videoId));
   }
 
-  /** Leave for another page in place of this one (the player is not a page to come back to). */
-  async function leaveFor(to: string) {
+  /** The list of sources of the film, or of episode `videoId`: on the title's page behind this one
+   * (a second copy of it would take a second Back), else on one in place of the player. */
+  function toSources(videoId?: string) {
+    if (!request) return;
+    if (!fromTitle) return void goto(sourcesPage(request.meta.type, request.meta.id, videoId), { replace: true });
+    // Gone back already (the system's Back while the player was closing): once is enough.
+    if (!location.pathname.startsWith("/player")) return;
+    askForSources(fromTitle, videoId);
+    history.back();
+  }
+
+  /** Leave for another page (`go`): the player is not a page to come back to. */
+  async function leaveFor(go: () => unknown) {
     exiting = true;
     stopClocks();
     await saveProgress(true, "stopped");
     await api.playerStop().catch(() => {});
     await leaveFull();
-    goto(to, { replace: true });
+    go();
   }
 
   /** A change the player didn't take, told on the picture (longer than a volume tick's). */
@@ -1831,7 +1849,7 @@
                 <button class="btn" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
               {/if}
               {#if request && (noLinks || unanswered)}
-                <button class="btn" class:primary={noLinks} onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
+                <button class="btn" class:primary={noLinks} onclick={() => leaveFor(() => goto("/addons", { replace: true }))}>{t("detail.manageAddons")}</button>
               {:else if request}
                 <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
               {/if}

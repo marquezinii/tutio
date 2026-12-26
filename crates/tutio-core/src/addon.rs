@@ -429,9 +429,18 @@ impl AddonClient {
             .metas)
     }
 
+    /// A title's page. An add-on that answers without having the title didn't fail: that is
+    /// `no_details`, and not a connection to check.
     pub async fn meta(&self, addon: &Addon, kind: &str, id: &str) -> Result<Meta> {
         let url = addon.resource_url("meta", kind, id, &[]);
-        let mut meta = self.get_json::<MetaResponse>(&url).await?.meta;
+        let found = match self.get_json::<MetaResponse>(&url).await {
+            Ok(answer) => answer.meta,
+            Err(Error::Status(_, 404)) => None,
+            Err(e) => return Err(e),
+        };
+        let Some(mut meta) = found else {
+            return Err(Error::no_details(id));
+        };
         // The title is the one asked for, whatever the add-on calls it: everything kept about it
         // (library, seen marks, progress) goes by that id. But an IMDb id takes the place of any
         // other kind: it's the one most add-ons give sources by.

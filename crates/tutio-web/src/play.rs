@@ -9,7 +9,7 @@ use futures::StreamExt;
 use serde::Serialize;
 use serde_json::Value;
 use tutio_core::aggregate::{self, Outcome};
-use tutio_core::autopick::{self, Binge, BrowserCaps, Candidate, Prefs, Timing};
+use tutio_core::autopick::{self, Binge, BrowserCaps, Candidate, Prefs, Timing, Unplayable};
 use tutio_core::player_prefs::PlayerPrefs;
 use tutio_core::skip::{Chapter, Segment, SkipTimes};
 use tutio_core::sources::Ask;
@@ -67,8 +67,8 @@ impl Web {
     }
 
     /// The manual list: every add-on's sources for `id`, sent to the page as each add-on answers
-    /// (`streams` events under `channel`), only the ones this browser plays. Answers how many
-    /// add-ons were asked.
+    /// (`streams` events under `channel`), only the ones this browser plays; `onlyInApp` is how
+    /// many more of them the apps would (R-PLAY-12). Answers how many add-ons were asked.
     pub(crate) async fn streams(&self, a: &Value) -> Result<usize, String> {
         let (kind, id): (String, String) = (arg(a, "kind")?, arg(a, "id")?);
         let channel: String = arg(a, "channel")?;
@@ -84,10 +84,18 @@ impl Web {
         let mut count = 0;
         while let Some(mut result) = results.next().await {
             count += 1;
+            let mut only_in_app = 0;
             if let Outcome::Ok { data } = &mut result.outcome {
-                data.retain(|s| autopick::browser_playable(s, &caps).is_ok());
+                data.retain(|s| {
+                    let plays = autopick::browser_playable(s, &caps);
+                    // What isn't a video (YouTube, a page of another site) plays in no app.
+                    if plays.is_err_and(|why| why != Unplayable::NotVideo) {
+                        only_in_app += 1;
+                    }
+                    plays.is_ok()
+                });
             }
-            let payload = serde_json::json!({ "channel": channel, "result": result });
+            let payload = serde_json::json!({ "channel": channel, "result": result, "onlyInApp": only_in_app });
             self.host.emit_with("streams", payload);
         }
         Ok(count)

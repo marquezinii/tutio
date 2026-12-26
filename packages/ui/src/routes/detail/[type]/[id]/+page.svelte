@@ -22,8 +22,8 @@
     upcoming,
   } from "#lib/episodes.ts";
   import { calm, ui } from "#lib/ui.svelte.ts";
-  import { goto } from "$app/navigation";
-  import { page } from "$app/state";
+  import { beforeNavigate, goto } from "$app/navigation";
+  import { navigating, page } from "$app/state";
   import { api, listen } from "#lib/api.ts";
   import { exploreLink, similarCatalog } from "#lib/catalogs.ts";
   import { LibraryButton } from "#lib/libraryButton.svelte.ts";
@@ -32,6 +32,8 @@
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
   import { noteSeen, refreshSeen } from "#lib/seenTitles.svelte.ts";
   import { now } from "#lib/today.svelte.ts";
+  import { nothingPlays } from "#lib/sources.ts";
+  import { type SourceGroup, keptSources, openTitleView, sourcesAsked } from "#lib/titleView.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
   import SagaRow from "#lib/components/SagaRow.svelte";
   import Face from "#lib/components/Face.svelte";
@@ -40,7 +42,9 @@
   import TrailerPlayer from "#lib/components/TrailerPlayer.svelte";
   import {
     formatTime,
+    isOutsideLink,
     isTorrentStream,
+    listedStreams,
     playAuto,
     queuePlayback,
     resume,
@@ -50,28 +54,35 @@
   } from "#lib/playback.svelte.ts";
   import { isKids } from "#lib/session.svelte.ts";
   import { tick, untrack } from "svelte";
-  import type { CastMember, DiscoverCatalog, Meta, Progress, Saga, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
+  import type { Addon, CastMember, DiscoverCatalog, Meta, Progress, Saga, Stream, Trailers, Video, SeenMark } from "#lib/types.ts";
 
   const type = $derived(page.params.type ?? "");
   const id = $derived(page.params.id ?? "");
 
-  let meta = $state<Meta | null>(null);
+  // Raw, as the lists below: the add-on's title (hundreds of episodes for a long show) is only
+  // ever replaced whole.
+  let meta = $state.raw<Meta | null>(null);
   let error = $state<string | null>(null);
   // The sentences for these two speak of an address the person typed: nobody typed one here.
   const why = (e: string, fallback: MessageKey) =>
     /^(request_failed|bad_answer)\b/.test(e) ? t(fallback) : errorTextOr(e, fallback);
   let season = $state<number | null>(null);
-  let selected = $state<Video | null>(null);
-  let groups = $state<{ addon: string; addonUrl?: string; streams: Stream[]; error?: string }[]>([]);
+  let selected = $state.raw<Video | null>(null);
+  let groups = $state.raw<SourceGroup[]>([]);
   let loadingStreams = $state(false);
+  let streamsAskedAt = 0;
   // In the library or not, per title: unknown (button disabled) until the library answers.
   const library = new LibraryButton(
     { list: () => api.library(), add: (m) => api.addToLibrary(m), remove: (id) => api.removeFromLibrary(id) },
     () => notify(t("detail.libraryReadFailed")),
   );
-  // Another device changed the library: the button follows.
+  // Another device changed the library, or what was watched: the page follows.
   $effect(() => {
-    const off = listen("sync-changed", () => library.refresh());
+    const off = listen("sync-changed", () => {
+      library.refresh();
+      readPlace();
+      placesRead++;
+    });
     return () => {
       off.then((f) => f());
     };
@@ -93,8 +104,17 @@
   // Items marked or unmarked on this title since its seen marks were asked for: the answer
   // can't overwrite them (lib/marks.ts `landSeen`).
   let touched = new TouchedMarks();
+  // The episode Home's "Continue watching" has of this series (R-LIB-4). Marked as seen here, it
+  // leaves that row, and this page goes on to the next; unmarked, it is back.
+  let continuing = $state<string | null>(null);
+  let continuingSeen = $state(false);
+  const checkContinuing = () => (continuingSeen = !!continuing && touched.ids.has(continuing) && seen.has(continuing));
+  /** Reads the marks and that episode (again): set as the title is opened. */
+  let readPlace: () => void = () => {};
+  /** Bumped to ask again where a video was left. */
+  let placesRead = $state(0);
   // Where this movie / selected episode was left off, when it can resume in one click.
-  let resumable = $state<Progress | null>(null);
+  let resumable = $state.raw<Progress | null>(null);
   // Automatic mode hides the links list until the person asks to pick by hand.
   let manualOpen = $state(false);
   const auto = $derived(sourceMode() === "auto");
@@ -107,6 +127,10 @@
   const seasonless = $derived(!!meta && !hasSeasons(meta.videos));
   const isSeries = $derived(!!meta && meta.videos.length > 0 && type !== "movie");
   const streamCount = $derived(groups.reduce((n, g) => n + g.streams.length, 0));
+  /** Some of its add-ons gave no answer: they can be asked again. */
+  const someFailed = $derived(groups.some((g) => g.error));
+  /** In a browser: how many sources play only in the apps. */
+  const onlyInApp = $derived(groups.reduce((n, g) => n + (g.onlyInApp ?? 0), 0));
   const sourcesFailed = $derived(
     outcome(groups.map((g) => (g.error ? { status: "err" as const } : { status: "ok" as const, data: g.streams }))) === "failed",
   );
@@ -120,23 +144,26 @@
   const genres = $derived((meta?.genres ?? []).slice(0, 3).map((g) => genreLabel(g, locale())));
   /** Episodes in watching order: seasons 1, 2…, extras (season 0) last. */
   const ordered = $derived(meta ? sortEpisodes(meta.videos) : []);
+  const here = $derived(continuingSeen ? null : continuing);
+  /** Where the person is in the series. */
+  const toWatch = $derived((meta && isSeries && resumeEpisode(meta.videos, seen, here)) || null);
   /** Episode "Watch" starts: the selected one, else where to resume. */
-  const nextEpisode = $derived.by(() => {
-    if (!meta || !isSeries) return null;
-    return selected ?? resumeEpisode(meta.videos, seen) ?? null;
-  });
+  const nextEpisode = $derived(selected ?? toWatch);
   // What "Watch" would play: the movie, or the episode selected or next to see.
   // By its id: marking another episode as seen must not ask, and blink the button, again.
   const startId = $derived(selected?.id ?? (meta && !isSeries ? meta.id : nextEpisode?.id) ?? null);
   $effect(() => {
     const videoId = startId;
-    resumable = null;
+    void placesRead;
+    // Asked again for the same video: the button stays until the answer.
+    if (untrack(() => resumable)?.videoId !== videoId) resumable = null;
     if (!videoId) return;
     let stale = false;
     api.progress(videoId).then((p) => {
+      if (stale) return;
       // Without a saved link (started on another device: links never sync) automatic mode
       // finds one; manual mode opens the list, and the link picked there starts at this point.
-      if (!stale && p && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED) resumable = p;
+      resumable = p && p.positionSecs > 0 && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED ? p : null;
     }).catch(() => {});
     return () => {
       stale = true;
@@ -180,10 +207,10 @@
   let openedAt = $state<string | null>(null);
   let wholeSeason = $state<number | null>(null);
   let episodesEl = $state<HTMLElement | null>(null);
+  let seasonSeenEl = $state<HTMLElement | null>(null);
   const inSight = $derived.by(() => {
     if (season === wholeSeason) return { from: 0, to: episodes.length };
-    const next = meta && seen.size ? resumeEpisode(meta.videos, seen) : undefined;
-    return episodeWindow(episodes, openedAt, [selected?.id, next?.id]);
+    return episodeWindow(episodes, openedAt, [selected?.id, seen.size || here ? toWatch?.id : undefined]);
   });
 
   /** Draws the whole season; the keyboard goes to the first of the episodes that were hidden. */
@@ -195,7 +222,7 @@
   // The episodes that are out: the others are never marked along with them.
   const aired = $derived(airedEpisodes(meta?.videos ?? [], now()));
   // After marking an episode, earlier ones still unmarked: offer to mark them too.
-  let earlier = $state<Video[]>([]);
+  let earlier = $state.raw<Video[]>([]);
 
   // Bumped on every request so late answers for a previous episode/title are dropped.
   let streamSeq = 0;
@@ -204,19 +231,50 @@
   // It failed for want of internet, most likely: asked again once it is back.
   onBack(() => {
     if (error) tries++;
+    else if (showList && !loadingStreams && sourcesFailed) askSources();
   });
 
   // Bumped when the title changes: a seen mark that fails to save for the previous one
   // mustn't touch this one's marks.
   let titleSeq = 0;
 
+  // Gone back to from the player with its list on screen: the page is as it was left, unless the
+  // person went on in the series meanwhile.
+  let keepView: ReturnType<typeof openTitleView>["keep"] = () => {};
+  beforeNavigate(() => {
+    const address = page.url.pathname + page.url.search;
+    keepView(
+      meta && showList && (!isSeries || selected)
+        ? {
+            address,
+            meta,
+            selected,
+            seen: seen.has(selected?.id ?? meta.id),
+            continuing,
+            season,
+            openedAt,
+            wholeSeason,
+            manualOpen,
+            groups: loadingStreams ? [] : groups,
+            askedAt: streamsAskedAt,
+          }
+        : null,
+    );
+  });
+
   $effect(() => {
     const [metaType, metaId] = [type, id];
     void tries;
-    const wanted = page.url.searchParams.get("video");
     const pick = page.url.searchParams.get("pick") === "1";
+    const { back, keep } = openTitleView();
+    keepView = keep;
+    const left = back?.address === page.url.pathname + page.url.search ? back : null;
+    // "Choose another source" in the player this page is behind.
+    const asked = sourcesAsked(page.url.pathname);
+    const wanted = asked ? asked.videoId : (left?.selected?.id ?? page.url.searchParams.get("video"));
+    const arriving = !!asked || (pick && untrack(() => navigating.type) !== "popstate");
     let stale = false;
-    manualOpen = pick;
+    manualOpen = !!asked || (left?.manualOpen ?? pick);
     meta = null;
     error = null;
     groups = [];
@@ -231,28 +289,39 @@
     openedAt = null;
     wholeSeason = null;
     earlier = [];
+    // It was about the title before.
+    toast = null;
     tmdbTrailers = null;
     playingTrailers = null;
     // What the person has of the title, by the id it is kept under.
     let kept = "";
-    let seenLoad: Promise<void>;
+    let placeLoad: Promise<unknown>;
+    readPlace = () => {
+      const as = kept;
+      const read = api.watchedFor(as).then((w) => {
+        if (stale || kept !== as) return;
+        touched.landed(w);
+        seen = landSeen(w, seen, touched.ids);
+      });
+      const card = api.continueWatching().then((cards) => {
+        if (stale || kept !== as) return;
+        continuing = cards.find((p) => p.metaId === as || p.metaId === metaId)?.videoId ?? null;
+      });
+      placeLoad = Promise.allSettled([read, card]).then(() => {
+        if (!stale && kept === as) checkContinuing();
+      });
+    };
     const lookUp = (as: string, alsoKnownAs?: string) => {
       kept = as;
       library.open(as, alsoKnownAs);
       seen = new Set();
       touched = new TouchedMarks();
-      seenLoad = api
-        .watchedFor(as)
-        .then((w) => {
-          if (stale || kept !== as) return;
-          touched.landed(w);
-          seen = landSeen(w, seen, touched.ids);
-        })
-        .catch(() => {});
+      continuing = null;
+      continuingSeen = false;
+      readPlace();
     };
     lookUp(metaId);
-    const metaLoad = api
-      .meta(metaType, metaId)
+    const metaLoad = (left ? Promise.resolve(left.meta) : api.meta(metaType, metaId))
       .then((m) => {
         if (stale) return false;
         meta = m;
@@ -262,8 +331,14 @@
         const target = wanted ? m.videos.find((v) => v.id === wanted) : undefined;
         season = target ? (target.season ?? 0) : (seasons[0]?.season ?? null);
         openedAt = target?.id ?? null;
-        if (target) selectEpisode(target);
+        if (left && target?.id === left.selected?.id) ({ season, openedAt, wholeSeason } = left);
+        const sources = keptSources(left, target?.id ?? m.id);
+        if (sources && left) {
+          selected = target ?? null;
+          [groups, streamsAskedAt] = [sources, left.askedAt];
+        } else if (target) selectEpisode(target);
         else if (!isSeries && untrack(() => showList)) loadStreams(m.id);
+        if (arriving) void arrive();
         return !target;
       })
       .catch((e) => {
@@ -282,10 +357,25 @@
         })
         .catch(() => {});
     });
-    // A series opens on the season where the person is, once both answers are in.
+    /** The list was asked for in the address: it is what the person came for, not the cover. */
+    const arrive = async () => {
+      // The navigation puts the page at the top as it ends.
+      await untrack(() => navigating.complete)?.catch(() => {});
+      if (!stale) await showSources("auto");
+    };
+    // A series opens on the season where the person is, once the answers are in.
     metaLoad.then(async (free) => {
-      await seenLoad;
-      if (stale || !free || !isSeries || !seen.size) return;
+      await placeLoad;
+      if (stale || !isSeries) return;
+      const was = asked ? null : left;
+      if (was?.selected && untrack(() => selected?.id) === was.selected.id) {
+        const over = !was.seen && seen.has(was.selected.id);
+        if (over || (continuing && continuing !== was.continuing && continuing !== was.selected.id)) {
+          startOver(pick);
+          free = true;
+        }
+      }
+      if (!free || !(seen.size || here)) return;
       const at = untrack(() => nextEpisode);
       if (!at) return;
       openedAt = at.id;
@@ -300,13 +390,15 @@
     const mine = ++streamSeq;
     groups = [];
     loadingStreams = true;
+    streamsAskedAt = Date.now();
     api
-      .streams(type, videoId, (r) => {
+      .streams(type, videoId, (r, onlyInApp) => {
         if (mine !== streamSeq) return;
+        const { addonName: addon, addonUrl } = r;
         const entry =
           r.status === "ok"
-            ? { addon: r.addonName, addonUrl: r.addonUrl, streams: r.data }
-            : { addon: r.addonName, addonUrl: r.addonUrl, streams: [], error: r.message };
+            ? { addon, addonUrl, streams: listedStreams(r.data, isKids()), onlyInApp }
+            : { addon, addonUrl, streams: [], error: r.message };
         groups = [...groups, entry];
       })
       .catch((e) => {
@@ -317,21 +409,79 @@
       });
   }
 
+  /** No list, for nothing selected: as the page opens. */
+  function startOver(pick: boolean) {
+    selected = null;
+    manualOpen = pick;
+    dropSources();
+  }
+
+  function dropSources() {
+    streamSeq++;
+    loadingStreams = false;
+    groups = [];
+  }
+
+  /** Asks every add-on (again) for the list on screen. */
+  function askSources() {
+    if (meta) loadStreams(selected?.id ?? meta.id);
+  }
+
+  function tryAgain() {
+    askSources();
+    // The button leaves with the failure it was for.
+    sourcesEl?.focus({ preventScroll: true });
+  }
+
   function selectEpisode(v: Video) {
     selected = v;
     if (showList) loadStreams(v.id);
     else groups = [];
   }
 
-  function onEpisode(v: Video) {
+  /** To the list, the keyboard too: what was pressed may be gone. */
+  async function showSources(behavior: ScrollBehavior = "smooth") {
+    await tick();
+    sourcesEl?.focus({ preventScroll: true });
+    sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : behavior, block: "start" });
+  }
+
+  async function onEpisode(v: Video) {
     if (auto && !manualOpen && meta) {
+      if (nothingToPlay) return showNothing();
       selected = v;
       playAuto(meta, v.id, v);
-    } else selectEpisode(v);
+      return;
+    }
+    selectEpisode(v);
+    await tick();
+    // Under all the episodes on a narrow screen; beside them it follows the scroll.
+    const top = sourcesEl?.firstElementChild?.getBoundingClientRect().top ?? 0;
+    if (top < 0 || top > innerHeight - 80) await showSources();
+  }
+
+  // None of the add-ons gives videos (R-ADD-6): the page says so where it would say that Tutio
+  // picks the source, and Watch leads there instead of to a player that can only fail. Not before
+  // the list is known.
+  let installed = $state.raw<Addon[] | null>(null);
+  const nothingToPlay = $derived(installed !== null && nothingPlays(installed));
+  let nothingEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const read = () => void api.addons().then((l) => (installed = l), () => {});
+    read();
+    const offs = [listen("addons-changed", read), listen("sync-changed", read)];
+    return () => {
+      for (const off of offs) off.then((f) => f());
+    };
+  });
+  function showNothing() {
+    nothingEl?.focus({ preventScroll: true });
+    nothingEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "center" });
   }
 
   function watch() {
     if (!meta) return;
+    if (auto && nothingToPlay) return manualOpen ? void showSources() : showNothing();
     if (auto) {
       // Next to a "Resume" button, "Watch" means from the beginning.
       const target = isSeries ? nextEpisode : null;
@@ -352,26 +502,24 @@
     if (!meta) return;
     if (isSeries && !selected) selected = nextEpisode;
     manualOpen = true;
-    if (!isSeries) loadStreams(meta.id);
-    else if (selected) loadStreams(selected.id);
-    await tick();
-    // The button pressed is gone: the keyboard goes on from the list.
-    sourcesEl?.focus({ preventScroll: true });
-    sourcesEl?.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" });
+    if (!isSeries || selected) askSources();
+    await showSources();
   }
 
   /** Back from the list to Tutio picking the source. */
   async function closeManual() {
     manualOpen = false;
-    streamSeq++;
-    loadingStreams = false;
-    groups = [];
+    dropSources();
     await tick();
     pickEl?.focus({ preventScroll: true });
   }
 
   function play(stream: Stream, addonUrl?: string, addonName?: string) {
     if (!meta) return;
+    if (isOutsideLink(stream)) {
+      api.openLink(stream.externalUrl!).catch((e) => notify(errorTextOr(e, "err.unexpected")));
+      return;
+    }
     const videoId = selected?.id ?? meta.id;
     queuePlayback({ stream, addonUrl, addonName, meta, video: selected ?? undefined, videoId });
     goto("/player");
@@ -409,6 +557,7 @@
       set: (marks: Set<string>) => ((seen = marks), (earlier = [])),
     };
     noteSeen(items, on);
+    checkContinuing();
     try {
       // Back to what is saved: a read that landed after this change knows it better than
       // the screen before the change did.
@@ -417,6 +566,7 @@
     } catch (e) {
       // Those marks went back to what is saved: a read still out may set them again.
       marks.release(ids, rev);
+      checkContinuing();
       notify(errorTextOr(e, "err.unexpected"));
     } finally {
       void refreshSeen(true);
@@ -427,9 +577,11 @@
     if (!meta || !earlier.length) return;
     const list = earlier;
     const prev = seen;
+    const ids = list.map((v) => v.id);
     earlier = [];
-    seen = new Set([...seen, ...list.map((v) => v.id)]);
-    await saveSeen(seenMarks(meta, list.map((v) => v.id)), true, prev);
+    seen = new Set([...seen, ...ids]);
+    offerUndo(ids);
+    await saveSeen(seenMarks(meta, ids), true, prev);
   }
 
   // Marking a season means what has come out of it; unmarking clears all of it, any mark made
@@ -451,7 +603,23 @@
     // Marking season 3 by hand: seasons 1 and 2 are likely seen too.
     const first = ordered.findIndex((v) => v.id === episodes[0]?.id);
     earlier = !all && season && first > 0 ? ordered.slice(0, first).filter((v) => (v.season ?? 0) > 0 && !next.has(v.id) && aired.has(v.id)) : [];
+    // Unmarking needs none: the same button marks them all back.
+    if (!all) offerUndo(targets.filter((v) => !prev.has(v.id)).map((v) => v.id));
     await saveSeen(seenMarks(meta, targets.map((v) => v.id)), !all, prev);
+  }
+
+  /** Many episodes marked in one press: a slip can be taken back, without touching the marks that
+   * were there before. */
+  function offerUndo(ids: string[]) {
+    say(tn("detail.marked", ids.length), async () => {
+      if (!meta) return;
+      const prev = seen;
+      const next = new Set(seen);
+      for (const id of ids) next.delete(id);
+      seen = next;
+      earlier = [];
+      await saveSeen(seenMarks(meta, ids), false, prev);
+    });
   }
 
   // The button flips at once and goes back if the save fails (lib/libraryButton.svelte.ts).
@@ -555,7 +723,7 @@
 
   // "More like this": the same kind of title in its first genre a catalog can filter by,
   // Cinemeta's popular list first. Loaded once; the row itself waits until it scrolls in.
-  let browsable = $state<DiscoverCatalog[]>([]);
+  let browsable = $state.raw<DiscoverCatalog[]>([]);
   $effect(() => {
     api.discoverCatalogs().then((l) => (browsable = l)).catch(() => {});
   });
@@ -566,13 +734,25 @@
 
   /** A plain web address that another player (VLC, mpv…) can open; torrents have none. */
   const webLink = (s: Stream) => (s.url && /^https?:\/\//i.test(s.url) ? s.url : null);
-  let toast = $state<string | null>(null);
+  let toast = $state.raw<{ text: string; undo?: () => Promise<void> } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => () => clearTimeout(toastTimer));
-  function notify(text: string) {
-    toast = text;
+  function say(text: string, undo?: () => Promise<void>) {
+    toast = { text, undo };
+    holdToast(false);
+  }
+  const notify = (text: string) => say(text);
+  /** Under the pointer or with the focus in it, it waits: "Undo" must not run away. */
+  function holdToast(hold: boolean) {
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = null), 2500);
+    if (!hold) toastTimer = setTimeout(() => (toast = null), toast?.undo ? 7000 : 2500);
+  }
+  async function undo() {
+    const run = toast?.undo;
+    toast = null;
+    // Its button is gone: the keyboard goes back to the season's.
+    seasonSeenEl?.focus({ preventScroll: true });
+    await run?.();
   }
   async function copyLink(url: string) {
     try {
@@ -605,10 +785,18 @@
       >{:else}{name}{/if}{/each}
 {/snippet}
 
+{#snippet getApp(look: string)}
+  <a class={look} href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
+{/snippet}
+
 <!-- There from the start: a title that takes long to answer can be left. -->
 {#snippet backButton()}
   <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
 {/snippet}
+
+<!-- What the page is now, heard and not seen: it is there before the title is, and stays when the
+     title takes the place of the frame that waits for it. -->
+<p class="said" role="status">{error ? t("detail.failedTitle") : meta && !holdTitle ? shownName : t("common.loading")}</p>
 
 {#if error}
   <div class="page state">
@@ -624,7 +812,7 @@
     <div class="art skeleton"></div>
     <div class="shade"></div>
     {@render backButton()}
-    <div class="copy waiting-copy" role="status" aria-label={t("common.loading")}>
+    <div class="copy waiting-copy">
       <div class="l1"></div>
       <div class="l2"></div>
       <div class="l3"></div>
@@ -766,7 +954,18 @@
 
     <div class="below" class:series={isSeries} class:split={isSeries && showList}>
       <!-- Automatic mode: how Watch finds a source is one quiet line, not a section. -->
-      {#if !showList}
+      {#if !showList && nothingToPlay}
+        <section class="nothing" aria-labelledby="nothing-plays" tabindex="-1" bind:this={nothingEl}>
+          <h2 id="nothing-plays">{t("home.noSources")}</h2>
+          {#if !isKids()}
+            <p>{t("home.noSourcesText")}</p>
+            <div class="ways">
+              <a class="btn primary" href="/import">{t("home.import")}</a>
+              <a class="btn" href="/addons">{t("nav.addons")}</a>
+            </div>
+          {/if}
+        </section>
+      {:else if !showList}
         <section class="auto-line" aria-label={t("detail.sources")}>
           <Icon name="bolt" size={15} fill />
           <p>{t("detail.autoText")} <button bind:this={pickEl} onclick={openManual}>{t("detail.pickManually")}</button></p>
@@ -777,7 +976,7 @@
           <div class="season-bar">
             <SeasonPicker {seasons} {season} onpick={pickSeason} />
             {#if markable.length || episodes.some((v) => seen.has(v.id))}
-              <button class="season-seen" onclick={toggleSeasonSeen}>
+              <button class="season-seen" bind:this={seasonSeenEl} onclick={toggleSeasonSeen}>
                 <Icon name="check" size={16} />
                 {seasonMarked ? t("detail.unmarkSeason") : t("detail.markSeason")}
               </button>
@@ -849,14 +1048,17 @@
                 {#each g.streams as s, i (i)}
                   {@const name = streamName(s)}
                   {@const link = webLink(s)}
+                  {@const outside = isOutsideLink(s)}
                   <div class="stream-row" class:copyable={!!link}>
                     <button class="stream" onclick={() => play(s, g.addonUrl, g.addon)}>
-                      <span class="s-icon"><Icon name={isTorrentStream(s) ? "bolt" : "tplay"} size={16} fill={!isTorrentStream(s)} /></span>
+                      <span class="s-icon">
+                        <Icon name={outside ? "external" : isTorrentStream(s) ? "bolt" : "tplay"} size={16} fill={!outside && !isTorrentStream(s)} />
+                      </span>
                       <span class="s-name">
                         <b>{name[0]}</b>
                         {#if name[1]}<span>{name.slice(1).join(" ")}</span>{/if}
                       </span>
-                      <span class="s-info">{streamInfo(s)}</span>
+                      <span class="s-info">{streamInfo(s)}{#if outside}<span class="said">{t("detail.opensOutside")}</span>{/if}</span>
                     </button>
                     {#if link}
                       <button class="icon-btn copy-link" onclick={() => copyLink(link)} aria-label={t("detail.copyLink")} title={t("detail.copyLinkHint")}>
@@ -873,9 +1075,19 @@
               <div class="stream-ph skeleton"></div>
             {:else if streamCount === 0}
               <div class="empty">
-                <p role="status">{sourcesFailed ? t("detail.sourcesFailed") : t("detail.noSources")}</p>
-                {#if !isKids()}<a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>{/if}
+                <p role="status">{sourcesFailed ? t("detail.sourcesFailed") : onlyInApp ? t("web.onlyInApp") : t("detail.noSources")}</p>
+                <div class="ways">
+                  {#if someFailed}<button class="btn primary" onclick={tryAgain}>{t("common.retry")}</button>{/if}
+                  {#if onlyInApp}
+                    {@render getApp("btn")}
+                  {:else if !isKids()}
+                    <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
+                  {/if}
+                </div>
               </div>
+            {:else}
+              {#if onlyInApp}<p class="hint small more-in-app">{t("web.onlyInApp")} {@render getApp("in-text")}</p>{/if}
+              {#if someFailed}<button class="btn small again" onclick={tryAgain}>{t("common.retry")}</button>{/if}
             {/if}
           {/if}
         </div>
@@ -900,7 +1112,20 @@
   <TrailerPlayer trailers={playingTrailers} name={shownName} onclose={() => (playingTrailers = null)} />
 {/if}
 
-{#if toast}<div class="toast" role="status">{toast}</div>{/if}
+{#if toast}
+  <div
+    class="toast"
+    class:acts={toast.undo}
+    role="group"
+    onpointerenter={() => holdToast(true)}
+    onpointerleave={() => holdToast(false)}
+    onfocusin={() => holdToast(true)}
+    onfocusout={() => holdToast(false)}
+  >
+    <span role="status">{toast.text}</span>
+    {#if toast.undo}<button onclick={undo}>{t("forYou.undo")}</button>{/if}
+  </div>
+{/if}
 
 <style>
   .state {
@@ -921,6 +1146,15 @@
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
+  }
+  .said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   /* --- loading: the same frame as the page, so nothing jumps when the title arrives --- */
@@ -1024,6 +1258,7 @@
   }
   h1 {
     text-wrap: balance;
+    overflow-wrap: break-word;
     font-size: clamp(40px, 4.8vw, 72px);
     text-shadow: 0 4px 28px rgba(0, 0, 0, 0.5);
   }
@@ -1296,6 +1531,28 @@
     gap: 40px;
     align-items: start;
   }
+  /* The list of sources follows the episodes down (`.sources-inner`): it needs the way to. */
+  .below.split .sources {
+    align-self: stretch;
+  }
+  /* Nothing to watch with: Home's notice, in the place of the line below. */
+  .nothing {
+    padding: 16px 18px;
+    border-radius: var(--radius-l);
+    background: var(--ink-2);
+    outline: none;
+  }
+  .nothing h2 {
+    font-family: var(--font-ui);
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: 0;
+  }
+  .nothing p {
+    margin: 6px 0 14px;
+    max-width: 70ch;
+    color: var(--slate-2);
+  }
   .auto-line {
     display: flex;
     align-items: flex-start;
@@ -1499,6 +1756,8 @@
     font-variant-numeric: tabular-nums;
   }
   .ep-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-weight: 650;
     font-size: 15px;
   }
@@ -1574,10 +1833,24 @@
   .hint.small {
     font-size: 12.5px;
   }
+  .more-in-app {
+    margin: 12px 0;
+    line-height: 1.5;
+  }
+  .in-text {
+    color: var(--slate-2);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .again {
+    margin-top: 6px;
+  }
   .stream {
     width: 100%;
     display: grid;
-    grid-template-columns: 30px minmax(90px, auto) 1fr;
+    /* A long name leaves the other half to what tells the sources apart. */
+    grid-template-columns: 30px fit-content(45%) 1fr;
     align-items: center;
     gap: 14px;
     padding: 12px 16px 12px 12px;
@@ -1660,7 +1933,15 @@
     background: var(--snow);
     color: var(--ink);
   }
+  /* Release names have no spaces to break at ("The.Film.2024.2160p.WEB-DL.DDP5.1…"). */
+  .s-name,
+  .s-info {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .s-name {
+    /* Short names: what is beside them lines up. */
+    min-width: 90px;
     display: flex;
     flex-direction: column;
     line-height: 1.3;
@@ -1734,6 +2015,9 @@
   }
   :global(html.mobile) .back {
     top: calc(var(--topbar-h) + 4px);
+  }
+  :global(html.mobile) h1 {
+    font-size: clamp(34px, 10vw, 40px);
   }
   :global(html.mobile) h1.drawn {
     --logo-w: 74vw;
