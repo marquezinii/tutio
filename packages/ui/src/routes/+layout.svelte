@@ -299,6 +299,8 @@
   $effect(() => {
     if (!takesLinks) return;
     const off = listen("addon-link", () => linksHeard++);
+    // One that came between the first question and this has nobody else to tell of it.
+    off.then(() => linksHeard++, () => {});
     return () => void off.then((f) => f());
   });
   $effect(() => {

@@ -650,14 +650,45 @@ test("an install link fills in the address and waits for the person, never over 
   // Who asks is said without the key, and it says so only of that address.
   const asked = page.getByRole("status").filter({ hasText: "A page asked to install the add-on at addon.example" });
   await expect(asked).toBeVisible();
-  // Enter goes nowhere: the button is not under the person's fingers.
+  // Enter goes nowhere: the button is not under the person's fingers. (Trying to install says
+  // here that a browser can't.)
+  const tried = page.getByRole("alert");
   await page.keyboard.press("Enter");
-  await expect(address).toHaveValue("https://addon.example/key=secret/manifest.json");
+  await page.waitForTimeout(300);
+  await expect(tried).toHaveCount(0);
   await address.fill("https://other.example/manifest.json");
   await expect(asked).toHaveCount(0);
   // Another one, with the page already open.
   await linkArrives(page, "https://second.example/manifest.json");
   await expect(address).toHaveValue("https://second.example/manifest.json");
+  // The Enter that let the browser open Tutio may still be down: the field no longer has the focus.
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  await expect(tried).toHaveCount(0);
+  await page.locator("form").getByRole("button", { name: "Install" }).click();
+  await expect(tried).toBeVisible();
+});
+
+test("an install link waits for \"Who's watching?\" and for the first-launch guide, the last one of many", async ({ page }) => {
+  await fixedCinemeta(page);
+  const address = page.getByLabel("Add-on address");
+  await page.goto("/?seed");
+  const gate = page.getByRole("dialog", { name: "Who's watching?" });
+  await expect(gate).toBeVisible();
+  for (const host of ["one", "two", "three"]) await linkArrives(page, `https://${host}.example/manifest.json`);
+  await page.waitForTimeout(300);
+  await expect(gate).toBeVisible();
+  await expect(page).toHaveURL(/\/\?seed$/);
+  await gate.getByRole("button", { name: /Felipe/ }).click();
+  await expect(address).toHaveValue("https://three.example/manifest.json");
+  await expect(page).toHaveURL(/\/addons$/);
+
+  const guide = await openFirstLaunch(page);
+  await linkArrives(page, "https://first.example/manifest.json");
+  await page.waitForTimeout(300);
+  await expect(guide).toBeVisible();
+  await guide.getByRole("button", { name: "Skip setup" }).click();
+  await expect(address).toHaveValue("https://first.example/manifest.json");
 });
 
 test("settings connect Trakt with a code, show who is connected, and disconnect", async ({ page }) => {
