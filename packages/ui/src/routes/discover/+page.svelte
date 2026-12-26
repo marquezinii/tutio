@@ -20,6 +20,7 @@
   import { genreLabel } from "#lib/genres.ts";
   import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
   import { inTab } from "#lib/pageStorage.ts";
+  import { layout } from "#lib/layout.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { PosterGrid } from "#lib/posterGrid.svelte.ts";
   import { savedObject, text } from "#lib/saved.ts";
@@ -253,6 +254,14 @@
 
 <svelte:head><title>{t("discover.title")} | Tutio</title></svelte:head>
 
+{#snippet lists()}
+  {#each forType as c, i (`${exploreKey(c)}:${i}`)}
+    <button aria-pressed={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
+      {catalogName(c)}{#if multiAddon}<small>{c.addonName}</small>{/if}
+    </button>
+  {/each}
+{/snippet}
+
 <div class="page">
   <DiscoverHead current="/discover">
     {#if types.length > 1}
@@ -283,13 +292,14 @@
     </div>
   {:else}
     {#if forType.length > 1}
-      <div class="sorts" role="group" aria-label={t("discover.list")}>
-        {#each forType as c, i (`${exploreKey(c)}:${i}`)}
-          <button aria-pressed={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
-            {catalogName(c)}{#if multiAddon}<small>{c.addonName}</small>{/if}
-          </button>
-        {/each}
-      </div>
+      {#if layout.mobile}
+        <!-- One line, which scrolls: the titles start higher. -->
+        <div class="sorts">
+          <ScrollRow label={t("discover.list")} current={current && exploreKey(current)}>{@render lists()}</ScrollRow>
+        </div>
+      {:else}
+        <div class="sorts" role="group" aria-label={t("discover.list")}>{@render lists()}</div>
+      {/if}
     {/if}
 
     {#if current && current.genres.length}
@@ -398,6 +408,16 @@
     border-radius: 2px;
     background: var(--snow);
   }
+  :global(html.mobile) .sorts {
+    --gap: 22px;
+    display: block;
+    margin-bottom: 8px;
+  }
+  :global(html.mobile) .sorts button {
+    flex: none;
+    min-height: 44px;
+    white-space: nowrap;
+  }
   .tabs button:hover,
   .sorts button:hover,
   .chips button:hover {
@@ -418,6 +438,9 @@
   }
   .chips {
     margin: 0 0 26px;
+  }
+  :global(html.mobile) .chips {
+    margin-bottom: 16px;
   }
   .chips button {
     padding: 6px 14px;

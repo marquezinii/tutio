@@ -92,3 +92,31 @@ for (const [name, width, height] of [["upright", 375, 812], ["sideways", 640, 36
     expect(save.x + save.width).toBeLessThanOrEqual(box.x + box.width);
   });
 }
+
+for (const language of ["en", "pt-BR", "es", "de", "fr"]) {
+  test.describe(`in ${language}`, () => {
+    test.use({ locale: language });
+    test("a phone shows titles high up in Library and Explore", async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 740 });
+      await openHome(page);
+      // Ten titles, films and series, and two lists.
+      await page.evaluate(async (metas) => {
+        const at = "/src/lib/api.ts";
+        const { api } = (await import(/* @vite-ignore */ at)) as typeof import("../src/lib/api");
+        for (const m of metas) await api.addToLibrary(m);
+        for (const name of ["Sunday", "Films with the family"]) await api.createList(name);
+      }, [...titles("movie").slice(0, 5), ...titles("series").slice(0, 5)]);
+      const first = () => page.locator(".poster-grid a.card").first();
+      const top = () => first().evaluate((e) => e.getBoundingClientRect().top);
+      await link(page, "/library").click();
+      await expect(page.locator(".poster-grid a.card")).toHaveCount(10);
+      await expect(page.getByRole("button", { name: "Films with the family" })).toBeVisible();
+      expect(await top()).toBeLessThanOrEqual(226);
+      await link(page, "/for-you").click();
+      await link(page, "/discover").click();
+      await expect(first()).toBeVisible();
+      expect(await top()).toBeLessThanOrEqual(295);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    });
+  });
+}

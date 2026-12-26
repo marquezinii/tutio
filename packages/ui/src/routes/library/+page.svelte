@@ -18,6 +18,7 @@
   import KidsReason from "#lib/components/KidsReason.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import ScrollRow from "#lib/components/ScrollRow.svelte";
+  import { layout } from "#lib/layout.svelte.ts";
   import { MAX_NAMES, shownTitles, type LibrarySeen, type LibrarySort as Sort } from "#lib/libraryView.ts";
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
@@ -231,6 +232,29 @@
 
 <svelte:head><title>{t("library.title")} | Tutio</title></svelte:head>
 
+<!-- The library first, then the profile's own lists, and a new one. -->
+{#snippet sources()}
+  <button aria-pressed={!history && source === null} class={{ active: !history && source === null }} onclick={() => pick(null)}>{t("library.title")}</button>
+  <button bind:this={chip} aria-pressed={history} class={{ active: history }} onclick={() => pick(null, true)}>
+    <Icon name="history" size={16} />{t("history.title")}
+  </button>
+  {#each lists as l (l.uid)}
+    <button aria-pressed={source === l.uid} class:active={source === l.uid} onclick={() => pick(l.uid)}>{l.name}</button>
+  {/each}
+  <button onclick={() => ((naming = "new"), (draft = ""))}><Icon name="plus" size={16} />{t("lists.new")}</button>
+{/snippet}
+
+{#snippet inAndOut(look = "")}
+  {#if !history && !isKids()}
+    {#if !current}<a class={look} href="/import?from=list"><Icon name="plus" size={16} />{t("csv.import")}</a>{/if}
+    {#if shown.length}
+      <button class={look} aria-expanded={sharing} onclick={() => (sharing = !sharing)}>
+        <Icon name="copy" size={16} />{t("csv.share")}
+      </button>
+    {/if}
+  {/if}
+{/snippet}
+
 <div class="page">
   <div class="head">
     <h1 class="page-title">{history ? t("history.title") : current ? current.name : t("library.title")}</h1>
@@ -246,26 +270,19 @@
            five destinations. -->
       <a class="btn small" href="/library/calendar"><Icon name="calendar" size={16} />{t("calendar.title")}</a>
     {/if}
-    {#if !history && !isKids()}
-      {#if !current}<a class="btn small" href="/import?from=list"><Icon name="plus" size={16} />{t("csv.import")}</a>{/if}
-      {#if shown.length}
-        <button class="btn small" aria-expanded={sharing} onclick={() => (sharing = !sharing)}>
-          <Icon name="copy" size={16} />{t("csv.share")}
-        </button>
-      {/if}
-    {/if}
+    {#if !layout.mobile}{@render inAndOut("btn small")}{/if}
   </div>
-  <!-- The library first, then the profile's own lists, and a new one. -->
-  <div class="sources" role="group" aria-label={t("lists.chooser")}>
-    <button aria-pressed={!history && source === null} class={{ active: !history && source === null }} onclick={() => pick(null)}>{t("library.title")}</button>
-    <button bind:this={chip} aria-pressed={history} class={{ active: history }} onclick={() => pick(null, true)}>
-      <Icon name="history" size={16} />{t("history.title")}
-    </button>
-    {#each lists as l (l.uid)}
-      <button aria-pressed={source === l.uid} class:active={source === l.uid} onclick={() => pick(l.uid)}>{l.name}</button>
-    {/each}
-    <button onclick={() => ((naming = "new"), (draft = ""))}><Icon name="plus" size={16} />{t("lists.new")}</button>
-  </div>
+  {#if layout.mobile}
+    <!-- One line, which scrolls: these would take three. -->
+    <div class="sources">
+      <ScrollRow label={t("lists.chooser")} current={history ? "history" : (source ?? "")}>
+        {@render sources()}
+        {@render inAndOut()}
+      </ScrollRow>
+    </div>
+  {:else}
+    <div class="sources" role="group" aria-label={t("lists.chooser")}>{@render sources()}</div>
+  {/if}
   {#if naming}
     <form class="naming" onsubmit={saveName}>
       <!-- svelte-ignore a11y_autofocus -->
@@ -315,6 +332,7 @@
             <option value="oldest">{t("library.sortOldest")}</option>
             <option value="name">{t("library.sortName")}</option>
           </select>
+          <span class="chevron"><Icon name="right" size={14} /></span>
         </label>
       </div>
   </div>
@@ -399,29 +417,40 @@
   .share { padding: 16px; margin-bottom: 22px; border-radius: var(--radius-m); background: var(--ink-2); }
   .share textarea { width: 100%; margin: 10px 0; }
   .share p { margin: 0; }
+  /* As on Explore: the lists are words, the kinds a switch. */
   .sources {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 18px;
+    gap: 4px 22px;
+    margin-bottom: 14px;
   }
-  .sources button {
+  .sources :is(button, a) {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 14px;
-    border-radius: 999px;
-    background: var(--ink-2);
-    border: 1px solid var(--line);
+    padding: 8px 0;
     color: var(--slate-2);
-    font-weight: 600;
+    font-size: 15px;
+    font-weight: 650;
+    white-space: nowrap;
+    transition: color var(--t-fast);
   }
+  .sources :is(button, a):hover,
   .sources button.active {
+    color: var(--snow);
+  }
+  .sources button.active::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 2px;
+    height: 2px;
+    border-radius: 2px;
     background: var(--snow);
-    color: var(--ink);
   }
   .naming {
     display: flex;
+    align-items: center;
     gap: 8px;
     margin-bottom: 16px;
     max-width: 480px;
@@ -429,6 +458,9 @@
   .naming .field {
     flex: 1;
     min-width: 0;
+  }
+  .naming .btn {
+    height: 46px;
   }
   .list-acts {
     display: flex;
@@ -454,6 +486,10 @@
   .filters {
     /* One line, also on a phone: it scrolls instead of stacking. */
     min-width: 0;
+    padding: 4px;
+    border-radius: 22px;
+    background: var(--ink-2);
+    --gap: 4px;
   }
   .between {
     flex: 0 0 1px;
@@ -466,7 +502,6 @@
     flex: none;
     padding: 8px 16px;
     border-radius: 999px;
-    background: var(--ink-3);
     color: var(--slate-2);
     font-weight: 650;
     transition:
@@ -491,8 +526,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 38px;
-    padding: 0 14px;
+    height: 44px;
+    padding: 0 16px;
     border-radius: 999px;
     background: var(--ink-2);
     border: 1px solid var(--line);
@@ -515,18 +550,99 @@
   .find input {
     width: 160px;
   }
+  /* The whole pill opens the choices: its icons lie over the select. */
+  .sort {
+    position: relative;
+    padding: 0;
+  }
   .sort select {
+    appearance: none;
+    height: 100%;
+    padding: 0 38px 0 42px;
+    border-radius: inherit;
     cursor: pointer;
+  }
+  .sort > :global(svg),
+  .chevron {
+    position: absolute;
+    left: 16px;
+    pointer-events: none;
+  }
+  .chevron {
+    right: 15px;
+    left: auto;
+    display: grid;
+    color: var(--slate);
+    rotate: 90deg;
   }
   .sort option {
     background: var(--ink-2);
   }
+  /* Phone: three lines at most before the titles. The order is an icon at the end of the kinds'
+     line, with the system's own list of choices; the box to find a title has a line of its own. */
+  :global(html.mobile) .head {
+    gap: 10px 16px;
+    margin-bottom: 8px;
+  }
+  :global(html.mobile) .sources {
+    --gap: 22px;
+    display: block;
+    margin-bottom: 6px;
+  }
+  :global(html.mobile) .sources :is(button, a) {
+    flex: none;
+    min-height: 44px;
+  }
+  :global(html.mobile) .bar {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  :global(html.mobile) .filters {
+    flex: 1 1 0;
+    border-radius: 26px;
+  }
+  :global(html.mobile) .filters button {
+    flex: 1 0 auto;
+    min-height: 44px;
+  }
   :global(html.mobile) .tools {
+    display: contents;
+  }
+  :global(html.mobile) .sort {
+    flex: none;
+    justify-content: center;
+    width: 44px;
+    margin-left: auto;
+  }
+  :global(html.mobile) .sort > :global(svg) {
+    position: static;
+  }
+  :global(html.mobile) .sort select {
+    position: absolute;
+    inset: 0;
     width: 100%;
-    margin-left: 0;
+    padding: 0;
+    opacity: 0;
+  }
+  :global(html.mobile) .chevron {
+    display: none;
   }
   :global(html.mobile) .find {
-    flex: 1;
+    flex: 1 1 0;
+  }
+  :global(html.mobile) .filters ~ .tools .find {
+    flex: 1 0 100%;
+    order: 1;
+  }
+  /* Sideways there is width for one line, and no height for two. */
+  @media (min-width: 540px) {
+    :global(html.mobile) .filters {
+      flex: 0 1 auto;
+    }
+    :global(html.mobile) .filters ~ .tools .find {
+      flex: 1 1 160px;
+      order: 0;
+    }
   }
   :global(html.mobile) .find input {
     width: 100%;

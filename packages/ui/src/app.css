@@ -159,6 +159,13 @@ img {
   font-size: 34px;
   margin-bottom: 24px;
 }
+/* A phone's screen is for the titles. */
+html.mobile .page {
+  padding-top: calc(var(--topbar-h) + 12px);
+}
+html.mobile .page-title {
+  font-size: 28px;
+}
 
 .btn {
   display: inline-flex;

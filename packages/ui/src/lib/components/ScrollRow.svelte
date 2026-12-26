@@ -6,6 +6,7 @@
   /**
    * One line of choices that may be longer than the screen: the ends fade where there is more,
    * a mouse gets arrows, and the choice that is on (`aria-pressed`) is brought into view.
+   * `--gap` is the space between two of them.
    */
   let { label, current, children }: { label: string; current?: string; children: Snippet } = $props();
 
@@ -67,7 +68,7 @@
   }
   .line {
     display: flex;
-    gap: 8px;
+    gap: var(--gap, 8px);
     /* Room for the focus ring, which scrolling would clip. */
     margin: -5px;
     padding: 5px;
