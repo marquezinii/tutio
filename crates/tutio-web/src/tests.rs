@@ -256,6 +256,65 @@ async fn the_players_place_is_kept_for_who_opened_the_video() {
     assert_eq!(kept(me), ["tt2"]);
 }
 
+/// The time watched is recorded for whoever was watching, with a position or without one (a
+/// live channel), until they switch it off; erasing takes all of it (R-LIB-11).
+#[tokio::test]
+async fn the_time_watched_is_recorded_until_switched_off_and_can_be_erased() {
+    let (web, _) = web();
+    let ana = call(
+        &web,
+        "profile_create",
+        json!({"name": "Ana", "color": "#fff", "avatar": null}),
+    )
+    .await
+    .unwrap();
+    let (me, hers) = (web.profile(), ana["id"].as_i64().unwrap());
+    let secs = |profile: i64| {
+        let st = web.store.lock().unwrap();
+        st.viewing_totals(profile, "2020-01-01", "2199-12-31")
+            .unwrap()
+            .secs
+    };
+    let played = json!({"secs": 20, "utcOffset": -180});
+    let film = json!({
+        "progress": {
+            "videoId": "tt1", "metaId": "tt1", "metaType": "movie", "name": "One",
+            "poster": null, "positionSecs": 600.0, "durationSecs": 6000.0, "updatedAt": 0
+        },
+        "played": played,
+    });
+    let news = json!({
+        "title": {"metaId": "news", "metaType": "tv", "name": "News"},
+        "played": played, "profile": ana["uid"],
+    });
+    let status = || call(&web, "viewing_status", json!({}));
+    assert_eq!(
+        status().await.unwrap(),
+        json!({"on": true, "empty": true, "account": false})
+    );
+    call(&web, "progress_save", film.clone()).await.unwrap();
+    call(&web, "viewing_add", news).await.unwrap();
+    assert_eq!((secs(me), secs(hers)), (20, 20));
+    let gone = json!({
+        "title": {"metaId": "news", "metaType": "tv", "name": "News"},
+        "played": played, "profile": "nobody",
+    });
+    call(&web, "viewing_add", gone).await.unwrap();
+
+    call(&web, "viewing_set", json!({"on": false}))
+        .await
+        .unwrap();
+    call(&web, "progress_save", film).await.unwrap();
+    assert_eq!(
+        status().await.unwrap(),
+        json!({"on": false, "empty": false, "account": false})
+    );
+    assert_eq!(secs(me), 20);
+    call(&web, "viewing_erase", json!({})).await.unwrap();
+    assert_eq!((secs(me), secs(hers)), (0, 20));
+    assert_eq!(status().await.unwrap()["empty"], true);
+}
+
 /// A kids profile neither imports nor restores (R-PROF-10), and the page never reads the
 /// session as a setting.
 #[tokio::test]

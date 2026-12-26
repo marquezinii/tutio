@@ -6,7 +6,7 @@ import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { forgetViewerStorage } from "./pageStorage";
 import { cacheClear, cached } from "./cache";
 import { readHomePrefs, readPlayerPrefs } from "./saved";
-import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, RetOf, TrackerService } from "./commands";
+import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
 import type {
   Binge,
   Chapter,
@@ -263,8 +263,15 @@ export const api = {
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),
   /** `profile`: the uid of whoever is watching, for a save that may come after a switch. */
-  saveProgress: (progress: Progress, playback: Playback | null = null, profile: string | null = null) =>
-    invoke("progress_save", { progress, playback, profile }),
+  saveProgress: (progress: Progress, playback: Playback | null = null, profile: string | null = null, played: Played | null = null) =>
+    invoke("progress_save", { progress, playback, profile, played }),
+  /** Time watched with no place to save (a live channel). `profile` as in `saveProgress`. */
+  addViewing: (m: MetaPreview, played: Played, profile: string | null = null) =>
+    invoke("viewing_add", { title: { metaId: m.id, metaType: m.type, name: m.name }, played, profile }),
+  /** The time the profile in use has watched (R-LIB-11): whether it is kept, and there is any. */
+  viewingStatus: () => invoke("viewing_status"),
+  setViewing: (on: boolean) => invoke("viewing_set", { on }),
+  eraseViewing: () => invoke("viewing_erase"),
   library: () => invoke("library_list"),
   addToLibrary: (m: MetaPreview) =>
     invoke("library_add", {

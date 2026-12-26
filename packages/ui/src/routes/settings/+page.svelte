@@ -10,6 +10,7 @@
   import ProfileEditor from "#lib/components/ProfileEditor.svelte";
   import SyncSection from "#lib/components/SyncSection.svelte";
   import ConnectedServices from "#lib/components/ConnectedServices.svelte";
+  import ViewingTime from "#lib/components/ViewingTime.svelte";
   import { LOCALES, errorTextOr, locale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { MAX_PROFILES, activeProfile, isKids, session, switchProfile } from "#lib/session.svelte.ts";
@@ -75,6 +76,7 @@
         ["legendas", "settings.subtitles"],
         // Trakt and SIMKL: only when this build can reach one and the profile may connect (R-TRK-6).
         ...(servicesShown ? ([["servicos", "services.title"]] as Section[]) : none),
+        ["tempo", "settings.viewing"],
       ],
     },
     {
@@ -627,6 +629,8 @@
   </section>
 
   <ConnectedServices bind:shown={servicesShown} />
+
+  <ViewingTime {signedIn} say={flash} />
 
   <header class="group">
     <h2>{t("settings.groupDevice")}</h2>

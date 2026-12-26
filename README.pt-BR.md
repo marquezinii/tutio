@@ -138,7 +138,7 @@ usam filmes abertos da Blender Foundation (CC-BY).
 ## Privacidade
 
 - Tudo fica salvo primeiro no seu computador (SQLite na sua pasta de usuário) e funciona offline.
-- A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcas de visto, os
+- A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcas de visto, tempo assistido, os
   endereços dos addons e as configurações da conta (o perfil principal, a trava); as fontes nunca
   saem do seu aparelho. Cada linha é protegida por segurança por usuário (RLS).
 - Os endereços dos addons viajam como são. Alguns addons põem uma chave pessoal no endereço (uma

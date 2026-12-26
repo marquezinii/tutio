@@ -41,6 +41,11 @@ export const PROFILE_FIELDS = [
 /** The language Tutio speaks to a profile, in the same object. */
 export const LANG_FIELD = "lang";
 
+/** How long each title was watched (R-LIB-11): settings under this name, each device's own. */
+export const VIEWING_PREFIX = "account.viewing.";
+/** Erasing it is a seen mark deleted under this and a title's id, or `*` (store/viewing.rs). */
+export const VIEWING_ERASED = "viewing|";
+
 /** Profiles an account may have, and the longest name (`MAX_PROFILES`, `MAX_PROFILE_NAME`). */
 export const MAX_PROFILES = 8;
 export const MAX_PROFILE_NAME = 48;
@@ -138,6 +143,29 @@ export function savedObject(raw) {
   } catch {
     return {};
   }
+}
+
+/**
+ * A row of the time watched (`pack` in crates/tutio-core/src/viewing.rs) without what `uid` spent
+ * on `metaId`, or on anything (null). Null when it has none of it, or a newer app laid it out.
+ */
+export function withoutViewing(value, uid, metaId = null) {
+  const row = savedObject(value);
+  const days = row.v === 1 ? row.p?.[uid] : null;
+  if (!days) return null;
+  const at = row.t.findIndex((title) => title[0] === metaId);
+  const has = ([title]) => metaId === null || title === at;
+  if (!days.some(([, lines]) => lines.some(has))) return null;
+  const left = days.map(([day, lines]) => [day, lines.filter((l) => !has(l))]).filter(([, lines]) => lines.length);
+  if (left.length) row.p[uid] = left;
+  else delete row.p[uid];
+  // The titles nobody has any more go too; the lines name the others by their place.
+  const lines = Object.values(row.p).flatMap((all) => all.flatMap(([, l]) => l));
+  if (!lines.length) return "";
+  const kept = [...new Set(lines.map(([title]) => title))].sort((a, b) => a - b);
+  row.t = kept.map((i) => row.t[i]);
+  for (const line of lines) line[0] = kept.indexOf(line[0]);
+  return JSON.stringify(row);
 }
 
 /** Profiles in the household's order (`PROFILE_ORDER` in store/household.rs: position, uid). */
@@ -444,7 +472,8 @@ export class Account {
       this.get(
         "rest/v1/profiles?select=uid,name,color,avatar,position,pin,kids&deleted=eq.false&order=position.asc,uid.asc",
       ),
-      this.get("rest/v1/settings?select=key,value,updated_at&key=like.account.*"),
+      // Not the time watched: up to half a megabyte this page shows nothing of.
+      this.get(`rest/v1/settings?select=key,value,updated_at&key=like.account.*&key=not.like.${VIEWING_PREFIX}*`),
     ]);
     const setting = (key) => settings.find((r) => r.key === key);
     const profiles = sortProfiles(
@@ -690,6 +719,7 @@ export class Account {
     const { mainUid } = await this.household();
     if (uid === mainUid) throw new AccountError("main_profile_delete");
     await this.editProfile(uid, { deleted: true });
+    await this.cutViewing(await this.viewingRows(), uid, null, this.now());
   }
 
   /**
@@ -714,6 +744,43 @@ export class Account {
         }),
       );
     }
+    await this.forgetViewing(uid, metaId);
+  }
+
+  /**
+   * Takes the same out of the time watched (`forget_viewing` in store/viewing.rs): a mark tells
+   * each device to erase its own, dated after every row there is, and the rows here change now.
+   */
+  async forgetViewing(uid, metaId) {
+    const item = VIEWING_ERASED + (metaId ?? "*");
+    const [rows, marks] = await Promise.all([
+      this.viewingRows(),
+      this.get(`rest/v1/watched?select=updated_at&profile_uid=eq.${encodeURIComponent(uid)}&item_id=eq.${encodeURIComponent(item)}`),
+    ]);
+    const at = Math.max(this.now(), ...[...rows, ...marks].map((r) => Number(r.updated_at) + 1));
+    // A deletion as a device's push sends it (sync/outbox.rs).
+    await this.upsert("watched", [{ profile_uid: uid, item_id: item, meta_id: "", meta_type: "", name: "", marked_at: 0, updated_at: at, deleted: true }]);
+    await this.cutViewing(rows, uid, metaId, at + 1);
+  }
+
+  viewingRows() {
+    return this.get(`rest/v1/settings?select=key,value,updated_at&key=like.${VIEWING_PREFIX}*&deleted=eq.false`);
+  }
+
+  /** Writes back the `rows` that change without what `uid` watched, `at` the earliest. */
+  async cutViewing(rows, uid, metaId, at) {
+    const cut = rows.flatMap(({ key, value, updated_at }) => {
+      const left = withoutViewing(value, uid, metaId);
+      return left === null ? [] : [{ key, value: left, updated_at: Math.max(at, Number(updated_at) + 1), deleted: left === "" }];
+    });
+    if (cut.length) await this.upsert("settings", cut);
+  }
+
+  async upsert(table, rows) {
+    const s = await this.fresh();
+    await this.read(
+      await this.request(`rest/v1/${table}`, { method: "POST", token: s.accessToken, prefer: "resolution=merge-duplicates,return=minimal", body: rows }),
+    );
   }
 
   /** Signs one device out of the account; what is already on it stays there. */

@@ -253,6 +253,11 @@ _Avoid_: completed, done
 A **Profile**'s record that a **Title** or **Episode** was watched, set by finishing it or by hand.
 _Avoid_: watched flag, history, marcação
 
+**Time watched** (tempo assistido):
+How long each **Title** really played for a **Profile**, per day and part of the day: pauses,
+stalls and skipped parts don't count, watching again does. In code, the viewing log.
+_Avoid_: watch time, stats, retrospective (planned for December 2027; nothing in the app says so)
+
 **Continue watching** (Continuar assistindo):
 The **Row** of unfinished things, one card per **Title**: the **Episode** or movie touched last.
 _Avoid_: recently watched, history, resume (that is the action that plays from the **Progress**)

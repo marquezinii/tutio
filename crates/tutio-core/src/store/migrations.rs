@@ -378,6 +378,39 @@ const MIGRATIONS: &[&str] = &[
         '$.subScale', '$.subColor', '$.subStyle', '$.subPos', '$.subBold', '$.autoNext')
     WHERE key = 'player' AND json_valid(value);
 "#,
+    // The viewing log (`store/viewing.rs`, R-LIB-11): the seconds each profile really watched
+    // of each title, by day (counted from 1970-01-01, where the person was) and block of three
+    // hours, and how many of its videos reached the end; `began_at` and `last_at` are when the
+    // row was made and last added to. `dirty`: not yet in this device's rows of the account's
+    // copy. `viewing_titles` keeps what a look back needs of each title.
+    r#"
+    CREATE TABLE viewing (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        day        INTEGER NOT NULL,
+        meta_id    TEXT NOT NULL,
+        finished   INTEGER NOT NULL DEFAULT 0,
+        b0 INTEGER NOT NULL DEFAULT 0,
+        b1 INTEGER NOT NULL DEFAULT 0,
+        b2 INTEGER NOT NULL DEFAULT 0,
+        b3 INTEGER NOT NULL DEFAULT 0,
+        b4 INTEGER NOT NULL DEFAULT 0,
+        b5 INTEGER NOT NULL DEFAULT 0,
+        b6 INTEGER NOT NULL DEFAULT 0,
+        b7 INTEGER NOT NULL DEFAULT 0,
+        began_at   INTEGER NOT NULL,
+        last_at    INTEGER NOT NULL,
+        dirty      INTEGER NOT NULL DEFAULT 1,
+        PRIMARY KEY (profile_id, day, meta_id)
+    );
+    CREATE TABLE viewing_titles (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        meta_id    TEXT NOT NULL,
+        meta_type  TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        facts      TEXT,
+        PRIMARY KEY (profile_id, meta_id)
+    );
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).

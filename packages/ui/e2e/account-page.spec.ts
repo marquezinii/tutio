@@ -109,7 +109,7 @@ async function serveSync(page: Page, server: Server, answers: (url: URL, method:
     if (method === "HEAD") return route.fulfill({ headers: { ...headers, "content-range": `0-0/${rows.length}` } });
     if (method === "POST") {
       for (const row of sent as Row[]) {
-        const same = rows.find((r) => (table === "settings" ? r.key === row.key : r.uid === row.uid));
+        const same = rows.find((r) => (table === "settings" ? r.key === row.key : table === "watched" ? r.item_id === row.item_id : r.uid === row.uid));
         if (same) Object.assign(same, row);
         else rows.push({ ...row });
       }
@@ -328,7 +328,8 @@ test("what was watched: one line per title, taken out one at a time or all at on
   await expect(lines).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Remove Amélie from the history" })).toBeFocused();
   const gone = [...server.progress, ...server.watched].filter((r) => r.deleted);
-  expect(gone.map((r) => r.meta_id)).toEqual(["tt9", "tt9", "tt9"]);
+  // The last one tells the devices to forget the time spent on it too (R-LIB-11).
+  expect(gone.map((r) => r.item_id ?? r.video_id)).toEqual(["tt9:1:3", "tt9:1:1", "tt9:1:2", "viewing|tt9"]);
 
   await page.getByRole("button", { name: "Clear the history" }).click();
   await page.getByRole("button", { name: "Clear everything" }).click();

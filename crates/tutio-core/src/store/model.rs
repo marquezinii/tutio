@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::taste::Opinion;
+use crate::viewing::ViewingData;
 
 /// One person's space in a household: their own library, progress and seen marks.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -159,6 +160,10 @@ pub struct ProfileData {
     /// nothing.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub prefs: serde_json::Map<String, serde_json::Value>,
+    /// How long the profile watched each title, by day (`store::viewing`). Absent in backups
+    /// from before it was kept, and when there is none.
+    #[serde(default, skip_serializing_if = "ViewingData::is_empty")]
+    pub viewing: ViewingData,
 }
 
 /// An add-on as a backup lists it: its address and whether it was switched on.

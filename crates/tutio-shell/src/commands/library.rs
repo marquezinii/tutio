@@ -1,6 +1,7 @@
 //! The active profile's library, playback positions and seen marks.
 
-use tutio_core::store::{CustomList, LibraryItem, Progress, SeenMark};
+use tutio_core::store::{CustomList, LibraryItem, Progress, SeenMark, ViewingStatus};
+use tutio_core::viewing::{Played, ViewedTitle};
 
 use super::{CmdResult, err};
 use crate::state::Shared;
@@ -48,6 +49,7 @@ pub fn progress_get(state: Shared<'_>, video_id: String) -> CmdResult<Option<Pro
 /// the profile connected (R-TRK-2); without it (the next episode queued at 0) they hear nothing.
 /// `profile` is the uid of the profile the video was opened in: the position is that profile's
 /// even when another one is in use by now, and nobody's when it is gone (`Store::viewer`).
+/// `played` is the time watched since the last save, for the viewing log (R-LIB-11).
 #[tauri::command]
 pub fn progress_save(
     app: tauri::AppHandle,
@@ -55,6 +57,7 @@ pub fn progress_save(
     progress: Progress,
     playback: Option<String>,
     profile: Option<String>,
+    played: Option<Played>,
 ) -> CmdResult<()> {
     let progress = Progress {
         updated_at: 0,
@@ -66,7 +69,8 @@ pub fn progress_save(
         let Some(p) = st.viewer(profile.as_deref(), active).map_err(err)? else {
             return Ok(());
         };
-        st.save_progress(p, &progress).map_err(err)?;
+        st.save_playback(p, &progress, played.as_ref())
+            .map_err(err)?;
         p
     };
     if progress.duration_secs > 0.0 {
@@ -90,6 +94,48 @@ pub fn progress_remove(state: Shared<'_>, meta_id: String) -> CmdResult<()> {
         .lock()
         .unwrap()
         .remove_from_continue_watching(p, &meta_id)
+        .map_err(err)
+}
+
+/// Time watched where there is no position to save: a live channel, a video of unknown length
+/// (R-LIB-11). `profile` as in [`progress_save`].
+#[tauri::command]
+pub fn viewing_add(
+    state: Shared<'_>,
+    title: ViewedTitle,
+    played: Played,
+    profile: Option<String>,
+) -> CmdResult<()> {
+    let active = state.profile();
+    let st = state.store.lock().unwrap();
+    match st.viewer(profile.as_deref(), active).map_err(err)? {
+        Some(p) => st.log_viewing(p, &title, &played, false).map_err(err),
+        None => Ok(()),
+    }
+}
+
+/// Whether the time the active profile watches is recorded, and whether there is any.
+#[tauri::command]
+pub fn viewing_status(state: Shared<'_>) -> CmdResult<ViewingStatus> {
+    let p = state.profile();
+    state.store.lock().unwrap().viewing_status(p).map_err(err)
+}
+
+#[tauri::command]
+pub fn viewing_set(state: Shared<'_>, on: bool) -> CmdResult<()> {
+    let p = state.profile();
+    state.store.lock().unwrap().set_viewing(p, on).map_err(err)
+}
+
+/// Erase all the time recorded for the active profile, on every device of its account.
+#[tauri::command]
+pub fn viewing_erase(state: Shared<'_>) -> CmdResult<()> {
+    let p = state.profile();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .forget_viewing(p, None)
         .map_err(err)
 }
 

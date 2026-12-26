@@ -19,6 +19,7 @@ mod progress;
 mod settings;
 mod taste;
 mod trackers;
+mod viewing;
 mod watched;
 
 pub use followed::{EPISODIC, FollowedSeries};
@@ -40,6 +41,7 @@ pub use taste::MAX_TASTE_MARKS;
 pub use trackers::{
     IMPORT_HEADROOM, Imported, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount,
 };
+pub use viewing::ViewingStatus;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
