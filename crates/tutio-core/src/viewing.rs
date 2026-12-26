@@ -1,4 +1,4 @@
-//! The viewing log (R-LIB-11): how long each profile really watched each title, day by day.
+//! The viewing log (R-LIB-14): how long each profile really watched each title, day by day.
 //! Pure rules: where time falls in the person's day, how a device's log is packed for the
 //! account, and what a period adds up to. What is stored is in `store::viewing`.
 
@@ -158,13 +158,15 @@ type RowTitle = (
     Option<String>,
 );
 
-/// A row: its titles, and by profile and day what was watched, each `[title, finished, block,
-/// seconds, block, seconds…]`.
+/// What was watched on a day, each `[title, finished, block, seconds, block, seconds…]`.
+type RowDay = (i64, Vec<Vec<i64>>);
+
+/// A row: its titles, and what each profile watched, by day.
 #[derive(Deserialize)]
 struct Row {
     v: u8,
     t: Vec<RowTitle>,
-    p: BTreeMap<String, Vec<(i64, Vec<Vec<i64>>)>>,
+    p: BTreeMap<String, Vec<RowDay>>,
 }
 
 /// A row being written, always within the server's limits.
@@ -193,9 +195,8 @@ impl RowWriter {
         // With the commas, and the brackets of a person or a day the row doesn't have yet.
         let days = self.people.get(&v.uid);
         let new_day = days.is_none_or(|days| days.last().is_none_or(|(day, _)| *day != v.day));
-        let around = 2
-            + if days.is_none() { v.uid.len() + 6 } else { 0 }
-            + if new_day { 12 } else { 0 };
+        let around =
+            2 + if days.is_none() { v.uid.len() + 6 } else { 0 } + if new_day { 12 } else { 0 };
         let text = title.as_deref().unwrap_or_default();
         let chars = self.chars + text.chars().count() + entry.len() + around;
         let bytes = self.bytes + text.len() + entry.len() + around;
@@ -271,7 +272,7 @@ pub(crate) fn pack(log: &[Viewing]) -> Vec<String> {
 }
 
 /// What a row of the account says, `None` when this version can't read it. Numbers no day could
-/// hold are cut to what it can.
+/// hold are cut to what it can, and days no calendar has are left out.
 pub(crate) fn unpack(value: &str) -> Option<Vec<Viewing>> {
     let row: Row = serde_json::from_str(value).ok()?;
     if row.v != LAYOUT {
@@ -302,6 +303,9 @@ pub(crate) fn unpack(value: &str) -> Option<Vec<Viewing>> {
     for (uid, days) in row.p {
         let uid: Rc<str> = uid.into();
         for (day, entries) in days {
+            if !(0..=LAST_DAY).contains(&day) {
+                continue;
+            }
             for entry in entries {
                 let [title, finished, spent @ ..] = &entry[..] else {
                     continue;
@@ -310,9 +314,9 @@ pub(crate) fn unpack(value: &str) -> Option<Vec<Viewing>> {
                     continue;
                 };
                 let mut blocks = Blocks::default();
-                for pair in spent.chunks_exact(2) {
-                    if let Some(b) = usize::try_from(pair[0]).ok().and_then(|b| blocks.get_mut(b)) {
-                        *b = pair[1].clamp(0, DAY_SECS);
+                for [block, secs] in spent.as_chunks::<2>().0 {
+                    if let Some(b) = usize::try_from(*block).ok().and_then(|b| blocks.get_mut(b)) {
+                        *b = (*secs).clamp(0, DAY_SECS);
                     }
                 }
                 log.push(Viewing {
@@ -330,6 +334,9 @@ pub(crate) fn unpack(value: &str) -> Option<Vec<Viewing>> {
 
 /// More videos of one title than anyone finishes in a day: a number out of a damaged file.
 const MAX_FINISHED: i64 = 500;
+
+/// The last day a date of four digits names (9999-12-31).
+const LAST_DAY: i64 = 2_932_896;
 
 // ---- backups -------------------------------------------------------------------------------
 
@@ -483,7 +490,7 @@ pub(crate) fn totals(log: &[Viewing]) -> ViewingTotals {
     }
     sum.titles = seen.len();
     let mut top: Vec<_> = titles.into_values().filter(|t| t.1 > 0).collect();
-    top.sort_by(|a, b| b.1.cmp(&a.1));
+    top.sort_by_key(|t| std::cmp::Reverse(t.1));
     sum.top = top
         .into_iter()
         .take(TOP)
@@ -645,6 +652,12 @@ mod tests {
         let log = unpack(odd).unwrap();
         assert_eq!(log.len(), 1);
         assert_eq!((log[0].finished, log[0].secs()), (0, DAY_SECS));
+        // A day out of any calendar would overflow as a date, in a backup of the log.
+        for day in [-1, LAST_DAY + 1, i64::MAX] {
+            let row = SAMPLE_ROW.replace("20891", &day.to_string());
+            assert_eq!(unpack(&row).unwrap().len(), 3, "{day}");
+        }
+        assert_eq!(date_of(LAST_DAY), "9999-12-31");
     }
 
     /// Somebody who watches three titles and an hour and a half of each every day, all year:
@@ -700,7 +713,7 @@ mod tests {
         for row in one.iter().chain(&household) {
             assert!(row.chars().count() <= 8_000, "{}", row.chars().count());
         }
-        assert!(MAX_ROWS * MAX_ROW_BYTES < 1_048_576 * 3 / 4);
+        const { assert!(MAX_ROWS * MAX_ROW_BYTES < 1_048_576 * 3 / 4) };
     }
 
     /// Names in an alphabet of three bytes a letter can't take the account's room either.
@@ -726,7 +739,12 @@ mod tests {
     fn a_new_day_only_touches_the_last_row() {
         let mut log: Vec<Viewing> = (0..900)
             .map(|i| {
-                let mut v = viewing("2027-01-01", &title(&format!("tt{}", i / 9), "movie"), 0, 60);
+                let mut v = viewing(
+                    "2027-01-01",
+                    &title(&format!("tt{}", i / 9), "movie"),
+                    0,
+                    60,
+                );
                 v.day += i;
                 v
             })

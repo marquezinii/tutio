@@ -1,4 +1,4 @@
-//! The viewing log (R-LIB-11): how long each profile watched each title, by day. The pure rules
+//! The viewing log (R-LIB-14): how long each profile watched each title, by day. The pure rules
 //! are in `crate::viewing`; here is what is written, erased, carried to the account and added up.
 //!
 //! This device's own log is in its tables; the account's copy is a few settings each device
@@ -52,12 +52,14 @@ impl Store {
         let Some(played) = played else {
             return self.save_progress(profile, p);
         };
-        let before = self.progress(profile, &p.video_id)?;
-        let seen_at: Option<i64> = self
-            .conn
-            .prepare_cached("SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?2")?
-            .query_row(params![profile, p.video_id], |r| r.get(0))
-            .optional()?;
+        // Read before the save, and never in its way.
+        let before = self.progress(profile, &p.video_id).unwrap_or_default();
+        let seen_at = self
+            .date_of(
+                "SELECT marked_at FROM watched WHERE profile_id = ?1 AND item_id = ?2",
+                params![profile, p.video_id],
+            )
+            .unwrap_or_default();
         self.save_progress(profile, p)?;
         let title = ViewedTitle {
             meta_id: p.meta_id.clone(),
@@ -271,7 +273,17 @@ impl Store {
                     super::stamp(newest)
                 ],
             )?;
-            self.settle_viewing()
+            self.settle_viewing()?;
+            if !self.in_an_account()? {
+                // No other device to tell: kept, the mark would erase what an account joined
+                // later has of the same person.
+                self.conn.execute(
+                    "DELETE FROM tombstones WHERE profile_id = ?1 AND kind = 'watched'
+                       AND item_key LIKE ?2 || '%'",
+                    params![profile, ERASED],
+                )?;
+            }
+            Ok(())
         })
     }
 
@@ -288,6 +300,9 @@ impl Store {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
+        if erased.is_empty() {
+            return Ok(());
+        }
         let mut gone = 0;
         for (profile, _, title, at) in &erased {
             gone += self.conn.execute(
@@ -302,7 +317,9 @@ impl Store {
         }
         self.rewrite_others(|row_at, v| {
             let hit = erased.iter().any(|(_, uid, title, at)| {
-                *at >= row_at && **uid == *v.uid && (title == EVERYTHING || *title == v.title.meta_id)
+                *at >= row_at
+                    && **uid == *v.uid
+                    && (title == EVERYTHING || *title == v.title.meta_id)
             });
             (!hit).then_some(v)
         })
@@ -360,17 +377,23 @@ impl Store {
 
     /// This device's log, oldest day first.
     fn own_log(&self) -> Result<Vec<Viewing>> {
+        self.days_here(i64::MAX)
+    }
+
+    /// The days of this device's log nobody added to after `last`, the oldest first.
+    fn days_here(&self, last: i64) -> Result<Vec<Viewing>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT p.uid, v.day, v.meta_id, v.finished,
                     v.b0, v.b1, v.b2, v.b3, v.b4, v.b5, v.b6, v.b7, t.meta_type, t.name, t.facts
              FROM viewing v JOIN profiles p ON p.id = v.profile_id
              JOIN viewing_titles t ON t.profile_id = v.profile_id AND t.meta_id = v.meta_id
+             WHERE v.last_at <= ?1
              ORDER BY v.day, v.profile_id, v.meta_id",
         )?;
         let mut uids: HashMap<String, Rc<str>> = HashMap::new();
         let mut titles: HashMap<(Rc<str>, String), Rc<ViewedTitle>> = HashMap::new();
         let mut log = Vec::new();
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query([last])?;
         while let Some(r) = rows.next()? {
             let uid: String = r.get(0)?;
             let uid = uids
@@ -426,7 +449,11 @@ impl Store {
     /// counted), on all its devices. For the look back at 2027 (docs/domain-model.md).
     pub fn viewing_totals(&self, profile: i64, first: &str, last: &str) -> Result<ViewingTotals> {
         let day = |date| day_of(date).ok_or_else(|| Error::Invalid(format!("not a date: {date}")));
-        Ok(totals(&self.viewing_log(profile, day(first)?, day(last)?)?))
+        Ok(totals(&self.viewing_log(
+            profile,
+            day(first)?,
+            day(last)?,
+        )?))
     }
 
     /// Forget the years before the last one, and the titles no day names any more.
@@ -454,9 +481,14 @@ impl Store {
         )?)
     }
 
-    /// This device's rows of the account no longer say what its log does.
+    /// This device's rows of the account no longer say what its log does. One line marked says
+    /// so for all of them ([`Self::pack_viewing`]): its own rows come back with the pull after
+    /// every push, and the whole log written again each time would be for nothing.
     pub(crate) fn viewing_changed(&self) -> Result<()> {
-        self.conn.execute("UPDATE viewing SET dirty = 1", [])?;
+        self.conn.execute(
+            "UPDATE viewing SET dirty = 1 WHERE rowid = (SELECT MAX(rowid) FROM viewing)",
+            [],
+        )?;
         Ok(())
     }
 
@@ -473,9 +505,7 @@ impl Store {
                 .conn
                 .prepare_cached("SELECT key, value FROM settings WHERE key LIKE ?1 || '%'")?;
             saved = stmt
-                .query_map([keys::viewing_rows(device)], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?
+                .query_map([keys::viewing_rows(device)], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
         }
         let (any, changed): (bool, bool) = self.conn.query_row(
@@ -503,7 +533,10 @@ impl Store {
             for year in log.chunk_by(|a, b| year_of(a.day) == year_of(b.day)) {
                 let parts = pack(year);
                 rows.extend(parts.into_iter().enumerate().map(|(part, value)| {
-                    (keys::viewing_row(&device, year_of(year[0].day), part), value)
+                    (
+                        keys::viewing_row(&device, year_of(year[0].day), part),
+                        value,
+                    )
                 }));
             }
             // The devices share the room there is; what doesn't fit, the oldest, stays here.
@@ -634,6 +667,22 @@ impl Store {
             if v.finished > 0 || v.secs() > 0 {
                 self.add_viewing(profile, v.day, &v.title, v.finished, &v.blocks, 0)?;
             }
+        }
+        Ok(())
+    }
+
+    /// On joining an account: what a backup put back here before may be in it too (the copy
+    /// kept on signing out, the old computer's file), and counts once.
+    pub(crate) fn count_restored_once(&self) -> Result<()> {
+        let restored = self.days_here(0)?;
+        if restored.is_empty() || self.others_rows()?.is_empty() {
+            return Ok(());
+        }
+        self.conn
+            .execute("DELETE FROM viewing WHERE last_at <= 0", [])?;
+        for p in self.profiles()? {
+            let own = restored.iter().filter(|v| *v.uid == *p.uid).cloned();
+            self.restore_viewing(p.id, &ViewingData::of(&own.collect::<Vec<_>>()))?;
         }
         Ok(())
     }
@@ -1013,10 +1062,7 @@ mod tests {
         account.sync(&pc);
         account.sync(&phone);
         assert_eq!(log(&phone, only(&phone))[0], at("tt1", 700));
-        assert!(
-            pc.outbox().unwrap().is_empty(),
-            "the same log is sent once"
-        );
+        assert!(pc.outbox().unwrap().is_empty(), "the same log is sent once");
     }
 
     /// Without an account nothing is prepared for one.
@@ -1075,6 +1121,27 @@ mod tests {
         }
     }
 
+    /// Erased where there is no account, only this device's log goes: signing in later doesn't
+    /// take what the account has kept of the same person.
+    #[test]
+    fn erasing_before_joining_an_account_leaves_the_accounts_log() {
+        let (pc, phone, mut account) = (device("Ana"), device("Ana"), Account::default());
+        watch(&phone, P, "tt1", 60);
+        account.sync(&phone);
+        // In use, so its profile joins the account's by name instead of making way for it.
+        pc.save_progress(P, &film(60.0)).unwrap();
+        watch(&pc, P, "tt2", 90);
+        pc.forget_viewing(P, None).unwrap();
+        assert!(log(&pc, P).is_empty());
+        for _ in 0..2 {
+            account.sync(&pc);
+            account.sync(&phone);
+        }
+        for s in [&pc, &phone] {
+            assert_eq!(log(s, only(s)), [at("tt1", 60)]);
+        }
+    }
+
     /// Clearing the history on the account's page: a mark for the devices, and the rows there
     /// cut and dated after it (`forgetViewing` in site/app/src/account.mjs).
     #[test]
@@ -1116,7 +1183,12 @@ mod tests {
             assert_eq!(log(s, only(s)), [at("tt2", 90)]);
             assert!(!s.has_unsent().unwrap());
         }
-        assert!(account.viewing_rows().iter().all(|r| !r.value.contains("tt1")));
+        assert!(
+            account
+                .viewing_rows()
+                .iter()
+                .all(|r| !r.value.contains("tt1"))
+        );
     }
 
     /// Switched off on one device, it is off on all; a profile that turned it off before
@@ -1187,7 +1259,11 @@ mod tests {
         assert_eq!(pc.setting(keys::SYNC_DEVICE).unwrap(), None);
         assert!(pc.is_pristine().unwrap());
         account.sync(&pc);
-        assert_eq!(log(&pc, only(&pc)), [at("tt1", 60)], "back with the account");
+        assert_eq!(
+            log(&pc, only(&pc)),
+            [at("tt1", 60)],
+            "back with the account"
+        );
         watch(&pc, only(&pc), "tt1", 60);
         account.sync(&pc);
         assert_eq!(account.viewing_rows().len(), 2, "as another device");
@@ -1359,6 +1435,29 @@ mod tests {
             account.sync(&phone);
         }
         assert_eq!(log(&phone, only(&phone)), [at("tt1", 660)]);
+    }
+
+    /// Restored first and signed in after (a new computer, or the copy kept on signing out):
+    /// what the account has too counts once, what only the file had goes up.
+    #[test]
+    fn a_backup_restored_before_joining_counts_once() {
+        let (pc, mut account) = (device("Ana"), Account::default());
+        watch(&pc, P, "tt1", 600);
+        account.sync(&pc);
+        watch(&pc, only(&pc), "tt1", 60);
+        watch(&pc, only(&pc), "tt2", 90);
+        let data = pc.export().unwrap().profiles.remove(0);
+
+        let fresh = device("Ana");
+        fresh.merge_profile_data(P, &data).unwrap();
+        watch(&fresh, P, "tt3", 30);
+        let all = [at("tt1", 660), at("tt2", 90), at("tt3", 30)];
+        assert_eq!(log(&fresh, P), all);
+        for _ in 0..2 {
+            account.sync(&fresh);
+        }
+        assert_eq!(log(&fresh, only(&fresh)), all);
+        assert_eq!(account.viewing_rows().len(), 2);
     }
 
     #[test]

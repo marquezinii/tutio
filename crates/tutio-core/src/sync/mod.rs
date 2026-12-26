@@ -193,6 +193,9 @@ impl Store {
         }
         self.settle_main_profile()?;
         self.settle_pulled_viewing(rows)?;
+        if first_sync {
+            self.count_restored_once()?;
+        }
         for (table, c) in TABLES.iter().zip(cursors) {
             if let Some(c) = c {
                 self.set_setting(&cursor_key(user_id, table), c)?;
@@ -499,7 +502,7 @@ pub async fn sync_once(
     push!(watched, "watched");
     push!(lists, "lists");
     push!(list_items, "list_items");
-    // Settings are never deleted, only changed.
+    // Settings aren't deleted, only changed: a part of the viewing log nobody needs is both.
     let pushed = cloud.push(http, session, "settings", &out.settings).await;
     let taken = out.settings.into_iter().zip(pushed.taken);
     done.settings
