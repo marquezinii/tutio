@@ -9,6 +9,7 @@
   import { artCandidates } from "#lib/ui.svelte.ts";
   import Icon from "./Icon.svelte";
   import TitleLogo from "./TitleLogo.svelte";
+  import WideArt from "./WideArt.svelte";
 
   /**
    * How "For you" opens: one title, and the reason it is there, drawn from what the profile
@@ -30,7 +31,6 @@
   const id = $derived(meta.id);
   const loc = $derived(localized(meta));
   let gaveUp = $state(false);
-  let loaded = $state<string | null>(null);
   let logoFailed = $state<string | null>(null);
   let seedFailed = $state<string | null>(null);
   $effect(() => {
@@ -73,16 +73,7 @@
 <section class="best" aria-label={t("forYou.best")}>
   <div class="art" aria-hidden="true">
     {#if meta.background}
-      {#key id}
-        <img
-          src={meta.background}
-          alt=""
-          decoding="async"
-          fetchpriority="high"
-          class:show={loaded === id}
-          onload={() => (loaded = id)}
-        />
-      {/key}
+      <WideArt src={meta.background} />
     {/if}
   </div>
   <div class="shade" aria-hidden="true"></div>
@@ -146,17 +137,6 @@
     position: absolute;
     inset: 0;
     z-index: -1;
-  }
-  .art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: center 20%;
-    opacity: 0;
-    transition: opacity var(--t-slow) ease;
-  }
-  .art img.show {
-    opacity: 1;
   }
   .shade {
     background:

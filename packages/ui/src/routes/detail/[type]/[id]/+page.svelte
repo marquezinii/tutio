@@ -40,6 +40,7 @@
   import Icon from "#lib/components/Icon.svelte";
   import TitleLogo from "#lib/components/TitleLogo.svelte";
   import TrailerPlayer from "#lib/components/TrailerPlayer.svelte";
+  import WideArt from "#lib/components/WideArt.svelte";
   import {
     formatTime,
     isOutsideLink,
@@ -87,7 +88,6 @@
       off.then((f) => f());
     };
   });
-  let bgLoaded = $state(false);
   let logoFailed = $state(false);
   let sourcesEl = $state<HTMLElement | null>(null);
   let pickEl = $state<HTMLElement | null>(null);
@@ -279,7 +279,6 @@
     error = null;
     groups = [];
     selected = null;
-    bgLoaded = false;
     logoFailed = false;
     descOpen = false;
     streamSeq++;
@@ -825,7 +824,7 @@
     <section class="top">
       <div class="art" aria-hidden="true">
         {#if meta.background}
-          <img src={meta.background} alt="" decoding="async" fetchpriority="high" class:show={bgLoaded} onload={() => (bgLoaded = true)} />
+          <WideArt src={meta.background} />
         {/if}
       </div>
       <div class="shade" aria-hidden="true"></div>
@@ -1202,17 +1201,6 @@
     inset: 0;
     z-index: -1;
     overflow: hidden;
-  }
-  .art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: center 20%;
-    opacity: 0;
-    transition: opacity var(--t-slow) ease;
-  }
-  .art img.show {
-    opacity: 1;
   }
   /* Dark under the words whatever the artwork is, in steps with no edge to notice. */
   .shade {
