@@ -148,3 +148,29 @@ test("a card taken out of Continue watching by mistake can be put back", async (
   await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30:00 left");
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
+
+// Every Tab of the way there would have to be pressed again.
+test("going back, the keyboard is on the title it had opened", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await openHome(page);
+  const series = await scrollToRow(page, "Popular series");
+  const cards = series.locator("a.card");
+  await cards.first().focus();
+  for (let i = 0; i < 9; i++) await page.keyboard.press("Tab");
+  await expect(cards.nth(9)).toBeFocused();
+  await noteLeaving(page);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Show 20" })).toBeVisible();
+  await page.goBack();
+  await expect(cards.nth(9)).toBeFocused();
+  await expect(cards.nth(9)).toBeInViewport({ ratio: 0.9 });
+  expect(await movedSince(page)).toBeLessThan(3);
+
+  // One opened with the mouse leaves no ring behind.
+  await cards.nth(8).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Show 19" })).toBeVisible();
+  await page.goBack();
+  await expect(cards.nth(8)).toBeInViewport();
+  await page.waitForTimeout(300);
+  await expect(page.locator("a.card:focus")).toHaveCount(0);
+});
