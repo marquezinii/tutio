@@ -121,10 +121,10 @@ function heading(text, narrow = false) {
   document.getElementById("main").classList.toggle("narrow", narrow);
 }
 
-/** `text` with its `{link}` as a link to Tutio in the browser, on this same host. */
-function withAppLink(text) {
+/** `text` with its `{link}` as a link: to Tutio in the browser, on this same host, unless told. */
+function withLink(text, link = { href: "/", text: S.appLink }) {
   const [before, after = ""] = text.split("{link}");
-  return [before, h("a", { href: "/", text: S.appLink }), after];
+  return [before, h("a", link), after];
 }
 
 /** A password field with a button that shows what was typed. */
@@ -160,7 +160,7 @@ function signInScreen(message = "", mode = "password", email = "") {
   if (message) say(line, message, true);
   const emailInput = input({ type: "email", autocomplete: "username", required: true, value: email });
   heading(S.signInTitle, true);
-  const card = h("section", { className: "card" }, h("p", { className: "lead" }, withAppLink(S.signInLead)));
+  const card = h("section", { className: "card" }, h("p", { className: "lead" }, withLink(S.signInLead)));
 
   if (mode === "password") {
     const pass = input({ type: "password", autocomplete: "current-password", required: true });
@@ -182,7 +182,7 @@ function signInScreen(message = "", mode = "password", email = "") {
     card.append(
       form,
       h("p", { className: "links" }, h("button", { type: "button", className: "link", text: S.codeInstead, onclick: () => signInScreen("", "code", emailInput.value) })),
-      h("p", { className: "muted small" }, withAppLink(S.forgot)),
+      h("p", { className: "muted small" }, withLink(S.forgot)),
     );
   } else {
     const send = h("button", { className: "btn primary", type: "submit", text: S.sendCode });
@@ -1062,10 +1062,12 @@ function locksSection(p) {
       if (done) dashboard(tr("pinRemoved", { name: p.name }));
     });
   }
+  const main = house.profiles.find((x) => x.main);
+  // The PIN asked for on leaving a kids profile is the main one's (R-PROF-10).
+  const wayOut = p.kids && !main.hasPin && h("p", { className: "muted small" }, withLink(tr("kidsNoPin", { name: p.name, link: "{link}" }), { href: profileHref(main.uid), text: main.name }));
   const kids = button(p.kids ? S.kidsOff : S.kidsOn, { id: "set-kids", kind: "small", attrs: { "aria-pressed": String(p.kids) } });
   kids.addEventListener("click", async () => {
-    const spoken = house.profiles.find((x) => x.main)?.prefs[LANG_FIELD];
-    const done = await busy(kids, line, () => account.setKids(p.uid, !p.kids, appLanguage(spoken, lang, navigator.languages)));
+    const done = await busy(kids, line, () => account.setKids(p.uid, !p.kids, appLanguage(main.prefs[LANG_FIELD], lang, navigator.languages)));
     if (done) dashboard(tr(p.kids ? "kidsRemoved" : "kidsSaved", { name: p.name }));
   });
   return card(
@@ -1073,7 +1075,7 @@ function locksSection(p) {
     null,
     h("div", { className: "setting" }, h("div", { className: "what" }, ...what(S.pinTitle, S.pinLead)), h("div", { className: "actions" }, change, remove)),
     pinForm,
-    h("div", { className: "setting" }, h("div", { className: "what" }, ...what(S.kidsNew, p.main ? S.mainNoKids : S.kidsHint)), !p.main && kids),
+    h("div", { className: "setting" }, h("div", { className: "what" }, ...what(S.kidsNew, p.main ? S.mainNoKids : S.kidsHint), wayOut), !p.main && kids),
     line,
   );
 }
