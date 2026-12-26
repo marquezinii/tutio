@@ -194,6 +194,9 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::profiles::profile_switch,
             commands::profiles::kids_status,
             commands::library::continue_watching,
+            commands::library::watch_history,
+            commands::library::forget_title,
+            commands::library::import_watchlist,
             commands::library::progress_remove,
             commands::library::watched_for,
             commands::library::watched_set,
@@ -257,6 +260,8 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::playback::play::player_set,
             commands::playback::play::player_stop,
             commands::playback::play::torrent_stats,
+            commands::playback::play::torrent_rest,
+            commands::playback::play::torrent_resume,
             commands::playback::skip::skip_segments,
         ]);
 

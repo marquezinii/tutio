@@ -219,3 +219,21 @@ test("the library tells what is left to watch from what was seen", async ({ page
   await page.getByRole("button", { name: "To watch" }).click();
   await expect(seen).toBeVisible();
 });
+
+test("a title taken out of the history isn't seen in the library any more", async ({ page }) => {
+  await open(page, "");
+  await row(page, "Top 10 movies").getByRole("link", { name: "Number 1: Film 1" }).click();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await page.getByRole("button", { name: "Mark as seen" }).click();
+  await page.goBack();
+  await nav(page, "Library");
+  const film = page.locator(".poster-grid").getByRole("link", { name: /Film 1\b/ });
+  await expect(film).toHaveAccessibleName(/Seen/);
+  await page.getByRole("button", { name: "Watch history" }).click();
+  await page.getByRole("button", { name: "Remove Film 1 from history" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Remove Film 1 from history" })).toHaveCount(0);
+  await page.locator(".sources").getByRole("button", { name: "Library", exact: true }).click();
+  await expect(film).toBeVisible();
+  await expect(film).not.toHaveAccessibleName(/Seen/);
+});

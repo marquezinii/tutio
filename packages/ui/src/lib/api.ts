@@ -4,7 +4,7 @@ import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { forgetViewerStorage } from "./pageStorage";
-import { cacheClear, cached, listMs } from "./cache";
+import { cacheClear, cached, cacheExpire, listMs } from "./cache";
 import { readHomePrefs, readPlayerPrefs } from "./saved";
 import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
 import type {
@@ -18,6 +18,7 @@ import type {
   AddonResult,
   CatalogRef,
   EpisodeRef,
+  LibraryItem,
   LocalizeItem,
   MetaPreview,
   Progress,
@@ -268,6 +269,9 @@ export const api = {
     }),
   tasteUnmark: (metaId: string) => invoke("taste_unmark", { metaId }),
 
+  watchHistory: () => invoke("watch_history"),
+  forgetTitle: (uid: string, metaId: string) => invoke("forget_title", { uid, metaId }).then(cacheExpire),
+  importWatchlist: (uid: string, items: LibraryItem[]) => invoke("import_watchlist", { uid, items }).finally(cacheExpire),
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),
   /** `profile`: the uid of whoever is watching, for a save that may come after a switch. */
@@ -322,6 +326,8 @@ export const api = {
   /** Windows app: the address such a link asked to install, once. Refused under the family lock. */
   takeAddonLink: () => invoke("addon_link_take"),
   torrentStats: () => invoke("torrent_stats"),
+  torrentRest: () => invoke("torrent_rest"),
+  torrentResume: () => invoke("torrent_resume"),
   /** "Skip intro / recap / credits": the file's chapters and the community's times (AniSkip, IntroDB). */
   skipSegments: (kind: string, videoId: string, chapters: Chapter[], duration: number) =>
     invoke("skip_segments", { kind, videoId, chapters, duration }),

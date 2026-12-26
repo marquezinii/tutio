@@ -6,7 +6,7 @@ import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { seriesEpisodes, upcoming } from "./episodes";
 import { mockForYou } from "./mockForYou";
 import { mockSaga } from "./mockSaga";
-import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
+import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop, mockTorrent } from "./mockPlayer";
 import type {
   Addon,
   CalendarEpisode,
@@ -61,17 +61,18 @@ const loadAddons = () =>
 type Own = {
   library: Map<string, LibraryItem>;
   lists: { uid: string; name: string; position: number; items: Map<string, LibraryItem> }[];
+  marks: Map<string, LibraryItem>;
   watched: Set<string>;
   progress: Map<string, Progress>;
   /** The viewing log: seconds by title. */
   viewed: Map<string, number>;
 };
-const nothing = (): Own => ({ library: new Map(), lists: [], watched: new Set(), progress: new Map(), viewed: new Map() });
-let { library, lists, watched, progress, viewed } = nothing();
+const nothing = (): Own => ({ library: new Map(), lists: [], marks: new Map(), watched: new Set(), progress: new Map(), viewed: new Map() });
+let { library, lists, marks, watched, progress, viewed } = nothing();
 const put = new Map<number, Own>();
 /** What profile `id` has, in use or not. */
 function ownOf(id: number): Own {
-  if (id === active) return { library, lists, watched, progress, viewed };
+  if (id === active) return { library, lists, marks, watched, progress, viewed };
   if (!put.has(id)) put.set(id, nothing());
   return put.get(id)!;
 }
@@ -79,7 +80,7 @@ function use(id: number) {
   const next = ownOf(id);
   put.set(active, ownOf(active));
   active = id;
-  ({ library, lists, watched, progress, viewed } = next);
+  ({ library, lists, marks, watched, progress, viewed } = next);
 }
 /** Record `secs` of `metaId` for the profile with `uid`, unless it switched that off. */
 function view(uid: string | null | undefined, metaId: string, secs = 0) {
@@ -92,6 +93,8 @@ const settings = new Map<string, string>();
 // `?fresh` in the first address: a real first launch, with only the profile the database seeds
 // (renamed in the person's language by the layout) and no language saved yet.
 const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
+// `?torrents`: the stand-in links are torrents.
+const torrents = typeof location !== "undefined" && new URLSearchParams(location.search).has("torrents");
 // `?fullhistory`: the connected services' history is longer than the account's sync room (R-TRK-4).
 const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
 // `?notrakt`: a build without Trakt's client id, as the public ones are until Trakt approves Tutio.
@@ -456,7 +459,7 @@ const handlers: Handlers = {
   auto_sources: ({ exclude }) =>
     [1080, 720]
       .map((res) => ({
-        stream: { url: `https://example.invalid/preview-${res}.mkv`, name: `Preview\n${res}p`, sources: [], subtitles: [], behaviorHints: { notWebReady: false } },
+        stream: { ...(torrents ? { infoHash: `preview-${res}` } : { url: `https://example.invalid/preview-${res}.mkv` }), name: `Preview\n${res}p`, sources: [], subtitles: [], behaviorHints: { notWebReady: false } },
         addonUrl: "mock://preview",
         addonName: "Preview",
         score: 1,
@@ -545,6 +548,33 @@ const handlers: Handlers = {
     }
     use(id);
   },
+  watch_history: () => {
+    const rows = new Map<string, LibraryItem>();
+    for (const mark of marks.values()) rows.set(mark.metaId, mark);
+    for (const p of progress.values()) {
+      if (p.positionSecs > 0 && (rows.get(p.metaId)?.addedAt ?? -1) <= p.updatedAt) {
+        rows.set(p.metaId, { metaId: p.metaId, metaType: p.metaType, name: p.name, poster: p.poster, addedAt: p.updatedAt });
+      }
+    }
+    return saved(rows.values()).sort((a, b) => b.addedAt - a.addedAt);
+  },
+  forget_title: ({ uid, metaId }) => {
+    if (uid !== find(active)?.uid) throw new Error("viewer_changed");
+    for (const [k, v] of progress) if (v.metaId === metaId) progress.delete(k);
+    for (const [k, v] of marks) if (v.metaId === metaId) {
+      watched.delete(k);
+      marks.delete(k);
+    }
+    viewed.delete(metaId);
+  },
+  import_watchlist: ({ uid, items }) => {
+    if (isKids() || uid !== find(active)?.uid) throw new Error("viewer_changed");
+    const before = library.size;
+    for (const item of items) if (!library.has(item.metaId)) {
+      library.set(item.metaId, { ...item, addedAt: Math.floor(Date.now() / 1000) });
+    }
+    return library.size - before;
+  },
   continue_watching: () => [...progress.values()],
   progress_get: ({ videoId }) => progress.get(videoId) ?? null,
   progress_save: ({ progress: p, profile, played, unmoved }) => {
@@ -601,6 +631,8 @@ const handlers: Handlers = {
   watched_for: ({ metaId }) => [...watched].filter((w) => w === metaId || w.startsWith(`${metaId}:`)),
   watched_set: ({ items, seen }) => {
     for (const it of items) {
+      if (seen) marks.set(it.itemId, { metaId: it.metaId, metaType: it.metaType, name: it.name, addedAt: Math.floor(Date.now() / 1000) });
+      else marks.delete(it.itemId);
       if (seen) watched.add(it.itemId);
       else watched.delete(it.itemId);
     }
@@ -647,6 +679,8 @@ const handlers: Handlers = {
   player_set: ({ name, value }) => mockSet(name, value),
   player_stop: () => mockStop(),
   torrent_stats: () => null,
+  torrent_rest: () => mockTorrent("rest"),
+  torrent_resume: () => mockTorrent("resume"),
   skip_segments: ({ kind, chapters, duration }) => mockSkipSegments(kind, chapters, duration),
   sync_status: () => ({
     available: true,
@@ -685,7 +719,7 @@ const handlers: Handlers = {
       trackers.clear();
       profiles = [{ id: 1, uid: "own", name: defaultName?.trim() || "Me", color: "#8CA0C8", avatar: null, position: 0 }];
       active = 1;
-      ({ library, lists, watched, progress } = nothing());
+      ({ library, lists, marks, watched, progress, viewed } = nothing());
       tell("addons-changed");
     }
     tell("sync-changed");

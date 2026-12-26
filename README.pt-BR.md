@@ -90,7 +90,7 @@ menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória n
 | **Importar** | Um clique a partir do **Nuvio** (lê os dados locais, sem login) e do **Stremio** (addons e biblioteca da conta) |
 | **Player** | mpv por dentro: todos os codecs, 4K/HDR com decodificação por hardware, faixas de áudio e legenda, modos de som (vozes mais claras, noite), o elenco durante o filme, próximo episódio sozinho, atalhos de teclado |
 | **Ajustes** | Idioma, tamanho, cor, estilo e posição da legenda com prévia ao vivo; volume inicial, tempo do pulo, tela cheia; filtros de fonte (tamanho máximo, torrents, palavras a evitar, sem gravações de cinema); tamanho das capas e animações |
-| **Torrents** | Motor embutido no próprio app, com avanço e retrocesso; nada fica exposto fora do seu PC |
+| **Torrents** | Motor embutido no próprio app, com avanço e retrocesso; o vídeo só é servido ao seu PC. Como em qualquer app de torrent, assistir também compartilha partes dele com outras pessoas (no máximo 2 Mbit/s) |
 | **Idiomas** | English, Português (Brasil), Español, Français, Deutsch; segue o idioma do sistema |
 | **Atualizações** | Atualização automática assinada, ligada por padrão; ou atualize quando quiser |
 | **Seus dados** | Exportação e restauração completas em JSON. Sem anúncios, sem rastreamento, sem telemetria |

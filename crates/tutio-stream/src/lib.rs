@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,9 +16,11 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use axum::Router;
+use axum::body::Bytes;
 use axum::routing::get;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::Id20;
+use librqbit::limits::LimitsConfig;
 use librqbit::storage::StorageFactoryExt;
 use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
 use serde::Serialize;
@@ -27,6 +30,8 @@ mod select;
 mod server;
 mod source;
 mod storage;
+#[cfg(test)]
+mod swarm_tests;
 
 use select::pick_file;
 use server::serve_file;
@@ -53,6 +58,11 @@ fn fits_on_disk(len: u64, available: u64) -> bool {
     len.checked_add(DISK_RESERVE)
         .is_some_and(|need| need <= available)
 }
+
+/// The most a session sends to other people in a second, all torrents together. Whoever
+/// watches a torrent shares it too, and librqbit alone would fill the line: 2 Mbit/s leaves a
+/// small home upload room for calls, games and the download's own traffic.
+const UPLOAD_LIMIT: NonZeroU32 = NonZeroU32::new(256 << 10).unwrap();
 
 /// How the torrent being played is doing, for the player's line about it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,7 +99,21 @@ pub struct StreamEngine {
     holders: Arc<Mutex<Holders>>,
     /// Names the folder of a torrent whose hash isn't known before it is added.
     next_folder: AtomicU64,
+    /// The torrents closed lately, newest first.
+    closed: Mutex<VecDeque<ClosedTorrent>>,
 }
+
+/// What is kept of a torrent after it closes: enough to open it again without asking anybody
+/// for its metadata (up to [`METADATA_TIMEOUT`]). In memory only, like the peers' addresses.
+struct ClosedTorrent {
+    info_hash: String,
+    file: Bytes,
+    peers: Vec<SocketAddr>,
+}
+
+/// How many closed torrents are remembered, and the largest torrent file kept: 8 MB in all.
+const CLOSED_KEPT: usize = 8;
+const CLOSED_FILE_LIMIT: usize = 1 << 20;
 
 impl Drop for StreamEngine {
     fn drop(&mut self) {
@@ -321,7 +345,11 @@ impl StreamEngine {
             .context("creating torrent cache directory")?;
 
         let session = start_session(&cache_dir, &cache_dir.with_file_name("dht.json")).await?;
+        Self::serve(session, cache_dir).await
+    }
 
+    /// An engine over a session already started, with its HTTP server.
+    async fn serve(session: Arc<Session>, cache_dir: PathBuf) -> Result<Self> {
         let token: Arc<str> = format!("{:032x}", rand::random::<u128>()).into();
         let state = ServerState {
             session,
@@ -350,6 +378,7 @@ impl StreamEngine {
             server,
             holders: Default::default(),
             next_folder: AtomicU64::new(0),
+            closed: Default::default(),
         })
     }
 
@@ -450,20 +479,59 @@ impl StreamEngine {
         }
     }
 
+    /// Keeps what it takes to open this torrent again soon.
+    fn remember(&self, info_hash: String) {
+        let Some(handle) = self.torrent(&info_hash) else {
+            return;
+        };
+        let Ok(file) = handle.with_metadata(|m| m.torrent_bytes.clone()) else {
+            return;
+        };
+        if file.is_empty() || file.len() > CLOSED_FILE_LIMIT {
+            return;
+        }
+        let mut closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
+        closed.push_front(ClosedTorrent {
+            info_hash,
+            file,
+            peers: live_peers(&handle),
+        });
+        closed.truncate(CLOSED_KEPT);
+    }
+
+    /// Takes what [`remember`](Self::remember) kept of this torrent. Taken and not read: when
+    /// it doesn't open from it, the next try asks for the metadata as if it were new.
+    fn recall(&self, info_hash: &str) -> Option<ClosedTorrent> {
+        let mut closed = self.closed.lock().unwrap_or_else(|e| e.into_inner());
+        let i = closed.iter().position(|t| t.info_hash == info_hash)?;
+        closed.remove(i)
+    }
+
     async fn add(&self, source: &TorrentSource) -> Result<(Arc<librqbit::ManagedTorrent>, bool)> {
         // Each torrent gets a folder named here, never after the torrent: its name comes from
         // whoever made it.
         let folder = source
             .info_hash()
             .unwrap_or_else(|| format!("t{}", self.next_folder.fetch_add(1, Ordering::Relaxed)));
+        let magnet = source.to_magnet();
+        let known = source.info_hash().and_then(|hash| self.recall(&hash));
+        let (torrent, options) = match known {
+            // This add-on may know other trackers than the one that opened it before.
+            Some(known) => (
+                AddTorrent::from_bytes(known.file),
+                AddTorrentOptions {
+                    initial_peers: Some(known.peers),
+                    trackers: librqbit::Magnet::parse(&magnet).ok().map(|m| m.trackers),
+                    ..add_options(folder)
+                },
+            ),
+            None => (AddTorrent::from_url(magnet), add_options(folder)),
+        };
         // Resolving a magnet's metadata waits for peers; without a bound a dead torrent would
         // leave the player spinning forever.
         let response = tokio::time::timeout(
             METADATA_TIMEOUT,
-            self.state.session.add_torrent(
-                AddTorrent::from_url(source.to_magnet()),
-                Some(add_options(folder)),
-            ),
+            self.state.session.add_torrent(torrent, Some(options)),
         )
         .await
         // Stable code the UI translates; the timeout is in the log line below.
@@ -507,16 +575,7 @@ impl StreamEngine {
             .closing
             .insert(key.clone());
         let _closing = Closing::new(&self.holders, &key);
-        let peers: Vec<SocketAddr> = handle
-            .live()
-            .map(|live| {
-                live.per_peer_stats_snapshot(Default::default())
-                    .peers
-                    .keys()
-                    .filter_map(|addr| addr.parse().ok())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let peers = live_peers(&handle);
         tracing::info!(
             stale = stale_bytes(&progress, file_idx),
             peers = peers.len(),
@@ -564,7 +623,9 @@ impl StreamEngine {
         let file_idx = match source.file_idx() {
             Some(i) if i < files.len() => i,
             Some(i) => bail!("file index {i} out of range ({} files)", files.len()),
-            None => pick_file(&files, hint).context("torrent has no files")?,
+            // Stable code the UI translates; automatic mode goes on to the next source.
+            None if files.is_empty() => bail!("torrent has no files"),
+            None => pick_file(&files, hint).context("episode_not_in_torrent")?,
         };
         // Before the space check, so the watched episodes it drops count as free.
         let handle = if added {
@@ -595,21 +656,74 @@ impl StreamEngine {
             .update_only_files(handle, &HashSet::from([file_idx]))
             .await
             .context("selecting file")?;
-        if handle.is_paused() {
-            session.unpause(handle).await.context("starting torrent")?;
-        }
+        self.wake(handle).await.context("starting torrent")?;
         Ok((file_idx, files.swap_remove(file_idx).0))
+    }
+
+    fn torrent(&self, info_hash: &str) -> Option<Arc<librqbit::ManagedTorrent>> {
+        let id = Id20::from_str(info_hash).ok()?;
+        self.state.session.get(TorrentIdOrHash::Hash(id))
     }
 
     /// How the torrent is doing; `None` while it isn't live (before its metadata arrives).
     pub fn stats(&self, info_hash: &str) -> Option<LiveStats> {
-        let id = Id20::from_str(info_hash).ok()?;
-        let handle = self.state.session.get(TorrentIdOrHash::Hash(id))?;
-        let live = handle.stats().live?;
+        let live = self.torrent(info_hash)?.stats().live?;
         Some(LiveStats {
             peers: live.snapshot.peer_stats.live,
             speed: live.download_speed.to_string(),
         })
+    }
+
+    /// Starts a torrent that is paused; one already running stays as it is.
+    async fn wake(&self, handle: &Arc<librqbit::ManagedTorrent>) -> Result<()> {
+        if !handle.is_paused() {
+            return Ok(());
+        }
+        match self.state.session.unpause(handle).await {
+            // Somebody else started it meanwhile.
+            Err(_) if !handle.is_paused() => Ok(()),
+            woken => woken,
+        }
+    }
+
+    /// Stops the traffic of a torrent both ways until it is [resumed](Self::resume) or opened
+    /// again. What was downloaded stays, and so does a stream the player has open.
+    pub async fn rest(&self, info_hash: &str) -> Result<()> {
+        match self.torrent(info_hash) {
+            Some(handle) if handle.live().is_some() => self
+                .state
+                .session
+                .pause(&handle)
+                .await
+                .context("pausing torrent"),
+            _ => Ok(()),
+        }
+    }
+
+    /// Back from a [`rest`](Self::rest), or this device's network is back. The peers lost with
+    /// the network sleep for longer at each try, and their addresses are ignored meanwhile,
+    /// whoever sends them: a torrent left with nobody starts over, asking the trackers and the
+    /// DHT anew.
+    pub async fn resume(&self, info_hash: &str) -> Result<()> {
+        // Held meanwhile: started after a close deleted it, it would run on with nobody to stop it.
+        let held = |h: &mut Holders| h.count.contains_key(info_hash) && h.hold(info_hash);
+        if !held(&mut self.holders.lock().unwrap_or_else(|e| e.into_inner())) {
+            return Ok(());
+        }
+        let resumed = async {
+            let Some(handle) = self.torrent(info_hash) else {
+                return Ok(());
+            };
+            let stats = handle.stats();
+            let peers = stats.live.map(|l| l.snapshot.peer_stats.live);
+            if left_alone(peers, stats.finished) {
+                self.rest(info_hash).await?;
+            }
+            self.wake(&handle).await.context("resuming torrent")
+        }
+        .await;
+        self.close(info_hash).await?;
+        resumed
     }
 
     /// Let go of one [`open`](Self::open). The torrent stops and its data is deleted once
@@ -626,6 +740,7 @@ impl StreamEngine {
             return Ok(());
         }
         let _closing = Closing::new(&self.holders, &key);
+        self.remember(key.clone());
         self.state
             .session
             .delete(TorrentIdOrHash::Hash(id), true)
@@ -694,6 +809,10 @@ fn session_options(dht_file: &Path, dht: DhtMode) -> SessionOptions {
             }),
         },
         default_storage_factory: Some(SafeStorageFactory.boxed()),
+        ratelimits: LimitsConfig {
+            upload_bps: Some(UPLOAD_LIMIT),
+            download_bps: None,
+        },
         ..Default::default()
     }
 }
@@ -733,6 +852,24 @@ fn adding_failed(e: anyhow::Error) -> anyhow::Error {
     } else {
         e.context("adding torrent")
     }
+}
+
+/// Whether a torrent has to start over to find somebody: running (`peers` connected now, `None`
+/// while it isn't), with data still to come and nobody to get it from.
+fn left_alone(peers: Option<u32>, finished: bool) -> bool {
+    peers == Some(0) && !finished
+}
+
+/// The addresses of the peers connected now.
+fn live_peers(handle: &librqbit::ManagedTorrent) -> Vec<SocketAddr> {
+    let Some(live) = handle.live() else {
+        return Vec::new();
+    };
+    live.per_peer_stats_snapshot(Default::default())
+        .peers
+        .keys()
+        .filter_map(|addr| addr.parse().ok())
+        .collect()
 }
 
 /// Bytes downloaded for other files than `file_idx`.
@@ -892,18 +1029,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let engine = StreamEngine {
-            state: ServerState {
-                session: session.clone(),
-                token: "t".into(),
-                live: Default::default(),
-            },
-            addr: ([127, 0, 0, 1], 0).into(),
-            cache_dir: cache,
-            server: tokio::spawn(async {}),
-            holders: Default::default(),
-            next_folder: AtomicU64::new(0),
-        };
+        let engine = StreamEngine::serve(session.clone(), cache).await.unwrap();
         assert_eq!(engine.stats("not a hash"), None);
         assert_eq!(engine.stats(&"ab".repeat(20)), None, "not added");
 
@@ -984,6 +1110,14 @@ mod tests {
         }
         holder.stop().await;
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn only_a_torrent_left_with_nobody_starts_over() {
+        assert!(left_alone(Some(0), false));
+        assert!(!left_alone(Some(1), false), "somebody is there");
+        assert!(!left_alone(Some(0), true), "nothing more to come");
+        assert!(!left_alone(None, false), "not running");
     }
 
     #[test]

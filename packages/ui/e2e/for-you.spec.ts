@@ -1,6 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 
-// "For you" (R-DESC-5, R-DESC-7 to R-DESC-10) over the mock's stand-in taste (src/lib/mockForYou.ts) and a
+// "For you" (R-DESC-5, R-DESC-7 to R-DESC-10, R-DESC-15) over the mock's stand-in taste (src/lib/mockForYou.ts) and a
 // small fixed Cinemeta with genres, so there is something to be alike in.
 const KINDS: Record<string, Record<string, string[]>> = {
   movie: { Crime: ["Crime", "Mystery"], Romance: ["Romance", "Comedy"], Animation: ["Animation", "Family"] },
@@ -16,6 +16,8 @@ const titles = (type: string) =>
       description: "A title served by the smoke test.",
       genres,
       cast: ["Ann Actor"],
+      // Only some have a rating: TMDB's suggestions come without IMDb's.
+      ...(name === "Crime" ? { imdbRating: "8.1" } : {}),
     })),
   );
 
@@ -112,6 +114,30 @@ test("not interested takes a title away at once, and undo brings it back", async
   await page.getByRole("button", { name: `Allow ${first!.trim()} again` }).click();
   await page.getByRole("button", { name: "Show my suggestions" }).click();
   await expect(opening(page).getByRole("heading")).toHaveText(first!);
+});
+
+test("the filters keep to their titles, say what a rating can't tell, and are back with the page", async ({ page }) => {
+  await open(page);
+  await discover(page).click();
+  const cards = page.locator("[data-suggestion]");
+  await expect(cards.filter({ hasText: /Crime Show/ }).first()).toBeVisible();
+  await page.getByRole("combobox", { name: "Genre" }).selectOption("Mystery");
+  await expect(cards.filter({ hasText: /Heist/ })).toHaveCount(0);
+  const kept = await cards.count();
+  expect(kept).toBeGreaterThan(0);
+  await cards.last().getByRole("link").click();
+  await expect(page).toHaveURL(/\/detail\//);
+  await page.goBack();
+  await expect(page.getByRole("combobox", { name: "Genre" })).toHaveValue("Mystery");
+  await expect(cards).toHaveCount(kept);
+  await page.getByRole("combobox", { name: "Genre" }).selectOption("");
+  await page.getByRole("combobox", { name: "Minimum IMDb rating" }).selectOption("8");
+  await expect(cards.filter({ hasNotText: /Crime/ })).toHaveCount(0);
+  await expect(page.getByText(/^\d+ titles? without an IMDb rating (is|are) left out\.$/)).toBeVisible();
+  // A new visit starts from everything.
+  await page.getByRole("link", { name: "Home", exact: true }).first().click();
+  await discover(page).click();
+  await expect(page.getByRole("combobox", { name: "Genre" })).toHaveValue("");
 });
 
 test("without a history, three picks are enough", async ({ page }) => {
@@ -312,7 +338,7 @@ test.describe("on a phone", () => {
     const hide = page.locator("[data-suggestion] button").first();
     // No hover on a phone: the button is there to be seen.
     await expect(hide).toHaveCSS("opacity", "1");
-    const targets = page.locator(".head a, .best .actions > *, [data-suggestion] button");
+    const targets = page.locator(".head a, .best .actions > *, .refine select, [data-suggestion] button");
     for (const box of await targets.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON()))) {
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.width).toBeGreaterThanOrEqual(44);

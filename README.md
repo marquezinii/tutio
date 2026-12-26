@@ -92,7 +92,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 | **Import** | One click from **Nuvio** (reads its local data, no login) and **Stremio** (account add-ons and library) |
 | **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, sound modes (clearer voices, night), the cast during the film, next episode by itself, keyboard shortcuts |
 | **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
-| **Torrents** | Built-in, in-process engine with seeking; nothing exposed beyond your PC |
+| **Torrents** | Built-in, in-process engine with seeking; its stream is served to your PC only. As with any torrent app, watching one also shares parts of it with other people (at most 2 Mbit/s) |
 | **Languages** | English, Português (Brasil), Español, Français, Deutsch; follows your system |
 | **Updates** | Signed, silent updates: downloaded in the background, installed when you're not using Tutio |
 | **Your data** | Full JSON export and restore. No ads, no tracking, no telemetry |

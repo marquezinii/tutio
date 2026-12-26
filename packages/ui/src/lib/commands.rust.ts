@@ -33,6 +33,7 @@ export type InsetsOut = { top: number; bottom: number; left: number; right: numb
 export type KidsBlockOut = "no_tmdb" | "off" | "resting";
 export type KidsStatusOut = { kids: boolean; blocked: KidsBlockOut | null };
 export type KnowsOut = "cold" | "thin" | "enough";
+export type LibraryItemIn = { metaId: string; metaType: string; name: string; poster?: string | null; addedAt: number };
 export type LibraryItemOut = { metaId: string; metaType: string; name: string; poster: string | null; addedAt: number };
 export type LiveStatsOut = { peers: number; speed: string };
 export type LocalizedOut = { name: string | null; description: string | null; poster: string | null; logo: string | null };
@@ -117,9 +118,11 @@ export type RustCommands = {
   discord_presence: { args: { now?: NowPlayingIn | null }; ret: void };
   discover_catalogs: { args: void; ret: DiscoverCatalogOut[] };
   for_you: { args: { refresh: boolean }; ret: ForYouOut };
+  forget_title: { args: { uid: string; metaId: string }; ret: void };
   import_nuvio: { args: { separate: boolean }; ret: ImportReportOut };
   import_origins: { args: void; ret: ImportOriginsOut };
   import_stremio: { args: { email?: string | null; password?: string | null; authKey?: string | null }; ret: ImportReportOut };
+  import_watchlist: { args: { uid: string; items: LibraryItemIn[] }; ret: number };
   kids_status: { args: void; ret: KidsStatusOut };
   language_get: { args: void; ret: string | null };
   language_set: { args: { language: string }; ret: void };
@@ -181,6 +184,8 @@ export type RustCommands = {
   taste_starters: { args: void; ret: MetaPreviewOut[] };
   taste_unmark: { args: { metaId: string }; ret: void };
   title_cast: { args: { title: TitleRefIn; episode?: EpisodeRefIn | null }; ret: TitleCastOut | null };
+  torrent_rest: { args: void; ret: void };
+  torrent_resume: { args: void; ret: void };
   torrent_stats: { args: void; ret: LiveStatsOut | null };
   tracker_cancel: { args: { service: string }; ret: void };
   tracker_connect: { args: { service: string }; ret: ConnectCodeOut };
@@ -198,6 +203,7 @@ export type RustCommands = {
   viewing_erase: { args: void; ret: void };
   viewing_set: { args: { on: boolean }; ret: void };
   viewing_status: { args: void; ret: ViewingStatusOut };
+  watch_history: { args: void; ret: LibraryItemOut[] };
   watched_for: { args: { metaId: string }; ret: string[] };
   watched_set: { args: { items: SeenMarkIn[]; seen: boolean }; ret: void };
 };

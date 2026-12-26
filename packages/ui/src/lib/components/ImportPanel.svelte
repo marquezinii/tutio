@@ -1,19 +1,23 @@
 <script lang="ts">
+  import WatchlistImport from "./WatchlistImport.svelte";
   import { api } from "#lib/api.ts";
   import { errorTextOr, t, tn } from "#lib/i18n/index.svelte.ts";
   import Icon from "./Icon.svelte";
   import { nuvioHere } from "#lib/platform.ts";
-  import { loadProfiles } from "#lib/session.svelte.ts";
+  import { isKids, loadProfiles } from "#lib/session.svelte.ts";
   import type { ImportPreview, ImportReport } from "#lib/types.ts";
 
   /**
-   * Bringing data over from Nuvio or Stremio (J-4): the Import page, and step 1 of the
-   * first-launch guide. `oncontinue`: what the button after a finished import does (the page
-   * leaves it out: the button goes home).
+   * Bringing data over from Nuvio or Stremio (J-4), and lists of titles (R-IMP-4): the Import
+   * page, and step 1 of the first-launch guide. `oncontinue`: what the button after a finished
+   * import does (the page leaves it out: the button goes home). `list`: opens on the lists.
    */
-  let { oncontinue }: { oncontinue?: () => void } = $props();
+  let { oncontinue, list = false }: { oncontinue?: () => void; list?: boolean } = $props();
 
-  let source = $state<"nuvio" | "stremio">(nuvioHere ? "nuvio" : "stremio");
+  // A list brings nothing that plays, which is what the guide's step is for.
+  const lists = $derived(!oncontinue && !isKids());
+  // svelte-ignore state_referenced_locally
+  let source = $state<"nuvio" | "stremio" | "csv">(list && lists ? "csv" : nuvioHere ? "nuvio" : "stremio");
   let nuvio = $state<ImportPreview[] | null | undefined>(undefined);
   let separate = $state(true);
   let email = $state("");
@@ -30,7 +34,7 @@
       .importOrigins()
       .then((s) => {
         nuvio = s.nuvio;
-        if (!s.nuvio) source = "stremio";
+        if (!s.nuvio && source === "nuvio") source = "stremio";
       })
       .catch(() => (nuvio = null));
   });
@@ -72,22 +76,33 @@
 </script>
 
 <div>
-  {#if nuvioHere}
+  {#if nuvioHere || lists}
     <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
     <div class="origins" role="group" aria-label={t("import.source")}>
-      <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
-        <span class="src-name">Nuvio</span>
-        <span class="src-note">
-          {#if nuvio === undefined}{t("import.searching")}{:else if nuvio}{t("import.nuvioFound")}{:else}{t("import.nuvioMissing")}{/if}
-        </span>
-      </button>
+      {#if nuvioHere}
+        <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
+          <span class="src-name">Nuvio</span>
+          <span class="src-note">
+            {#if nuvio === undefined}{t("import.searching")}{:else if nuvio}{t("import.nuvioFound")}{:else}{t("import.nuvioMissing")}{/if}
+          </span>
+        </button>
+      {/if}
       <button aria-pressed={source === "stremio"} class:active={source === "stremio"} onclick={() => (source = "stremio")}>
         <span class="src-name">Stremio</span>
         <span class="src-note">{t("import.stremioNote")}</span>
       </button>
+      {#if lists}
+        <button disabled={busy} aria-pressed={source === "csv"} class={{ active: source === "csv" }} onclick={() => (source = "csv")}>
+          <span class="src-name">IMDb CSV</span>
+          <span class="src-note">{t("csv.title")}</span>
+        </button>
+      {/if}
     </div>
   {/if}
 
+  {#if source === "csv" && lists}
+    <section class="panel"><WatchlistImport /></section>
+  {:else}
   <form class="panel" onsubmit={run}>
     {#if source === "nuvio"}
       {#if nuvio}
@@ -175,12 +190,13 @@
       {/if}
     </section>
   {/if}
+  {/if}
 </div>
 
 <style>
   .origins {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
     gap: 12px;
     margin-bottom: 14px;
   }

@@ -50,6 +50,8 @@ const LOCAL: Local = {
   addon_links_set: () => {},
   addon_link_take: () => null,
   torrent_stats: () => null,
+  torrent_rest: () => {},
+  torrent_resume: () => {},
   // The video plays in the page itself (webPlayer.ts).
   play: ({ request }) => {
     keepData();
@@ -77,6 +79,7 @@ export const UNSUPPORTED: readonly CommandName[] = [
 const SENT_SOON: readonly CommandName[] = [
   "library_add",
   "library_remove",
+  "import_watchlist",
   "list_create",
   "list_rename",
   "list_delete",
@@ -84,6 +87,7 @@ const SENT_SOON: readonly CommandName[] = [
   "list_remove",
   "watched_set",
   "progress_remove",
+  "forget_title",
   "profile_create",
   "profile_update",
   "profile_delete",

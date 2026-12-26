@@ -234,6 +234,13 @@ img {
     border-color var(--t-fast),
     background var(--t-fast);
 }
+textarea.field {
+  display: block;
+  height: auto;
+  padding: 12px 18px;
+  border-radius: var(--radius-m);
+  font: inherit;
+}
 .field:focus {
   border-color: rgba(245, 245, 245, 0.35);
   background: var(--ink-3);
@@ -295,7 +302,7 @@ html.mobile .toast {
   gap: 28px 16px;
 }
 /* Each poster fills its column, so the gaps stay even at any width. */
-html .poster-grid > .card.card {
+html .poster-grid .card.card {
   --w: 100%;
 }
 /* Phones: three posters a row; four or more once the window has room for them. */

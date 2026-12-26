@@ -17,6 +17,8 @@ const starts: (number | null)[] = [];
 let dry = false;
 // The files asked for from now on never show a picture, like a dead source.
 let dead = false;
+// What the torrent engine was told about the torrent playing, in order.
+const torrent: ("rest" | "resume")[] = [];
 
 const emit = (e: PlayerEvent) => listeners.forEach((l) => l(e));
 const prop = (name: string, value: unknown) => emit({ type: "property", name, value });
@@ -115,10 +117,12 @@ function started() {
   clock = setInterval(tick, 1000);
 }
 
-/** The source stops sending, or sends again: like the engines, it is said once, as it changes. */
+/** The source stops sending, or sends again: like the engines, it is said once, as it changes. The
+ * last bit of film shown is told after that: Android's position is read twice a second. */
 function mockWait(on: boolean) {
   dry = on;
   prop("paused-for-cache", on);
+  if (on) prop("time-pos", (state.time += 0.4));
 }
 
 /** The link playing drops, as a dead stream would. */
@@ -134,10 +138,12 @@ const controls = {
   dead: () => void (dead = true),
   /** The list of tracks comes again, as it does when subtitles arrive. */
   tracks: () => prop("track-list", tracks()),
-  now: () => ({ starts: [...starts], time: state.time }),
+  now: () => ({ starts: [...starts], time: state.time, torrent: [...torrent] }),
 };
 export type MockControls = typeof controls;
 (globalThis as { tutioMock?: unknown }).tutioMock = controls;
+
+export const mockTorrent = (told: (typeof torrent)[number]) => void torrent.push(told);
 
 export function mockStop() {
   clearInterval(clock);

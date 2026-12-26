@@ -13,6 +13,7 @@
   import ViewingTime from "#lib/components/ViewingTime.svelte";
   import { LOCALES, errorTextOr, locale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { idle, idleOptions, setIdle } from "#lib/idle.svelte.ts";
   import { MAX_PROFILES, activeProfile, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { openOnboarding } from "#lib/onboarding.svelte.ts";
   import { restoreBackup } from "#lib/restore.ts";
@@ -60,6 +61,9 @@
 
   // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
   const kids = $derived(isKids());
+  // Somebody to choose, or a PIN to ask, and a grown-up to decide it.
+  const asksWho = $derived(!kids && (session.profiles.length > 1 || !!activeProfile()?.locked));
+  const minutes = $derived(new Intl.NumberFormat(locale(), { style: "unit", unit: "minute" }));
   let servicesShown = $state(false);
   // The Windows app can open the "Install" links of add-on pages (R-ADD-2): offered to who may
   // change add-ons. Windows keeps the choice, so it is asked, not read from the settings.
@@ -103,6 +107,7 @@
         ["video", "settings.video"],
         ["aparencia", "settings.appearance"],
         ["inicio", "settings.home"],
+        ...(asksWho ? ([["quem", "profile.whoIsWatching"]] as Section[]) : none),
         ["atualizacoes", inWeb ? "settings.webApp" : "settings.updates"],
         ...(kids ? none : ([["dados", "settings.data"]] as Section[])),
         // Keyboard shortcuts only mean something where there is a keyboard.
@@ -481,6 +486,8 @@
           <Avatar name={p.name} color={p.color} avatar={p.avatar} size={46} />
           <div class="p-name">
             <b>{p.name}</b>
+            {#if p.kids}<span>{t("kids.badge")}</span>{/if}
+            {#if p.locked}<span><Icon name="lock" size={12} /> {t("pin.locked")}</span>{/if}
             {#if p.id === session.active}<span>{t("settings.inUse")}</span>{/if}
           </div>
           <div class="p-actions">
@@ -563,7 +570,7 @@
         {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
         {#if !isKnownLang(prefs.audioLangs)}<option value={prefs.audioLangs}>{prefs.audioLangs}</option>{/if}
       </select>
-      <span class="hint audio-hint">{t("settings.audioLangHint")}</span>
+      <span class="hint under-hint">{t("settings.audioLangHint")}</span>
 
       <span class="grid-label">{t("settings.autoNext")}</span>
       <label class="switch">
@@ -702,11 +709,12 @@
       <!-- A browser reaches no torrent, so there is nothing to choose there. -->
       {#if !inWeb}
       <label for="torrents">{t("settings.torrents")}</label>
-      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)}>
+      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)} aria-describedby="torrents-hint">
         <option value="allow">{t("settings.torrentsAllow")}</option>
         <option value="avoid">{t("settings.torrentsAvoid")}</option>
         <option value="never">{t("settings.torrentsNever")}</option>
       </select>
+      <span class="hint under-hint" id="torrents-hint">{t("settings.torrentsHint")}</span>
       {/if}
       <label for="maxsize">{t("settings.maxSize")}</label>
       <select id="maxsize" class="field select" value={String(prefs.maxSizeGb ?? 0)} onchange={(e) => setPref("maxSizeGb", Number(e.currentTarget.value))}>
@@ -860,6 +868,21 @@
       <p class="muted">{t("settings.noCatalogs")}</p>
     {/if}
   </section>
+
+  {#if asksWho}
+    <section id="quem">
+      <header>
+        <h2>{t("profile.whoIsWatching")}</h2>
+        <p>{t("settings.whoText")}</p>
+      </header>
+      <div class="grid">
+        <label for="who">{t("settings.whoAfter")}</label>
+        <select id="who" class="field select" value={idle.minutes} onchange={(e) => setIdle(Number(e.currentTarget.value)) || flash(t("settings.whoNotKept"))}>
+          {#each idleOptions as n (n)}<option value={n}>{n ? minutes.format(n) : t("settings.whoNever")}</option>{/each}
+        </select>
+      </div>
+    </section>
+  {/if}
 
   <section id="atualizacoes">
     <header>
@@ -1429,7 +1452,7 @@
     color: var(--slate);
   }
   /* Under its choice: the last column, which on a phone is the only one. */
-  .audio-hint {
+  .under-hint {
     grid-column-end: -1;
     max-width: 52ch;
     margin-top: -8px;
