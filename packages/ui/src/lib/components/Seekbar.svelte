@@ -151,7 +151,8 @@
     gap: 14px;
     font-variant-numeric: tabular-nums;
     font-size: 13px;
-    color: var(--slate-2);
+    /* From the player's page, for all the lesser text over the film. */
+    color: var(--over-film);
   }
   .clock {
     min-width: 52px;

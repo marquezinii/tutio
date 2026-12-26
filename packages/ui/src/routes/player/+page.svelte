@@ -1969,7 +1969,7 @@
           <p role="status">{t("net.offlineWait")}</p>
         </div>
       {:else if status === "buffering"}
-        <span class="spinner" role="status" aria-label={message}></span>
+        <div class="waits" role="status" aria-label={message}><span class="spinner" aria-hidden="true"></span></div>
       {:else if touchPlayer && controls && !menu}
         <!-- Phone: the main controls sit in the middle, under the thumb. -->
         <div class="transport">
@@ -2199,6 +2199,8 @@
     inset: 0;
     background: transparent;
     --glass: rgba(16, 19, 28, 0.82);
+    /* The lesser text on the picture itself: the greys of the panels fade over a bright one. */
+    --over-film: rgba(245, 245, 245, 0.86);
   }
   .hide-cursor {
     cursor: none;
@@ -2228,15 +2230,27 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
-    padding: calc(var(--topbar-h) + 2px) 24px 36px;
-    background: linear-gradient(rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.28) 60%, transparent);
+    padding: calc(var(--topbar-h) + 2px) 24px 72px;
+    /* Dark as far down as the text goes, over a bright picture too (snow, a white sky). */
+    background: linear-gradient(
+      rgba(0, 0, 0, 0.8),
+      rgba(0, 0, 0, 0.68) 42%,
+      rgba(0, 0, 0, 0.62) 60%,
+      rgba(0, 0, 0, 0.42) 73%,
+      rgba(0, 0, 0, 0.2) 86%,
+      rgba(0, 0, 0, 0.06) 95%,
+      transparent
+    );
+  }
+  /* The one above covers the window's buttons too: two would leave a step where the bar ends. */
+  .ui > :global(.bar.bare) {
+    background: none;
   }
   .heading {
     min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 1px;
-    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
   }
   .show {
     font-size: 20px;
@@ -2252,7 +2266,7 @@
     margin: 0;
     min-width: 0;
     font-size: 13.5px;
-    color: var(--slate-2);
+    color: var(--over-film);
     white-space: nowrap;
   }
   .code {
@@ -2441,7 +2455,7 @@
   .link {
     padding: 6px 10px;
     border-radius: var(--radius-s);
-    color: var(--slate-2);
+    color: var(--over-film);
     font-size: 13.5px;
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -2449,6 +2463,15 @@
   }
   .link:hover {
     color: var(--snow);
+  }
+  /* Alone over the film, on a disc of its own: a white ring is lost on a bright picture. */
+  .waits {
+    display: grid;
+    place-items: center;
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    background: rgba(13, 16, 25, 0.6);
   }
   .spinner {
     width: 44px;
@@ -2470,7 +2493,7 @@
   }
   .ctl.big,
   .ctl.huge {
-    background: rgba(13, 16, 25, 0.42);
+    background: rgba(13, 16, 25, 0.6);
     color: var(--snow);
   }
   .ctl.big {
@@ -2677,7 +2700,7 @@
   /* ---- bottom: timeline and controls ------------------------------------------------------ */
   .bottom {
     padding: 64px 24px 16px;
-    background: linear-gradient(transparent, rgba(0, 0, 0, 0.5) 45%, rgba(0, 0, 0, 0.82));
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.32) 20%, rgba(0, 0, 0, 0.64) 40%, rgba(0, 0, 0, 0.84));
   }
   .bar {
     display: flex;
@@ -2728,7 +2751,7 @@
     min-width: 0;
     margin: 0 0 0 10px;
     font-size: 12.5px;
-    color: var(--slate-2);
+    color: var(--over-film);
     white-space: nowrap;
     overflow: hidden;
   }
@@ -2888,10 +2911,10 @@
     pointer-events: auto;
   }
   .player.mobile .top {
-    padding: max(12px, var(--safe-top)) max(14px, var(--safe-right)) 28px max(14px, var(--safe-left));
+    padding: max(12px, var(--safe-top)) max(14px, var(--safe-right)) 48px max(14px, var(--safe-left));
   }
   .player.mobile .bottom {
-    padding: 28px max(14px, var(--safe-right)) max(10px, var(--safe-bottom)) max(14px, var(--safe-left));
+    padding: 48px max(14px, var(--safe-right)) max(10px, var(--safe-bottom)) max(14px, var(--safe-left));
   }
   .player.mobile .show {
     font-size: 17px;
