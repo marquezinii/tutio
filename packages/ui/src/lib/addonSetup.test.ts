@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { setupPage } from "./addonSetup.ts";
+import { needsApp, setupPage } from "./addonSetup.ts";
+
+it("only_an_http_address_typed_on_an_https_page_needs_the_app", () => {
+  expect(needsApp(" http://192.168.0.10:7000/manifest.json", "https:")).toBe(true);
+  // Tutio fills in https where none is typed.
+  for (const typed of ["https://addon.example/manifest.json", "stremio://addon.example/manifest.json", "addon.example/manifest.json"])
+    expect(needsApp(typed, "https:")).toBe(false);
+  expect(needsApp("http://192.168.0.10:7000/manifest.json", "http:")).toBe(false);
+});
 
 describe("setupPage", () => {
   it("is the settings page beside the add-on's manifest", () => {

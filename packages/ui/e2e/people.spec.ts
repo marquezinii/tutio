@@ -1,5 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 import { androidBack, askedOf, inApp } from "./app";
+import { MOVIE, watch, webVersion } from "./web";
 
 // Who is watching, their PINs and what the account's page changed meanwhile (R-PROF-4, R-PROF-9,
 // R-PROF-10, R-PROF-11), over the preview's own family: Felipe (the main profile), Ana, Clarissa
@@ -226,6 +227,74 @@ test("a code that came by email is typed in after Tutio opens again", async ({ p
   await page.getByRole("textbox", { name: /code/i }).fill("123456");
   await page.keyboard.press("Enter");
   await expect(page.getByText("Signed in as ana@example.com")).toBeVisible();
+});
+
+test.describe("Add-ons", () => {
+  const addon = (name: string) => ({
+    transportUrl: `https://${name.toLowerCase()}.example/manifest.json`,
+    enabled: true,
+    manifest: { id: name, name, version: "1.0.0", types: ["movie"], resources: [], catalogs: [], behaviorHints: {} },
+  });
+
+  test("an add-on installed after a film found nothing to play is said, and one press goes back to the film", async ({ page, context }) => {
+    const core = await webVersion(context);
+    let list = [addon("Films")];
+    core.answers.addons_list = () => list;
+    core.answers.addons_access = { editable: true, mainName: "Felipe" };
+    core.answers.addon_install = ({ url }: { url: string }) => {
+      if (!url.includes("more")) throw "request_failed: nobody there";
+      list = [addon("Films"), addon("More")];
+      return list[1];
+    };
+    core.answers.addon_remove = () => void (list = [list[0]]);
+    await watch(page);
+    await page.getByRole("button", { name: "Manage add-ons" }).click();
+    const address = page.getByLabel("Add-on address");
+    const said = page.getByRole("status").filter({ hasText: "More installed." });
+    await address.fill("more.example/manifest.json");
+    await page.keyboard.press("Enter");
+    await expect(said).toBeVisible();
+    // What it said goes with the next try, and with the add-on.
+    await address.fill("nobody.example/manifest.json");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert")).toHaveText(/Couldn't connect/);
+    await expect(said).toHaveCount(0);
+    await address.fill("more.example/manifest.json");
+    await page.keyboard.press("Enter");
+    await expect(said).toBeVisible();
+    await page.getByRole("button", { name: "Remove More" }).click();
+    await page.getByRole("button", { name: "Press again to remove More" }).click();
+    await expect(said).toHaveCount(0);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
+    // From anywhere else there is nothing to go back to.
+    await page.getByRole("link", { name: "Add-ons", exact: true }).first().click();
+    await page.getByRole("link", { name: "Library", exact: true }).first().click();
+    await page.getByRole("link", { name: "Add-ons", exact: true }).first().click();
+    await expect(address).toBeVisible();
+    await expect(page.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
+  });
+
+  test("an add-on goes down the list and up again with the keyboard alone", async ({ page, context }) => {
+    const core = await webVersion(context);
+    let list = ["One", "Two", "Three"].map(addon);
+    core.answers.addons_list = () => list;
+    core.answers.addons_access = { editable: true, mainName: "Felipe" };
+    core.answers.addons_reorder = ({ transportUrls }: { transportUrls: string[] }) =>
+      void (list = transportUrls.map((u) => list.find((a) => a.transportUrl === u)!));
+    await page.goto("/addons");
+    await page.getByRole("button", { name: "Move One down" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("status").filter({ hasText: "One: 2 of 3" })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Move One down" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("status").filter({ hasText: "One: 3 of 3" })).toHaveCount(1);
+    // It can go no further: the way up is next to it.
+    await expect(page.getByRole("button", { name: "Move One up" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("li .name")).toHaveText([/Two/, /One/, /Three/]);
+    await expect(page.getByRole("button", { name: "Move One up" })).toBeFocused();
+  });
 });
 
 test.describe("the Windows app", () => {
