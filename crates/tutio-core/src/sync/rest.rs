@@ -310,11 +310,13 @@ mod tests {
         let at = |date: &str| settled(newest, http_date_secs(date));
         assert_eq!(settled(newest, None), None);
         assert_eq!(at("Thu, 17 Dec 2026 10:02:17 GMT"), None);
-        let cursor = Some("2026-12-17T10:02:07.250000+00:00".to_owned());
-        assert_eq!(at("Thu, 17 Dec 2026 10:02:18 GMT"), cursor);
-        assert_eq!(at("Fri, 17 Dec 2027 10:02:18 GMT"), cursor, "never further");
+        let cursor = "2026-12-17T10:02:07.250000+00:00";
+        let settled_at = |date: &str| at(date).unwrap();
+        assert_eq!(settled_at("Thu, 17 Dec 2026 10:02:18 GMT"), cursor);
+        // Never further.
+        assert_eq!(settled_at("Fri, 17 Dec 2027 10:02:18 GMT"), cursor);
         // The next pull starts right there: nothing between the two is skipped.
-        let since = moved(&cursor.unwrap(), -OVERLAP_SECS);
+        let since = moved(cursor, -OVERLAP_SECS);
         assert_eq!(since.as_deref(), Some(newest));
     }
 
