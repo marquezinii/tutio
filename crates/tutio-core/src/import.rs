@@ -576,7 +576,11 @@ pub fn merge_people(
             }
             store.save_profile_prefs(target, prefs)?;
         }
-        let counts = store.merge_profile_data(target, &person.data)?;
+        let counts = if person.from_backup {
+            store.merge_profile_data(target, &person.data)?
+        } else {
+            store.import_profile_data(target, &person.data)?
+        };
         reports.push(MergedPerson {
             name: person.data.name.clone(),
             counts,
