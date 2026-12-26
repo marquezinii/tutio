@@ -28,11 +28,13 @@ erDiagram
 ```
 
 Without an account, the device is the household: the same entities, nothing leaves it.
-"Continue watching" and "Watch history" are views of progress and seen marks
-(`core/store/progress.rs`, `continue_watching` and `watch_history`). History groups by
-profile and title. The card's `addedAt` carries the last positive playback or seen-mark
-time in Unix seconds. No stream is returned. Forgetting a title writes the existing
-progress and watched tombstones together. It leaves library entries and lists intact.
+"Continue watching" and "Watch history" are not stored: they are queries over progress and seen
+marks (`core/store/progress.rs`, `continue_watching` and `watch_history`). Neither is "this series
+was seen whole": it is worked out from the seen marks and the title pages the device keeps
+(`core/seen.rs`, R-LIB-11). The history has one entry per profile and title; the card's `addedAt`
+is the time of the last positive playback or seen mark, in Unix seconds, and no stream is
+returned. Forgetting a title writes the usual progress and watched tombstones together. It leaves
+library entries and lists intact.
 
 Portable lists carry IMDb title IDs, names and types. The profile UID binds the import
 confirmation to the viewer who saw the preview and stays out of the file.
@@ -165,7 +167,8 @@ These exist only to move data between devices; people never see them.
 - **In the cloud**: a profile the server already has (`profiles.in_cloud`); a device past the
   account's cap holds the rest back instead of losing them.
 - **Safety copy**: the backup Tutio writes by itself before signing out with changes that didn't
-  reach the account (`before-sign-out-<time>.json`).
+  reach the account (`before-sign-out-<time>.json`, in the app's own folder: a last resort no
+  screen promises, since on Android nobody can pick a file from there).
 - **Sign-in code**: GoTrue's email OTP (`/auth/v1/otp` with `create_user: false`, then
   `/auth/v1/verify` with `type: "email"`), sent with the `magic_link` template. It is a way into
   an existing **Account**, never a new identity: the device that uses it gets an ordinary session

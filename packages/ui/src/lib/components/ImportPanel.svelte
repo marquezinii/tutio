@@ -3,6 +3,7 @@
   import { api } from "#lib/api.ts";
   import { errorTextOr, t, tn } from "#lib/i18n/index.svelte.ts";
   import Icon from "./Icon.svelte";
+  import { nuvioHere } from "#lib/platform.ts";
   import { isKids, loadProfiles } from "#lib/session.svelte.ts";
   import type { ImportPreview, ImportReport } from "#lib/types.ts";
 
@@ -16,7 +17,7 @@
   // A list brings nothing that plays, which is what the guide's step is for.
   const lists = $derived(!oncontinue && !isKids());
   // svelte-ignore state_referenced_locally
-  let source = $state<"nuvio" | "stremio" | "csv">(list && lists ? "csv" : "nuvio");
+  let source = $state<"nuvio" | "stremio" | "csv">(list && lists ? "csv" : nuvioHere ? "nuvio" : "stremio");
   let nuvio = $state<ImportPreview[] | null | undefined>(undefined);
   let separate = $state(true);
   let email = $state("");
@@ -28,6 +29,7 @@
   let report = $state<ImportReport | null>(null);
 
   $effect(() => {
+    if (!nuvioHere) return;
     api
       .importOrigins()
       .then((s) => {
@@ -45,7 +47,9 @@
   );
   const addonCount = $derived(Math.max(0, ...(nuvio ?? []).map((p) => p.addons)));
 
-  async function run() {
+  async function run(e: SubmitEvent) {
+    e.preventDefault();
+    if (!canRun) return;
     busy = true;
     error = null;
     report = null;
@@ -72,30 +76,34 @@
 </script>
 
 <div>
-  <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
-  <div class="origins" role="group" aria-label={t("import.source")}>
-    <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
-      <span class="src-name">Nuvio</span>
-      <span class="src-note">
-        {#if nuvio === undefined}{t("import.searching")}{:else if nuvio}{t("import.nuvioFound")}{:else}{t("import.nuvioMissing")}{/if}
-      </span>
-    </button>
-    <button aria-pressed={source === "stremio"} class:active={source === "stremio"} onclick={() => (source = "stremio")}>
-      <span class="src-name">Stremio</span>
-      <span class="src-note">{t("import.stremioNote")}</span>
-    </button>
-    {#if lists}
-      <button disabled={busy} aria-pressed={source === "csv"} class={{ active: source === "csv" }} onclick={() => (source = "csv")}>
-        <span class="src-name">IMDb CSV</span>
-        <span class="src-note">{t("csv.title")}</span>
+  {#if nuvioHere || lists}
+    <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
+    <div class="origins" role="group" aria-label={t("import.source")}>
+      {#if nuvioHere}
+        <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
+          <span class="src-name">Nuvio</span>
+          <span class="src-note">
+            {#if nuvio === undefined}{t("import.searching")}{:else if nuvio}{t("import.nuvioFound")}{:else}{t("import.nuvioMissing")}{/if}
+          </span>
+        </button>
+      {/if}
+      <button aria-pressed={source === "stremio"} class:active={source === "stremio"} onclick={() => (source = "stremio")}>
+        <span class="src-name">Stremio</span>
+        <span class="src-note">{t("import.stremioNote")}</span>
       </button>
-    {/if}
-  </div>
+      {#if lists}
+        <button disabled={busy} aria-pressed={source === "csv"} class={{ active: source === "csv" }} onclick={() => (source = "csv")}>
+          <span class="src-name">IMDb CSV</span>
+          <span class="src-note">{t("csv.title")}</span>
+        </button>
+      {/if}
+    </div>
+  {/if}
 
   {#if source === "csv" && lists}
     <section class="panel"><WatchlistImport /></section>
   {:else}
-  <section class="panel">
+  <form class="panel" onsubmit={run}>
     {#if source === "nuvio"}
       {#if nuvio}
         <h2>{t("import.whatComes")}</h2>
@@ -143,7 +151,7 @@
           {t("import.authKeyHelp")} <code>JSON.parse(localStorage.profile).auth.key</code>
         </p>
       {/if}
-      <button class="link" onclick={() => (useKey = !useKey)}>
+      <button type="button" class="link" onclick={() => (useKey = !useKey)}>
         {useKey ? t("import.useEmail") : t("import.useKey")}
       </button>
     {/if}
@@ -151,11 +159,11 @@
     {#if error}<p class="err" role="alert">{error}</p>{/if}
 
     <div class="go">
-      <button class="btn primary" disabled={!canRun} onclick={run}>
+      <button class="btn primary" disabled={!canRun}>
         {#if busy}<span class="spin" aria-hidden="true"></span>{t("import.running")}{:else}<Icon name="check" size={18} />{t("import.run")}{/if}
       </button>
     </div>
-  </section>
+  </form>
 
   {#if report}
     <section class="panel" role="status">
@@ -174,6 +182,7 @@
           {tn("import.addonsFailed", report.addonsFailed.length, { list: report.addonsFailed.join(", ") })}
         </p>
       {/if}
+      {#if report.addonsLocked}<p class="muted small">{tn("import.addonsLocked", report.addonsLocked)}</p>{/if}
       {#if oncontinue}
         <button class="btn primary" onclick={oncontinue}>{t("onboarding.next")}</button>
       {:else}

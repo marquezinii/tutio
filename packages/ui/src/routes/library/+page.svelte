@@ -1,11 +1,11 @@
 <script lang="ts" module>
   import { lastView } from "#lib/lastView.ts";
 
-  const openView = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; history: boolean; limit: number; filter: string; query: string; watched: Sort }>();
+  const openView = lastView<{ items: LibraryItem[] | null; lists: CustomList[]; source: string | null; history: boolean; limit: number; filter: string; seen: LibrarySeen; query: string; watched: Sort }>();
 </script>
 
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { beforeNavigate } from "$app/navigation";
   import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
   import { api, listen } from "#lib/api.ts";
@@ -14,11 +14,14 @@
   import { typeRank } from "#lib/catalogs.ts";
   import HistoryCard from "#lib/components/HistoryCard.svelte";
   import Icon from "#lib/components/Icon.svelte";
+  import KidsReason from "#lib/components/KidsReason.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
-  import { MAX_NAMES, shownTitles, type LibrarySort as Sort } from "#lib/libraryView.ts";
+  import ScrollRow from "#lib/components/ScrollRow.svelte";
+  import { MAX_NAMES, shownTitles, type LibrarySeen, type LibrarySort as Sort } from "#lib/libraryView.ts";
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
+  import { refreshSeen, showsSeen } from "#lib/seenTitles.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import type { CustomList, LibraryItem } from "#lib/types.ts";
 
@@ -26,11 +29,14 @@
   const SORTS: Sort[] = ["recent", "oldest", "name"];
 
   const { back, keep } = openView();
-  let items = $state.raw<LibraryItem[] | null>(back?.items ?? null);
+  // Left empty, it waits for the answer: a kids profile's titles may only have been hidden
+  // (R-PROF-10).
+  let items = $state.raw<LibraryItem[] | null>(back?.items?.length ? back.items : null);
   // The library (or list) couldn't be read, which isn't the same as empty.
   let failed = $state(false);
   let attempt = $state(0);
   let filter = $state(back?.filter ?? "all");
+  let seen = $state<LibrarySeen>(back?.seen ?? "all");
   let query = $state(back?.query ?? "");
   let kept = $state<Sort>(SORTS.find((s) => s === onDevice.get(SORT_KEY)) ?? "recent");
   // The history's own order, for this visit: it is about when things were watched.
@@ -44,7 +50,7 @@
   let limit = $state(back?.limit ?? ROUND);
   let sharing = $state(false);
   const owner = $derived(activeProfile());
-  beforeNavigate(() => keep({ items, lists, source, history, limit, filter, query, watched }));
+  beforeNavigate(() => keep({ items, lists, source, history, limit, filter, seen, query, watched }));
   const sort = $derived(history ? watched : kept);
   const current = $derived(lists.find((l) => l.uid === source) ?? null);
   let naming = $state<"new" | "rename" | null>(null);
@@ -106,7 +112,7 @@
     limit = ROUND;
     sharing = false;
     source = uid;
-    filter = "all";
+    filter = seen = "all";
     query = "";
     naming = null;
     armed = false;
@@ -168,7 +174,10 @@
   const titled = (i: LibraryItem) => ({ type: i.metaType, id: i.metaId });
   const asMeta = (it: LibraryItem) => ({ ...titled(it), name: it.name, poster: it.poster, genres: [] });
   const nameOf = (i: LibraryItem) => localized(titled(i))?.name ?? i.name;
-  const shown = $derived(shownTitles(items ?? [], { kind: filter, query, sort, nameOf, locale: locale() }));
+  const shown = $derived(shownTitles(items ?? [], { kind: filter, seen, query, sort, nameOf, isSeen: showsSeen, locale: locale() }));
+  // Worth telling apart when there are both; once picked, there to be put back.
+  const bothSeen = $derived(seen !== "all" || new Set((items ?? []).map((i) => showsSeen(i.metaId))).size > 1);
+  const unfiltered = $derived(filter === "all" && seen === "all");
   // The cards ask for their names as they come into view; finding and sorting need them all (a
   // library past MAX_NAMES is found and sorted by the add-ons' names).
   $effect(() => {
@@ -187,6 +196,8 @@
       await api.forgetTitle(owner.uid, it.metaId);
       flash(t("history.removed", { title: nameOf(it) }));
       refreshNewEpisodes().catch(() => {});
+      // Its poster in the library or in a list, a tap away, isn't checked any more.
+      void refreshSeen(true);
       if (!history) return;
       const at = shown.indexOf(it);
       ++itemRead;
@@ -262,14 +273,24 @@
   {/if}
   {#if items && items.length}
   <div class="bar">
-      {#if kinds.length > 1}
-        <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
-        <div class="filters" role="group" aria-label={t("library.filter")}>
-          {#each ["all", ...kinds.filter((k) => k !== "all")] as key (key)}
-            <button aria-pressed={filter === key} class:active={filter === key} onclick={() => (filter = key)}>
-              {key === "all" ? t("library.all") : typeLabel(key)}
+      {#if kinds.length > 1 || bothSeen}
+        <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have.
+             "All" is no choice at all: it is on alone, and puts the others back. -->
+        <div class="filters">
+        <ScrollRow label={t("library.filter")} current={filter}>
+          <button aria-pressed={unfiltered} class:active={unfiltered} onclick={() => (filter = seen = "all")}>{t("library.all")}</button>
+          {#each kinds.length > 1 ? kinds.filter((k) => k !== "all") : [] as key (key)}
+            <button aria-pressed={filter === key} class:active={filter === key} onclick={() => (filter = filter === key ? "all" : key)}>
+              {typeLabel(key)}
             </button>
           {/each}
+          {#if bothSeen}
+            {#if kinds.length > 1}<span class="between" aria-hidden="true"></span>{/if}
+            {#each [["toWatch", t("library.toWatch")], ["seen", t("library.seen")]] as const as [key, label] (key)}
+              <button aria-pressed={seen === key} class:active={seen === key} onclick={() => (seen = seen === key ? "all" : key)}>{label}</button>
+            {/each}
+          {/if}
+        </ScrollRow>
         </div>
       {/if}
       <div class="tools">
@@ -324,18 +345,24 @@
       {#each Array(12) as _, i (i)}<div class="ph skeleton"></div>{/each}
     </div>
   {:else if !items.length && history}
-    <div class="empty"><p class="muted">{t("history.empty")}</p></div>
+    <div class="empty">
+      <KidsReason about={items}><p class="muted">{t("history.empty")}</p></KidsReason>
+    </div>
   {:else if items.length === 0 && current}
     <div class="empty">
-      <h2>{t("lists.emptyTitle")}</h2>
-      <p class="muted">{t("lists.emptyText")}</p>
-      <a class="btn primary" href="/discover">{t("library.explore")}</a>
+      <KidsReason about={items}>
+        <h2>{t("lists.emptyTitle")}</h2>
+        <p class="muted">{t("lists.emptyText")}</p>
+        <a class="btn primary" href="/discover">{t("library.explore")}</a>
+      </KidsReason>
     </div>
   {:else if items.length === 0}
     <div class="empty">
-      <h2>{t("library.emptyTitle")}</h2>
-      <p class="muted">{t("library.emptyText")}</p>
-      <a class="btn primary" href="/discover">{t("library.explore")}</a>
+      <KidsReason about={items}>
+        <h2>{t("library.emptyTitle")}</h2>
+        <p class="muted">{t("library.emptyText")}</p>
+        <a class="btn primary" href="/discover">{t("library.explore")}</a>
+      </KidsReason>
     </div>
   {:else}
     {#if shown.length}
@@ -354,14 +381,14 @@
         {/each}
       </div>
       {#if shown.length > limit}
-        {#key limit}<div use:onVisible={() => (limit += ROUND)}></div>{/key}
+        {#key limit}<div use:onVisible={() => void (limit = untrack(() => limit) + ROUND)}></div>{/key}
       {/if}
     {:else if query.trim()}
       <p class="muted">{t("search.none", { q: query.trim() })}</p>
       <button class="btn" onclick={() => (query = "")}>{t("library.clearSearch")}</button>
     {:else}
       <p class="muted">{t("library.noneInCategory")}</p>
-      <button class="btn" onclick={() => (filter = "all")}>{t("library.showAll")}</button>
+      <button class="btn" onclick={() => (filter = seen = "all")}>{t("library.showAll")}</button>
     {/if}
   {/if}
 </div>
@@ -424,11 +451,18 @@
     margin: 0;
   }
   .filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    /* One line, also on a phone: it scrolls instead of stacking. */
+    min-width: 0;
+  }
+  .between {
+    flex: 0 0 1px;
+    align-self: center;
+    height: 20px;
+    margin: 0 4px;
+    background: var(--line);
   }
   .filters button {
+    flex: none;
     padding: 8px 16px;
     border-radius: 999px;
     background: var(--ink-3);

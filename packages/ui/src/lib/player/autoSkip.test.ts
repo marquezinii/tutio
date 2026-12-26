@@ -3,9 +3,10 @@ import type { SkipSegment } from "../types";
 import { autoSkipper } from "./autoSkip";
 
 const parts: SkipSegment[] = [
-  { kind: "recap", start: 0, end: 20 },
-  { kind: "intro", start: 20, end: 110 },
-  { kind: "credits", start: 1200, end: 1320 },
+  { kind: "recap", start: 0, end: 20, sure: true },
+  { kind: "intro", start: 20, end: 110, sure: true },
+  { kind: "credits", start: 1200, end: 1320, sure: true },
+  { kind: "scene", start: 1320, end: 1380, sure: true },
 ];
 
 describe("autoSkipper", () => {
@@ -27,7 +28,17 @@ describe("autoSkipper", () => {
   it("leaves_the_credits_and_a_parts_last_second_alone", () => {
     const skipper = autoSkipper();
     expect(skipper.next(parts, 1210)).toBeNull();
+    expect(skipper.next(parts, 1330)).toBeNull();
     expect(skipper.next(parts, 109.5)).toBeNull();
+  });
+
+  it("leaves_a_time_only_one_person_sent_to_its_button", () => {
+    const skipper = autoSkipper();
+    const [recap, intro] = parts;
+    expect(skipper.next([{ ...recap, sure: false }, { ...intro, sure: false }], 5)).toBeNull();
+    expect(skipper.next([{ ...recap, sure: false }, intro], 5)).toBeNull();
+    // The one after it still goes by itself.
+    expect(skipper.next([{ ...recap, sure: false }, intro], 20)?.end).toBe(110);
   });
 
   it("starts_over_with_another_source", () => {

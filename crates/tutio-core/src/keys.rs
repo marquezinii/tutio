@@ -123,8 +123,9 @@ pub const DEFAULTS_CINEMETA: &str = "defaults.cinemeta";
 /// Set once OpenSubtitles, a default add-on, was offered on this device.
 pub const DEFAULTS_OPENSUBTITLES: &str = "defaults.opensubtitles";
 
-/// AniSkip's skip times for anime in the player (the core's `skip` module): `"0"` turns them off; on when
-/// unset. A preference of this device, written by Settings › Playback.
+/// The community's skip times in the player (the core's `skip` module): AniSkip's for anime and,
+/// since December 2026, IntroDB's for films and series. `"0"` turns both off; on when unset. A
+/// preference of this device, written by Settings › Playback.
 pub const ANISKIP: &str = "skip.aniskip";
 
 /// Discord's "Watching" on this computer (`presence`): `"1"` is on; off when unset. A
@@ -159,7 +160,9 @@ pub fn is_device_secret(key: &str) -> bool {
 /// uids, so restoring it would point at nobody and hand the main profile to the first one. Nor
 /// what only the account's page sets: an old backup would turn the family lock back. Nor a
 /// profile's preferences by its uid: they go inside the profile (`ProfileData::prefs`). Nor
-/// Discord's switch: nothing goes out to another service unless asked for on that device.
+/// Discord's switch: nothing goes out to another service unless asked for on that device. Nor
+/// what this device's system said its language was: taken for another device's, a restored
+/// language would be dropped at the next start.
 pub fn travels_in_backup(key: &str) -> bool {
     !is_device_secret(key)
         && !key.starts_with(SUBS_CHOICE_PREFIX)
@@ -167,6 +170,7 @@ pub fn travels_in_backup(key: &str) -> bool {
         && !key.starts_with(PROFILE_PREFS_PREFIX)
         && !set_on_account_page(key)
         && key != DISCORD_PRESENCE
+        && key != LANGUAGE_SYSTEM
 }
 
 /// Whether a backup's setting is restored here: only what travels in backups
@@ -206,6 +210,10 @@ mod tests {
         let rating = language_rating("abc");
         assert_eq!(rating, "language.rating.abc");
         assert!(is_device_secret(&rating) && !travels_in_backup(&rating));
+        assert!(
+            !travels_in_backup(LANGUAGE_SYSTEM),
+            "what this device's system said"
+        );
         assert_eq!(WELCOME_DONE, "welcome_done");
         assert_eq!(DEFAULTS_CINEMETA, "defaults.cinemeta");
         assert_eq!(DEFAULTS_OPENSUBTITLES, "defaults.opensubtitles");

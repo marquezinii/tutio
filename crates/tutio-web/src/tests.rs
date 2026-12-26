@@ -129,6 +129,48 @@ async fn for_you_answers_and_keeps_opinions_per_profile() {
     assert_eq!(marks, json!([]));
 }
 
+/// The films of a saga, from what the browser keeps (nothing is asked), with the active profile's
+/// marks. In a build without TMDB there is none.
+#[tokio::test]
+async fn a_saga_comes_with_what_the_active_profile_has_seen() {
+    let ask = json!({ "title": { "kind": "movie", "id": "tt1", "tmdbId": "11" }, "locale": "en" });
+    let (without, _) = web();
+    let none = call(&without, "saga", ask.clone()).await.unwrap();
+    assert_eq!(none, Value::Null);
+
+    let (web, _) = web_with(Config {
+        tmdb_token: Some("token".into()),
+        ..Config::default()
+    });
+    let films = json!({ "name": "Two of Them", "parts": [
+        { "id": 12, "title": "Second", "release_date": "2002-01-01" },
+        { "id": 11, "title": "First", "release_date": "2001-01-01" },
+    ]});
+    for (key, value) in [
+        ("sagaof|11", "7"),
+        ("saga|en-US|7", films.to_string().as_str()),
+        ("imdbid|movie|11", "tt1"),
+        ("imdbid|movie|12", "tt2"),
+    ] {
+        web.store.lock().unwrap().cache_put(key, value).unwrap();
+    }
+    let saga = call(&web, "saga", ask.clone()).await.unwrap();
+    assert_eq!(saga["name"], "Two of Them");
+    assert_eq!(saga["parts"][0]["name"], "First");
+    assert_eq!(saga["parts"][1]["type"], "movie");
+    assert_eq!(saga["current"], "tt1");
+    assert_eq!(saga["next"], "tt2");
+    assert_eq!(saga["seen"], json!([]));
+
+    let marks = json!({ "seen": true, "items": [
+        { "itemId": "tt2", "metaId": "tt2", "metaType": "movie", "name": "Second" }
+    ]});
+    call(&web, "watched_set", marks).await.unwrap();
+    let saga = call(&web, "saga", ask).await.unwrap();
+    assert_eq!(saga["seen"], json!(["tt2"]));
+    assert_eq!(saga["next"], Value::Null);
+}
+
 /// What a profile said about titles before it was a kids profile isn't shown to it: here there is
 /// no TMDB to tell a rating, so nothing is.
 #[tokio::test]
@@ -269,6 +311,44 @@ async fn the_library_and_history_belong_to_the_active_profile() {
     call(&web, "library_remove", json!({"metaId": "tt1"}))
         .await
         .unwrap();
+}
+
+/// The posters' check: the active profile's own seen titles, a series by its saved page. A kids
+/// profile gets its own marks, nobody else's.
+#[tokio::test]
+async fn the_titles_seen_are_the_active_profiles() {
+    let (web, _) = web();
+    let mark = |item: &str, title: &str, kind: &str| json!({"itemId": item, "metaId": title, "metaType": kind, "name": title, "markedAt": 0});
+    let see = |items: Value| call(&web, "watched_set", json!({"items": items, "seen": true}));
+    let (film, episode) = (
+        mark("tt1", "tt1", "movie"),
+        mark("tt2:1:1", "tt2", "series"),
+    );
+    see(json!([film, episode])).await.unwrap();
+    let seen = || call(&web, "seen_titles", json!({}));
+    assert_eq!(seen().await.unwrap(), json!(["tt1"]));
+    let page = json!({
+        "id": "tt2", "type": "series", "name": "Two",
+        "videos": [{"id": "tt2:1:1", "season": 1, "episode": 1, "released": "2020-01-01"}]
+    });
+    web.store
+        .lock()
+        .unwrap()
+        .cache_put("meta|series|tt2|https://a", &page.to_string())
+        .unwrap();
+    assert_eq!(seen().await.unwrap(), json!(["tt1", "tt2"]));
+
+    let ana = json!({"name": "Ana", "color": "#fff", "avatar": null});
+    let ana = call(&web, "profile_create", ana).await.unwrap()["id"].clone();
+    call(&web, "profile_switch", json!({"id": ana, "pin": null}))
+        .await
+        .unwrap();
+    let id = ana.as_i64().unwrap();
+    let store = || web.store.lock().unwrap();
+    store().set_account_kids(id, true).unwrap();
+    assert_eq!(seen().await.unwrap(), json!([]));
+    see(json!([mark("tt3", "tt3", "movie")])).await.unwrap();
+    assert_eq!(seen().await.unwrap(), json!(["tt3"]));
 }
 
 /// The player says whose video it is: its last save, after somebody else took the screen, is
@@ -418,6 +498,68 @@ async fn addon_server() -> MockServer {
     server
 }
 
+/// The bare address of an add-on that needs a key asks for it to be set up, and doesn't take the
+/// place of the copy that was (R-ADD-8 would remove it, on every device of the account).
+#[tokio::test]
+async fn an_addon_not_set_up_yet_is_refused_and_the_one_set_up_stays() {
+    let server = MockServer::start().await;
+    for (at, required) in [("/manifest.json", true), ("/key=1/manifest.json", false)] {
+        Mock::given(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "a", "name": "A", "resources": ["stream"], "types": ["movie"],
+                "behaviorHints": {"configurable": true, "configurationRequired": required}
+            })))
+            .mount(&server)
+            .await;
+    }
+    let (web, _) = web();
+    let install = |at: &str| {
+        let url = format!("{}{at}", server.uri());
+        call(&web, "addon_install", json!({ "url": url }))
+    };
+    install("/key=1/manifest.json").await.unwrap();
+    assert_eq!(
+        install("/manifest.json").await,
+        Err("addon_needs_setup".into())
+    );
+    assert_eq!(install("/configure").await, Err("addon_needs_setup".into()));
+    let addons = web.store.lock().unwrap().addons().unwrap();
+    assert_eq!(addons.len(), 1);
+    assert!(addons[0].transport_url.ends_with("/key=1/manifest.json"));
+}
+
+/// What an add-on gained since it was installed arrives some time after Tutio opens, and the
+/// screens are told only then.
+#[tokio::test]
+async fn an_installed_addon_is_read_again_after_opening() {
+    let server = MockServer::start().await;
+    let answers = |catalogs: Value| {
+        Mock::given(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "a", "name": "A", "resources": ["catalog"], "types": ["movie"],
+                "catalogs": catalogs
+            })))
+            .mount(&server)
+    };
+    answers(json!([])).await;
+    let (web, page) = web();
+    let url = format!("{}/manifest.json", server.uri());
+    call(&web, "addon_install", json!({"url": url}))
+        .await
+        .unwrap();
+    server.reset().await;
+    answers(json!([{"type": "movie", "id": "new", "name": "New"}])).await;
+
+    web.start();
+    assert_eq!(page.tasks.borrow().len(), 2, "the default add-ons and this");
+    web.refresh_manifests().await;
+    let board = call(&web, "board", json!({})).await.unwrap();
+    assert_eq!(board[0]["id"], "new");
+    assert_eq!(*page.events.borrow(), ["addons-changed"]);
+    web.refresh_manifests().await;
+    assert_eq!(page.events.borrow().len(), 1, "nothing new to show");
+}
+
 /// Installing an add-on puts it on the home's rows; its catalog is asked once and then
 /// painted from the database.
 #[tokio::test]
@@ -528,6 +670,30 @@ async fn signing_out_empties_the_browser() {
     );
 }
 
+/// How long an old copy lets the fresh one go first depends on its age; what comes later than
+/// that is there the next time.
+#[tokio::test]
+async fn an_old_copy_waits_for_the_fresh_one_as_long_as_its_age_says() {
+    use std::time::Duration;
+    let (web, page) = web();
+    let asked = async |wait: fn(i64) -> Duration| {
+        web.store.lock().unwrap().cache_put("list", "1").unwrap();
+        let fresh = async { Ok::<i32, String>(2) };
+        let shown = web.cached("list".into(), -1, wait, fresh);
+        let behind = async {
+            tokio::task::yield_now().await;
+            let tasks: Vec<_> = page.tasks.borrow_mut().drain(..).collect();
+            futures::future::join_all(tasks).await;
+        };
+        let (shown, ()) = tokio::join!(shown, behind);
+        let kept = web.store.lock().unwrap().cache_get("list").unwrap();
+        (shown.unwrap(), kept.unwrap().0)
+    };
+    let new = |age: i64| Duration::from_secs(if age < 60 { 5 } else { 0 });
+    assert_eq!(asked(new).await, (2, "2".to_owned()));
+    assert_eq!(asked(|_| Duration::ZERO).await, (1, "2".to_owned()));
+}
+
 /// An answer that was on its way when the person signed out belongs to the account that left:
 /// its add-ons' addresses (some with personal keys) don't land in the database that comes after.
 #[tokio::test]
@@ -571,7 +737,7 @@ async fn an_answer_that_comes_after_signing_out_is_not_kept() {
         page.map(|p| p.len()).map_err(|e| e.to_string())
     };
     let shown = web
-        .cached("old".into(), -1, std::time::Duration::ZERO, again)
+        .cached("old".into(), -1, |_| std::time::Duration::ZERO, again)
         .await;
     assert_eq!(shown, Ok(1));
     let behind: Vec<_> = page.tasks.borrow_mut().drain(..).collect();
@@ -1045,24 +1211,30 @@ async fn a_browser_is_offered_only_sources_it_plays() {
     );
 }
 
+/// The subtitles `web_subtitles` hands the page, in the order they came.
+async fn subtitles(web: &Rc<Web>, page: &Page, mut args: Value) -> Vec<Value> {
+    page.payloads.borrow_mut().clear();
+    args["channel"] = json!("c1");
+    let given = call(web, "web_subtitles", args).await.unwrap();
+    let sent = page.payloads.borrow();
+    assert!(sent.iter().all(|p| p["channel"] == "c1"), "{sent:?}");
+    assert_eq!(given, sent.len());
+    sent.iter().map(|p| p["subtitle"].clone()).collect()
+}
+
+fn in_portuguese(web: &Web) {
+    let store = web.store.lock().unwrap();
+    store.set_setting(keys::LANGUAGE, "pt-BR").unwrap();
+}
+
 /// Subtitles arrive as WebVTT; the one in the person's language goes on, and one that can't be
 /// downloaded is left out.
 #[tokio::test]
 async fn subtitles_come_as_webvtt_with_one_switched_on() {
-    let (web, _, server) = with_video_addon().await;
-    web.store
-        .lock()
-        .unwrap()
-        .set_setting(keys::LANGUAGE, "pt-BR")
-        .unwrap();
-    let subs = call(
-        &web,
-        "web_subtitles",
-        json!({"kind": "movie", "videoId": "tt1", "fileName": "Film.2020.1080p.mp4", "streamSubtitles": null}),
-    )
-    .await
-    .unwrap();
-    let subs = subs.as_array().unwrap();
+    let (web, page, server) = with_video_addon().await;
+    in_portuguese(&web);
+    let asked = json!({"kind": "movie", "videoId": "tt1", "stream": {"behaviorHints": {"filename": "Film.2020.1080p.mp4"}}});
+    let subs = subtitles(&web, &page, asked).await;
     assert_eq!(subs.len(), 1, "{subs:?}");
     assert_eq!(subs[0]["lang"], "por");
     assert_eq!(subs[0]["title"], "Videos");
@@ -1073,19 +1245,9 @@ async fn subtitles_come_as_webvtt_with_one_switched_on() {
     );
     // One that came with the source, made for its file, goes first, under its language's name.
     let own = format!("{}/subs/pt.srt?own", server.uri());
-    let subs = call(
-        &web,
-        "web_subtitles",
-        json!({"kind": "movie", "videoId": "tt1", "fileName": "Film.2020.1080p.mp4", "streamSubtitles": [{"url": own, "lang": "pob"}]}),
-    )
-    .await
-    .unwrap();
-    let list: Vec<_> = subs
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| (&s["title"], &s["select"]))
-        .collect();
+    let asked = json!({"kind": "movie", "videoId": "tt1", "stream": {"behaviorHints": {"filename": "Film.2020.1080p.mp4"}, "subtitles": [{"url": own, "lang": "pob"}]}});
+    let subs = subtitles(&web, &page, asked).await;
+    let list: Vec<_> = subs.iter().map(|s| (&s["title"], &s["select"])).collect();
     assert_eq!(
         list,
         [
@@ -1097,14 +1259,53 @@ async fn subtitles_come_as_webvtt_with_one_switched_on() {
     call(&web, "subs_remember", json!({"lang": null}))
         .await
         .unwrap();
-    let subs = call(
-        &web,
-        "web_subtitles",
-        json!({"kind": "movie", "videoId": "tt1", "fileName": null, "streamSubtitles": null}),
-    )
-    .await
-    .unwrap();
+    let asked = json!({"kind": "movie", "videoId": "tt1", "stream": {}});
+    let subs = subtitles(&web, &page, asked).await;
     assert_eq!(subs[0]["select"], false);
+}
+
+/// A `<video>` doesn't say what is spoken: without the file's name, what the add-on calls the
+/// source does, as in the apps (R-PLAY-10).
+#[tokio::test]
+async fn a_dub_named_only_by_the_source_gets_no_subtitles_on_top() {
+    let (web, page, server) = with_video_addon().await;
+    in_portuguese(&web);
+    for (title, on) in [("Filme Dublado 1080p", false), ("Filme 1080p", true)] {
+        let stream = json!({"name": "Videos", "title": title});
+        let asked = json!({"kind": "movie", "videoId": "tt1", "stream": stream});
+        let subs = subtitles(&web, &page, asked).await;
+        assert_eq!(subs[0]["lang"], "por");
+        assert_eq!(subs[0]["select"], on, "{title}");
+    }
+    // It is no file's name, and the add-ons are not told it is.
+    let asked = server.received_requests().await.unwrap();
+    let asked: Vec<_> = asked.iter().map(|r| r.url.path()).collect();
+    assert!(asked.contains(&"/subtitles/movie/tt1.json"), "{asked:?}");
+}
+
+/// The person's own language comes first, and doesn't wait for the others to download.
+#[tokio::test]
+async fn a_slow_subtitle_holds_back_none_before_it() {
+    let (web, page, server) = with_video_addon().await;
+    in_portuguese(&web);
+    Mock::given(method("GET"))
+        .and(path("/subs/slow.srt"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(60)))
+        .mount(&server)
+        .await;
+    let own = ["slow", "pt"].map(|name| {
+        json!({"url": format!("{}/subs/{name}.srt", server.uri()), "lang": if name == "pt" { "pob" } else { "eng" }})
+    });
+    let asked =
+        json!({"channel": "c1", "kind": null, "videoId": null, "stream": {"subtitles": own}});
+    page.payloads.borrow_mut().clear();
+    let all = call(&web, "web_subtitles", asked);
+    let all = tokio::time::timeout(std::time::Duration::from_secs(1), all).await;
+    assert!(all.is_err(), "one is still downloading");
+    let here = page.payloads.borrow();
+    assert_eq!(here.len(), 1, "{here:?}");
+    assert_eq!(here[0]["subtitle"]["lang"], "pob");
+    assert_eq!(here[0]["subtitle"]["select"], true);
 }
 
 /// A `<video>` has no chapters: an ordinary film gets no parts to skip, and asking never fails.

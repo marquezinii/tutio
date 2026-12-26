@@ -133,7 +133,8 @@ const SAFETY_COPIES: usize = 3;
 
 /// A full backup that Tutio keeps by itself before it removes data (signing out with changes
 /// that never reached the account): `<dir>/before-sign-out-<unix time>.json`. Only the newest
-/// [`SAFETY_COPIES`] stay. "Restore backup" reads them like any other.
+/// [`SAFETY_COPIES`] stay. "Restore backup" would read one like any other, but no screen promises
+/// it: on Android nobody can pick a file from that folder (R-SYNC-5).
 pub fn save_safety_copy(dir: &Path, backup: &Backup) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{SAFETY_PREFIX}{}.json", backup.exported_at));

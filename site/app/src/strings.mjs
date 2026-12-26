@@ -469,3 +469,20 @@ export function pickLang(search, languages) {
   // One that only speaks others is likelier to read English; one that says nothing gets the site's.
   return languages?.length ? "en" : "pt-BR";
 }
+
+/**
+ * The language to write into a profile that chose none: the main profile's choice, else the
+ * family's. The page speaks two languages and the app five, so the page's own only counts as
+ * Portuguese (the app opens it so); then the browser's first that the app speaks.
+ */
+export function appLanguage(main, page, languages) {
+  if (typeof main === "string") return main;
+  if (page === "pt-BR") return page;
+  for (const l of languages ?? []) {
+    const tag = String(l).toLowerCase();
+    if (tag.startsWith("pt")) return "pt-BR";
+    const own = ["es", "fr", "de", "en"].find((code) => tag.startsWith(code));
+    if (own) return own;
+  }
+  return "en";
+}

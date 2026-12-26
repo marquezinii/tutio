@@ -1,19 +1,20 @@
 <script lang="ts" module>
   import type { Answer } from "#lib/searchView.ts";
-  import type { LibraryItem } from "#lib/types.ts";
+  import type { LibraryItem, MetaPreview } from "#lib/types.ts";
 
   // Kept at module level so coming back from a title finds the search as it was left: the words,
-  // the results, the kind picked, how far each row was scrolled, the card that was opened, and the
-  // profile's own titles, whose row counts among the ones scrolled.
+  // the results, the kind picked, how far each row was scrolled, the card that was opened (one of
+  // the popular titles too, so they are there at once), and the profile's own titles, whose row
+  // counts among the ones scrolled.
   // Per profile, so the next person doesn't find the last one's search.
-  const blank = { query: "", answer: null as Answer | null, kind: "", scrolls: [] as number[], opened: "", own: [] as LibraryItem[] };
+  const blank = { query: "", answer: null as Answer | null, kind: "", scrolls: [] as number[], opened: "", trending: [] as MetaPreview[], own: [] as LibraryItem[] };
   let previous = { who: "", revision: -1, ...blank };
   // A search still on its way when the page was left must not land on a newer one.
   let seq = 0;
 </script>
 
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { beforeNavigate } from "$app/navigation";
   import { navigating } from "$app/state";
   import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
@@ -23,16 +24,17 @@
   import { api } from "#lib/api.ts";
   import { loadTrending } from "#lib/trending.ts";
   import Icon from "#lib/components/Icon.svelte";
+  import KidsReason from "#lib/components/KidsReason.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import TopResult from "#lib/components/TopResult.svelte";
+  import { layout } from "#lib/layout.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { texts } from "#lib/saved.ts";
   import { kindsOf, ofKind, savedMatches, toAnswer } from "#lib/searchView.ts";
   import { viewRevision } from "#lib/cache.ts";
   import { isKids, viewerStorageKey, viewer } from "#lib/session.svelte.ts";
-  import type { MetaPreview } from "#lib/types.ts";
 
   const who = viewer();
   const revision = viewRevision();
@@ -114,6 +116,11 @@
     run(true);
   }
 
+  /** Each row at its own place in `lefts`; the others at their start. */
+  function scrollRows(lefts: number[]) {
+    results.querySelectorAll(".scroll-x").forEach((el, i) => el.scrollTo({ left: lefts[i] ?? 0, behavior: "instant" }));
+  }
+
   $effect(() => {
     if (!returning) {
       input.focus();
@@ -121,8 +128,8 @@
       return;
     }
     // On a phone the keyboard stays down, and nobody has to find the card again.
-    results.querySelectorAll(".scroll-x").forEach((el, i) => el.scrollTo({ left: memo.scrolls[i] ?? 0, behavior: "instant" }));
-    results.querySelector<HTMLElement>(`a[href="${CSS.escape(memo.opened)}"]`)?.focus({ preventScroll: true });
+    scrollRows(memo.scrolls);
+    document.querySelector<HTMLElement>(`a[href="${CSS.escape(memo.opened)}"]`)?.focus({ preventScroll: true });
   });
   // Left before its answer came, or even before it was asked for: asked now.
   $effect(() => {
@@ -144,11 +151,11 @@
   }
 
   // What's popular, shown while the box is empty (cached: read again after add-on changes).
-  let trending = $state.raw<MetaPreview[]>([]);
+  let trending = $state.raw(memo.trending);
   $effect(() => {
     // Only a suggestion: if it can't be read the page simply goes without it.
     loadTrending()
-      .then((l) => (trending = l))
+      .then((l) => (trending = memo.trending = l))
       .catch(() => {});
   });
 
@@ -177,9 +184,35 @@
     busy = true;
     const got = toAnswer(q, await api.search(q).catch(() => null));
     if (mine !== seq || who !== viewer()) return;
-    answer = memo.answer = got;
     busy = false;
+    const before = answer?.query;
+    // Asked again and now out of reach altogether: what was found stays.
+    if (got.state === "failed" && before === q && answer?.state === "found") return;
+    answer = got;
+    // Only what was found, there or here, is worth coming back to: anything else is asked again, it
+    // may have changed (a kids profile's titles may only have been hidden, R-PROF-10).
+    memo.answer = found ? got : null;
     if (deliberate && got.state === "found") remember(q);
+    if (before === undefined || before === q) return;
+    // The rows on screen are the last search's, filled anew: the best titles are at their start.
+    await tick();
+    if (mine === seq) scrollRows([]);
+  }
+
+  function onKeydown(e: KeyboardEvent) {
+    // Still putting a word together (Japanese, Chinese…): the key is the keyboard's. Not
+    // `isComposing`: Android holds every word that way, also when its search key is pressed.
+    if (e.keyCode === 229) return;
+    if (e.key === "Enter") {
+      clearTimeout(timer);
+      // Typing already brought these results: nothing to ask again, or to lose offline.
+      if (!busy && answer?.state === "found" && answer.query === query.trim()) remember(query);
+      else run(true);
+      // A phone's keyboard would stay over them.
+      if (layout.mobile) input.blur();
+    } else if (e.key === "Escape" && query) {
+      clear();
+    }
   }
 
   function clear() {
@@ -192,6 +225,18 @@
 
 <svelte:head><title>{t("nav.search")} | Tutio</title></svelte:head>
 
+<!-- Part of the search never answered, which isn't the same as finding nothing there. -->
+{#snippet missing(catalogs: Answer["failed"])}
+  {#if catalogs.length}
+    <div class="missing">
+      {#each catalogs as c (c.transportUrl)}
+        <p class="muted">{t("row.failed", { addon: c.addonName })}</p>
+      {/each}
+      <button class="link" onclick={() => run(true)}>{t("common.retry")}</button>
+    </div>
+  {/if}
+{/snippet}
+
 <div class="page">
   <div class="box" class:busy>
     <Icon name="search" size={22} />
@@ -199,16 +244,13 @@
       bind:this={input}
       placeholder={t("search.placeholder")}
       aria-label={t("nav.search")}
+      enterkeyhint="search"
+      autocapitalize="none"
+      autocorrect="off"
+      spellcheck="false"
       bind:value={query}
       oninput={onInput}
-      onkeydown={(e) => {
-        if (e.key === "Enter") {
-          clearTimeout(timer);
-          run(true);
-        } else if (e.key === "Escape" && query) {
-          clear();
-        }
-      }}
+      onkeydown={onKeydown}
     />
     {#if query}
       <button class="icon-btn" onclick={clear} aria-label={t("common.clear")}><Icon name="close" size={18} /></button>
@@ -235,7 +277,8 @@
       <p class="muted hint">{t("search.hint")}</p>
     {/if}
     {#if trending.length}
-      <section class="trending" aria-label={t("search.trending")}>
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+      <section class="trending" aria-label={t("search.trending")} onclick={open}>
         <h2>{t("search.trending")}</h2>
         <div class="poster-grid">
           {#each trending as meta, i (`${meta.id}:${i}`)}
@@ -246,14 +289,19 @@
     {/if}
   {:else if answer && !found}
     <div class="empty" role="status">
-      <p class="muted hint">
-        {answer.state === "nobody" ? t("search.noSearch") : answer.state === "failed" ? t("search.failed") : t("search.none", { q: answer.query })}
-      </p>
+      {#if answer.state === "empty"}
+        <KidsReason about={answer}>
+          <p class="muted hint">{t("search.none", { q: answer.query })}</p>
+        </KidsReason>
+      {:else}
+        <p class="muted hint">{answer.state === "nobody" ? t("search.noSearch") : t("search.failed")}</p>
+      {/if}
       {#if answer.state === "nobody" && !isKids()}
         <a class="btn" href="/addons">{t("detail.manageAddons")}</a>
       {:else if answer.state === "failed"}
         <button class="btn" onclick={() => run(true)}>{t("common.retry")}</button>
       {/if}
+      {@render missing(answer.failed)}
     </div>
   {:else if !answer && !saved.length}
     <!-- The first answer lands where these stand, so nothing jumps when it does. -->
@@ -315,6 +363,7 @@
         {/if}
       {/each}
     {/if}
+    {#if typed && answer && found}{@render missing(answer.failed)}{/if}
     <!-- Under the catalogs' rows: what the person is after comes first (R-DESC-4), and a title that
          comes or goes here moves nothing above it. -->
     {#if saved.length}
@@ -383,6 +432,12 @@
   input::placeholder {
     color: var(--slate);
   }
+  .empty {
+    margin-top: 22px;
+  }
+  .empty .hint {
+    margin-top: 0;
+  }
   .empty .btn {
     margin-top: 14px;
   }
@@ -390,6 +445,20 @@
     margin-top: 22px;
     font-size: 15px;
     max-width: 60ch;
+  }
+  .missing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    margin-top: 28px;
+    font-size: 13px;
+  }
+  .missing p {
+    margin: 0;
+  }
+  :global(html.mobile) .missing .link {
+    min-height: 44px;
   }
   .list {
     margin-top: 34px;

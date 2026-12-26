@@ -1,11 +1,16 @@
 //! Installed addons and the HTTP client that talks to them.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::error::{Error, Result};
+use crate::rt::Instant;
 use crate::tmdb::is_imdb;
 use crate::types::{
     CatalogResponse, FullCatalogResponse, Manifest, ManifestResource, Meta, MetaPreview,
@@ -16,6 +21,8 @@ use crate::types::{
 pub const CINEMETA_URL: &str = "https://v3-cinemeta.strem.io/manifest.json";
 /// Subtitles for movies and series (installed with Cinemeta on first launch, as in Stremio).
 pub const OPENSUBTITLES_URL: &str = "https://opensubtitles-v3.strem.io/manifest.json";
+/// The add-ons Tutio installs by itself on a new device.
+pub(crate) const STOCK_ADDONS: [&str; 2] = [CINEMETA_URL, OPENSUBTITLES_URL];
 
 /// Same set as JavaScript's `encodeURIComponent`, which is what addon SDKs expect.
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
@@ -217,7 +224,14 @@ pub struct AddonClient {
     /// The limit of a request that sets none of its own. Each request carries it: a browser's
     /// fetch has no client-wide limit (a native client also enforces it itself).
     timeout: Duration,
+    /// The catalogs that let a search wait to its limit ([`Self::catalog_within`]): when, and the
+    /// last thing they were asked and didn't answer.
+    hung: Arc<Mutex<HashMap<String, (Instant, String)>>>,
 }
+
+/// How long a catalog that hung is given less time to answer a search, and how much less.
+const HUNG_FOR: Duration = Duration::from_secs(30);
+const HUNG_SHARE: u32 = 4;
 
 impl Default for AddonClient {
     fn default() -> Self {
@@ -229,6 +243,9 @@ impl Default for AddonClient {
 /// every release before they answer (Comet, MediaFusion, AIOStreams often take 10 s or more);
 /// catalogs and title pages keep the client's shorter limit.
 pub const STREAMS_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long [`AddonClient::any_answers`] waits before it calls the internet gone.
+const ANYBODY_WITHIN: Duration = Duration::from_secs(4);
 
 /// Largest add-on answer read: catalogs, metas and stream lists stay far below this.
 pub const MAX_ADDON_BODY: usize = 16 * 1024 * 1024;
@@ -242,7 +259,11 @@ impl AddonClient {
             .user_agent(concat!("Tutio/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("static reqwest configuration is valid");
-        Self { http, timeout }
+        Self {
+            http,
+            timeout,
+            hung: Arc::default(),
+        }
     }
 
     /// In a browser: no client-wide or connect limit (fetch has neither; each request gets
@@ -252,7 +273,11 @@ impl AddonClient {
         let http = reqwest::Client::builder()
             .build()
             .expect("static reqwest configuration is valid");
-        Self { http, timeout }
+        Self {
+            http,
+            timeout,
+            hung: Arc::default(),
+        }
     }
 
     /// The shared HTTP client (connection pool), for other API calls such as imports.
@@ -270,10 +295,16 @@ impl AddonClient {
         url: &str,
         limit: Option<Duration>,
     ) -> Result<T> {
-        let res = self
-            .http
-            .get(url)
-            .timeout(limit.unwrap_or(self.timeout))
+        Self::read_json(self.http.get(url), url, limit.unwrap_or(self.timeout)).await
+    }
+
+    async fn read_json<T: DeserializeOwned>(
+        request: reqwest::RequestBuilder,
+        url: &str,
+        limit: Duration,
+    ) -> Result<T> {
+        let res = request
+            .timeout(limit)
             .send()
             .await
             .map_err(|e| Error::http(url.to_owned(), e))?;
@@ -285,6 +316,31 @@ impl AddonClient {
         parse(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
     }
 
+    /// Whether the internet answers: a device on a Wi-Fi with nothing behind it (a hotel's login
+    /// page, a dead line) says that it is online, and every source would be blamed for that. Any
+    /// add-on's manifest will do, and nothing else: a login page answers 200 to everything.
+    /// With nobody to ask, yes.
+    pub async fn any_answers(&self, addons: &[Addon]) -> bool {
+        let mut asked = addons
+            .iter()
+            .map(|a| async move {
+                let request = self.http.get(&a.transport_url);
+                // A browser would answer from its cache, internet or not.
+                #[cfg(target_arch = "wasm32")]
+                let request = request.fetch_cache_no_store();
+                Self::read_json::<Manifest>(request, &a.transport_url, ANYBODY_WITHIN)
+                    .await
+                    .is_ok()
+            })
+            .collect::<FuturesUnordered<_>>();
+        while let Some(answers) = asked.next().await {
+            if answers {
+                return true;
+            }
+        }
+        addons.is_empty()
+    }
+
     /// Fetch and validate a manifest, returning an installable [`Addon`].
     pub async fn install(&self, transport_url: &str) -> Result<Addon> {
         let transport_url = normalize_transport_url(transport_url)?;
@@ -294,6 +350,18 @@ impl AddonClient {
             manifest,
             enabled: true,
         })
+    }
+
+    /// The add-on at an address a person typed or pasted (R-ADD-2). One that still has to be set
+    /// up on its own page is refused (`addon_needs_setup`, R-ADD-11): it would find nothing, and
+    /// take the place of the copy that was set up (R-ADD-8). What was already in use somewhere
+    /// (an import, a backup, the account) comes through [`Self::install`], as it is.
+    pub async fn install_typed(&self, address: &str) -> Result<Addon> {
+        let addon = self.install(&typed_address(address)?).await?;
+        if addon.manifest.behavior_hints.configuration_required {
+            return Err(needs_setup());
+        }
+        Ok(addon)
     }
 
     pub async fn catalog(
@@ -311,7 +379,10 @@ impl AddonClient {
     }
 
     /// [`Self::catalog`] with its own time limit, for searches that fan out to many catalogs:
-    /// one slow add-on mustn't hold back every row.
+    /// one slow add-on mustn't hold back every row. One that hangs (free hosting asleep) takes
+    /// the whole limit once, not at every letter: for the next [`HUNG_FOR`] it gets a quarter of
+    /// it, until it answers in time again. Asked for the same thing once more ("Try again") it
+    /// gets all of it: the person is waiting for that answer, and a quarter just wasn't enough.
     pub async fn catalog_within(
         &self,
         addon: &Addon,
@@ -320,14 +391,25 @@ impl AddonClient {
         extra: &[(&str, &str)],
         limit: Duration,
     ) -> Result<Vec<MetaPreview>> {
-        crate::rt::timeout(limit, self.catalog(addon, kind, id, extra))
-            .await
-            .unwrap_or_else(|_| {
-                Err(Error::Invalid(format!(
-                    "request_failed: {} took too long to answer",
-                    crate::error::redact(&addon.transport_url)
-                )))
-            })
+        let key = format!("{}|{kind}|{id}", addon.transport_url);
+        let asked = format!("{extra:?}");
+        let hurried = (self.hung.lock().unwrap().get(&key))
+            .is_some_and(|(at, last)| at.elapsed() < HUNG_FOR && *last != asked);
+        let given = if hurried { limit / HUNG_SHARE } else { limit };
+        if let Ok(answer) = crate::rt::timeout(given, self.catalog(addon, kind, id, extra)).await {
+            self.hung.lock().unwrap().remove(&key);
+            return answer;
+        }
+        let mut hung = self.hung.lock().unwrap();
+        if !hurried {
+            hung.insert(key, (Instant::now(), asked));
+        } else if let Some((_, last)) = hung.get_mut(&key) {
+            *last = asked;
+        }
+        Err(Error::Invalid(format!(
+            "request_failed: {} took too long to answer",
+            crate::error::redact(&addon.transport_url)
+        )))
     }
 
     /// A catalog with everything its items say (cast, country, episodes), for the Discover page's
@@ -382,7 +464,38 @@ impl AddonClient {
     }
 }
 
-/// Accepts `stremio://`, missing `/manifest.json`, and surrounding whitespace.
+fn needs_setup() -> Error {
+    Error::Invalid("addon_needs_setup".into())
+}
+
+/// What a person typed or pasted, as [`normalize_transport_url`] reads it: a site's name without
+/// `https://` gets it (not `localhost`, an IP or a single word, which may mean anything). An
+/// add-on's settings page isn't its address: the choices made there are in the address the page
+/// gives, so taking the page's own would install the add-on without them.
+fn typed_address(input: &str) -> Result<String> {
+    let typed = input.trim();
+    let host = typed.split(['/', '?', '#', ':']).next().unwrap_or_default();
+    let is_site = host.rsplit_once('.').is_some_and(|(name, end)| {
+        let named = name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "-.".contains(c));
+        !name.is_empty() && named && end.len() > 1 && end.chars().all(char::is_alphabetic)
+    });
+    let address = if is_site && !typed.contains("://") {
+        format!("https://{typed}")
+    } else {
+        typed.to_owned()
+    };
+    if (address.split(['?', '#']).next())
+        .is_some_and(|path| path.trim_end_matches('/').ends_with("/configure"))
+    {
+        return Err(needs_setup());
+    }
+    Ok(address)
+}
+
+/// Accepts `stremio://`, missing `/manifest.json`, and surrounding whitespace. An add-on's
+/// identity in the store and in sync: what only helps someone typing goes in [`typed_address`].
 pub fn normalize_transport_url(input: &str) -> Result<String> {
     let mut s = input.trim().to_owned();
     if let Some(rest) = s.strip_prefix("stremio://") {
@@ -566,6 +679,58 @@ mod tests {
         );
         assert!(normalize_transport_url("ftp://x/manifest.json").is_err());
         assert!(normalize_transport_url("not a url").is_err());
+    }
+
+    #[test]
+    fn a_typed_address_needs_no_https_and_is_never_the_settings_page() {
+        let address = |typed: &str| typed_address(typed).and_then(|a| normalize_transport_url(&a));
+        for (typed, means) in [
+            (
+                " addon.example/abc/manifest.json ",
+                "https://addon.example/abc/manifest.json",
+            ),
+            ("addon.example", "https://addon.example/manifest.json"),
+            (
+                "my-addon.example.com:7000/k=1",
+                "https://my-addon.example.com:7000/k=1/manifest.json",
+            ),
+            // One that says how to reach it is taken as it is.
+            (
+                "http://localhost:7000/manifest.json",
+                "http://localhost:7000/manifest.json",
+            ),
+            (
+                "stremio://addon.example/manifest.json",
+                "https://addon.example/manifest.json",
+            ),
+            (
+                "https://addon.example/configure/x/manifest.json",
+                "https://addon.example/configure/x/manifest.json",
+            ),
+        ] {
+            assert_eq!(address(typed).unwrap(), means);
+        }
+        for refused in [
+            "localhost:7000/manifest.json",
+            "127.0.0.1:7000/manifest.json",
+            "192.168.0.2/manifest.json",
+            "cinemeta",
+            "me@addon.example",
+            "an add-on. please",
+            "ftp://addon.example/manifest.json",
+            "",
+        ] {
+            let e = address(refused).unwrap_err().to_string();
+            assert!(e.starts_with("invalid_addon_url: "), "{refused}: {e}");
+        }
+        for page in [
+            "https://addon.example/configure",
+            "addon.example/cfg/configure/",
+            "stremio://addon.example/configure?lang=en",
+        ] {
+            let e = address(page).unwrap_err().to_string();
+            assert_eq!(e, "addon_needs_setup", "{page}");
+        }
     }
 
     /// A resource listed in full without its own types or prefixes falls back to the

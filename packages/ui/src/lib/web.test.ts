@@ -50,12 +50,12 @@ describe("calls to the worker", () => {
     // A Proxy stands for what `$state` hands out; structured clone (postMessage) refuses one.
     const subtitles = new Proxy([{ url: "https://subs.example.org/a.srt", lang: "por" }], {});
     expect(() => structuredClone({ subtitles })).toThrow();
-    const msg = callMessage(7, "web_subtitles", { kind: "movie", streamSubtitles: subtitles });
+    const msg = callMessage(7, "web_subtitles", { kind: "movie", stream: { subtitles } });
     expect(() => structuredClone(msg)).not.toThrow();
     expect(msg).toMatchObject({ type: "call", id: 7, cmd: "web_subtitles" });
     expect(JSON.parse(msg.args)).toEqual({
       kind: "movie",
-      streamSubtitles: [{ url: "https://subs.example.org/a.srt", lang: "por" }],
+      stream: { subtitles: [{ url: "https://subs.example.org/a.srt", lang: "por" }] },
     });
     expect(callMessage(8, "addons_list", undefined).args).toBe("{}");
   });

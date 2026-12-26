@@ -5,6 +5,7 @@
   import { api } from "#lib/api.ts";
   import type { ConnectCode, TrackerInfo, TrackerService } from "#lib/commands.ts";
   import { errorTextOr, locale, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import { busyWhileOpen } from "#lib/idle.svelte.ts";
   import { session } from "#lib/session.svelte.ts";
   import Icon from "./Icon.svelte";
 
@@ -15,6 +16,8 @@
     shown = services.length > 0;
   });
   let connecting = $state<{ service: TrackerService; code: ConnectCode } | null>(null);
+  // The code is typed on another screen: "who's watching?" must not take this one's place.
+  $effect(() => (connecting ? busyWhileOpen() : undefined));
   // The last question got no answer: asked again until the code runs out.
   let retrying = $state(false);
   let busy = $state<string | null>(null);
@@ -81,14 +84,17 @@
       }
       try {
         const state = await api.trackerPoll(service);
-        if (gen !== connectGen || connecting?.service !== service) return;
+        // Connected is connected, even when the person left this page or gave up as the answer
+        // came: the history there comes in all the same.
+        if (state !== "connected" && (gen !== connectGen || connecting?.service !== service)) return;
         retrying = false;
         if (state === "pending") poll(service, every, until, gen);
         else if (state === "slowDown") poll(service, every + 5, until, gen);
         else if (state === "connected") {
-          connecting = null;
-          message = { service, text: t("services.done", { service: name(service) }) };
-          await refresh();
+          if (connecting?.service === service) connecting = null;
+          void refresh();
+          // The first import, with its counts or its error, as "Import now" does it.
+          await importNow(service, t("services.done", { service: name(service) }));
         } else cancel(state === "denied" ? t("services.denied", { service: name(service) }) : t("services.expired"), true);
       } catch {
         if (gen !== connectGen || connecting?.service !== service) return;
@@ -106,9 +112,10 @@
     if (service && why) message = { service, text: why, error: true };
   }
 
-  async function importNow(service: TrackerService) {
+  /** `saying`: what stands beside the service while its history comes in. */
+  async function importNow(service: TrackerService, saying: string | null = null) {
     busy = service;
-    message = null;
+    message = saying ? { service, text: saying } : null;
     try {
       const n = await api.trackerImport(service);
       message = { service, text: t("services.imported", { watched: n.watched, progress: n.progress }) };

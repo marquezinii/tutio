@@ -23,10 +23,11 @@
   import type { Playback } from "#lib/commands.ts";
   import { FINISHED, endOf, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
-  import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
+  import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, reopens, samePlace, type SavedPlace, sourcesPage } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { autoSkipper } from "#lib/player/autoSkip.ts";
   import { countdown } from "#lib/player/countdown.ts";
+  import { creditsAt, offerNext, sceneAfter, skipTarget, staysOver } from "#lib/player/credits.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { StallWatch } from "#lib/player/stall.ts";
@@ -139,7 +140,8 @@
   let swallowClick = false;
   function onPointerDown(e: PointerEvent) {
     const target = e.target as Element | null;
-    held = !!target?.closest?.(".top, .bottom, .transport, .up-next");
+    // Not the card over the credits: the controls coming up would push it from under the finger.
+    held = !!target?.closest?.(".top, .bottom, .transport, .up-next:not(.in-credits)");
     if (held) poke();
     swallowClick = false;
     if (!menu || target?.closest?.(".menu-wrap")) return;
@@ -192,12 +194,13 @@
   let pip = $state(engine.pip);
   let pipAvailable = $state(engine.pipAvailable);
   // "Skip intro / recap / credits" (crates/tutio-core/src/skip.rs): the file's chapters (mpv's
-  // chapter-list; Media3 reads none, so Android has only AniSkip's times for anime) and the
-  // parts they and AniSkip give, for the source playing.
-  let chapters: Chapter[] = [];
-  let segments = $state<SkipSegment[]>([]);
+  // chapter-list; Media3 reads none, so Android has only the community's times) and the parts
+  // they, AniSkip and IntroDB give, for the source playing.
+  let chapters = $state.raw<Chapter[]>([]);
+  let segments = $state.raw<SkipSegment[]>([]);
   // What was last asked for this source (its attempt and how many chapters it had then).
   let segmentsAsked = "";
+  let segmentsTimer: ReturnType<typeof setTimeout> | undefined;
   // The episode after this one (series only), for the "Next episode" button and Shift+N.
   let following = $state<Video | null>(null);
   // The same one as the add-on lists it, announced or not: what "Continue watching" gets.
@@ -209,14 +212,20 @@
   let peers = $state<string | null>(null);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSaved = 0;
+  // The place the last save that went through left (see `samePlace`).
+  let savedPlace: SavedPlace | null = null;
   // Preferences from Settings → Playback.
   let step = $state(10);
-  let autoNext = true;
+  let autoNext = $state(true);
   let autoSkip = false;
   const skipper = autoSkipper();
   // "Up next" card at the end of an episode: counts down, then plays the next one.
   let upNext = $state<{ video: Video; secs: number } | null>(null);
   let callOffUpNext = () => {};
+  // "Watch the credits": the next episode isn't offered over them again, whatever source they go on from.
+  let creditsChosen = $state(false);
+  // The next episode's picture didn't load: its card goes without, instead of with a broken one.
+  let thumbFailed = $state(false);
 
   // ---- source attempts ------------------------------------------------------------
   // Automatic mode: links are tried best-first; one that errors or shows no picture in time
@@ -242,6 +251,8 @@
   let fallback = $state(true);
   let resumeAt: number | undefined;
   let attemptStart = 0;
+  // Android was elsewhere while this source opened: how long it took says nothing of the source.
+  let away = false;
   let gotPicture = false;
   // The picture came (this many ms after the attempt started) but the add-on isn't credited
   // yet: the link could still be a "downloading…" clip (see `settleCredit`).
@@ -311,8 +322,10 @@
   /** Starts the deadline over, or holds it (and the wait for peers) while off screen. */
   function runClock() {
     clearTimeout(watchdog);
-    if (offScreen()) peerlessSince = null;
-    else if (deadline) watchdog = setTimeout(() => failed(t("player.timeout")), deadline);
+    if (offScreen()) {
+      peerlessSince = null;
+      away = true;
+    } else if (deadline) watchdog = setTimeout(() => failed(t("player.timeout")), deadline);
   }
 
   // Why the last link failed: shown when it was the only one ("Finding the best source…"
@@ -322,17 +335,42 @@
   let searchFailure = "";
   // The last search ran and found no link at all: "another source" leads nowhere, the add-ons do.
   let noLinks = $state(false);
+  // It ended with nothing to try because the add-ons didn't answer: worth trying again.
+  let unanswered = $state(false);
+  // How many of the sources tried didn't fit on this device.
+  let noRoom = 0;
+  // The device says that it is online and nothing answers (see `connected`): the offline screen.
+  let cutOff = $state(false);
+  // When the picture of the source playing came; the source opened again after a drop, and
+  // whether this attempt is that second opening.
+  let shownAt: number | null = null;
+  let reopened = "";
+  let again = false;
+
+  let answeredAt = 0;
+  /** Whether the internet really answers. A yes holds for a moment, or a row of sources that
+   * refuse at once would ask the add-ons each time. */
+  async function connected(): Promise<boolean> {
+    if (!net.online) return false;
+    if (Date.now() - answeredAt < 3000) return true;
+    if (!(await api.addonsAnswer())) return false;
+    answeredAt = Date.now();
+    return true;
+  }
 
   /**
    * The next source to try. Automatic mode asks for the best ones left after every failure,
    * instead of going down the first list: what failed (its add-on, its server) changes the
    * order, and more add-ons have answered by then. The backend keeps what was gathered.
+   * `same`: this source once more, after a drop.
    */
-  async function next() {
+  async function next(same?: Candidate) {
     if (!request || exiting) return;
     disarm();
+    unanswered = false;
     const search = ++searches;
-    if (fallback && tried.length >= MAX_TRIES) queue = [];
+    if (same) queue.unshift(same);
+    else if (fallback && tried.length >= MAX_TRIES) queue = [];
     else if (fallback && (!queue.length || tried.length)) {
       status = "opening";
       // With nothing at hand this may take as long as the add-ons do: not under the last error.
@@ -358,16 +396,23 @@
       if (!c && fallback && !searchFailure) return next();
     }
     if (!c) {
+      if (!tried.length && searchFailure) {
+        const reached = await connected();
+        if (exiting || search !== searches) return;
+        cutOff = !reached;
+      }
       status = "error";
       // Not one link to try: no add-on gives videos for this title (often none gives any).
       noLinks = tried.length === 0 && !searchFailure;
-      // Without the torrent engine, its reason says more than "none of n worked".
-      message = tried.length > 1 && !engineDown ? t("player.noneWorked", { n: tried.length }) : tried.length ? lastFailure || message : searchFailure || t("player.noSources");
+      unanswered = tried.length === 0 && !!searchFailure;
+      const none = noneLeft(tried.length, noRoom, engineDown);
+      message = none ? t(none, { n: tried.length }) : tried.length ? lastFailure || message : searchFailure || t("player.noSources");
       return;
     }
     current = c;
     noLinks = false;
-    tried.push(streamKey(c.stream));
+    again = !!same;
+    if (!same) tried.push(streamKey(c.stream));
     const mine = ++attempt;
     stalled.reset();
     // The previous link's tracks (and its last subtitle) mean nothing for this one.
@@ -380,6 +425,7 @@
     segmentsAsked = "";
     skipper.reset();
     gotPicture = false;
+    shownAt = null;
     lastPos = null;
     playedFrom = null;
     attemptLive = false;
@@ -392,10 +438,12 @@
     time = 0;
     buffered = 0;
     attemptStart = Date.now();
+    away = false;
     status = "opening";
     // Counted in links, not attempts: a failure also bumps `attempt`.
-    message = tried.length > 1 ? t("player.tryingNext", { n: tried.length }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
-    arm(isTorrent(c) ? 40_000 : 25_000);
+    message = again ? t("player.reopening") : tried.length > 1 ? t("player.tryingNext", { n: tried.length }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
+    // One that was playing a moment ago opens fast, or not at all.
+    arm(isTorrent(c) ? 40_000 : again ? 12_000 : 25_000);
     // The browser's player says nothing of an earlier link, and may say how long this one is (or
     // that it broke) before `play` answers: with a sound mode on, it prepares the sound first.
     attemptLive = inWeb;
@@ -423,7 +471,11 @@
         cannotStart(errorTextOr(e, "err.unexpected"), why.includes("engine_unavailable"));
         return;
       }
-      failed(t("player.failed", { error: errorTextOr(e, "err.unexpected") }));
+      // This device's own doing: the add-on isn't blamed for it. A file too big for it keeps a
+      // mark of its own, or it would come first again next time.
+      const tooBig = why.includes("no_space");
+      if (tooBig) noRoom++;
+      failed(t("player.failed", { error: errorTextOr(e, "err.unexpected") }), { blame: tooBig ? "source" : why.includes("torrent_busy") ? "nobody" : "addon" });
     }
   }
 
@@ -451,8 +503,15 @@
   // The watchdog and a late error from the same link must not both move on: that would skip
   // a candidate and report the add-on twice.
   let failedAttempt = -1;
-  /** `clip`: it was a "downloading…" clip, whose position is no place in the title. */
-  async function failed(reason: string, clip = false) {
+  interface Failure {
+    /** It was a "downloading…" clip, whose position is no place in the title. */
+    clip?: boolean;
+    /** The connection ended or broke while it played: worth opening once more (`reopens`). */
+    dropped?: boolean;
+    /** Who the failure speaks of: the add-on behind the source too, the source alone, nobody. */
+    blame?: "addon" | "source" | "nobody";
+  }
+  async function failed(reason: string, { clip = false, dropped = false, blame = "addon" }: Failure = {}) {
     stopClocks();
     if (exiting || !request || failedAttempt === attempt) return;
     failedAttempt = attempt;
@@ -462,7 +521,9 @@
     // Without a network no source is to blame (R-PLAY-14), and the next ones would fail the
     // same way: the offline screen waits, and starts again from here once there is one.
     const online = net.online;
-    if (current && online) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream), current.servers);
+    const source = current;
+    const key = source ? streamKey(source.stream) : "";
+    const reopen = dropped && !LIVE_TYPES.has(request.meta.type) && reopens(shownAt === null ? null : Date.now() - shownAt, reopened === key);
     // A live channel has no place to go on from: the next link's window is another one.
     if (!LIVE_TYPES.has(request.meta.type) && time > 1 && !clip && !keepsSavedPlace(resumeAt, playedFrom, time)) {
       resumeAt = time; // a link that died mid-film continues where it stopped
@@ -475,23 +536,32 @@
     // cancels it in the backend and lets its torrent go; `attempt` drops its late answer here.
     attempt++;
     message = reason;
-    if (!fallback && online) status = "error";
-    await api.playerStop().catch(() => {});
-    if (exiting) return;
-    if (!online) {
+    // Until it is known what to do next, a few seconds at worst: not a film standing still.
+    status = !fallback && online && !reopen ? "error" : "opening";
+    const search = searches;
+    // A clip came from somewhere: the internet answers.
+    const [reached] = await Promise.all([clip || connected(), api.playerStop().catch(() => {})]);
+    if (reached && source && !reopen && blame !== "nobody") api.sourceReport(blame === "source" ? "" : source.addonUrl, false, 0, isTorrent(source), key, blame === "source" ? [] : source.servers);
+    // Left, or a button of the error screen already took over.
+    if (exiting || search !== searches) return;
+    if (!reached) {
       queue = [];
       status = "error";
-      // Back while the player was stopping: the effect below never saw this screen offline.
-      if (net.online) startAgain();
+      cutOff = true;
+    } else if (reopen && source) {
+      reopened = key;
+      next(source);
     } else if (fallback) next();
   }
 
   function pictureArrived() {
     if (gotPicture) return;
     gotPicture = true;
+    shownAt = Date.now();
     disarm();
     stalled.hold("opening", false);
-    creditDue = Date.now() - attemptStart;
+    // Opened again after a drop: its add-on had its credit. 0: played, in a time nobody knows.
+    creditDue = again ? null : away ? 0 : Date.now() - attemptStart;
     creditFrom = null;
     settleCredit();
   }
@@ -536,14 +606,37 @@
 
   /** Everything failed for want of internet: the same title again, from where it stopped, by
    * itself once there is. */
-  const offline = $derived(status === "error" && !net.online);
+  const offline = $derived(status === "error" && (cutOff || !net.online));
   let wasOffline = false;
   function startAgain() {
     tried.length = 0;
     skipped.length = 0;
+    noRoom = 0;
+    reopened = "";
+    // The torrent engine gets another chance too.
+    engineDown = false;
+    cutOff = false;
     queue = picked();
     next();
   }
+  // A network that comes back may still lead nowhere for a while (a tunnel, a login page): the
+  // screen goes when something answers.
+  $effect(() => {
+    if (status === "error" && !net.online) cutOff = true;
+  });
+  $effect(() => {
+    if (!cutOff || status !== "error" || !net.online) return;
+    let asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      if (await connected()) cutOff = false;
+      asking = false;
+    };
+    void ask();
+    const timer = setInterval(ask, 5000);
+    return () => clearInterval(timer);
+  });
   $effect(() => {
     if (!offline && wasOffline && status === "error") untrack(startAgain);
     wasOffline = offline;
@@ -553,7 +646,7 @@
   // On phones the bar (seek row + big buttons) takes a larger share of the screen.
   $effect(() => {
     const up = showUi && !pip;
-    if (inTauri) api.playerSet("sub-margin-y", up ? (touchPlayer ? 210 : 120) : 22).catch(() => {});
+    if (inTauri || inWeb) api.playerSet("sub-margin-y", up ? (touchPlayer ? 210 : 120) : 22).catch(() => {});
   });
 
   function poke() {
@@ -575,14 +668,21 @@
    */
   function prefetchNext() {
     if (prefetched || !fallback || !following || !request || !gotPicture || duration <= 0) return;
-    // Five minutes before the end (gathered links stay usable ten), past the episode's middle.
-    if (duration - time > 300 || time / duration < 0.5) return;
+    // Five minutes before the end (gathered links stay usable ten), or just before credits longer
+    // than that, which offer it as they start; always past the episode's middle.
+    const credits = segments.find((s) => s.kind === "credits")?.start ?? duration;
+    if (time < Math.min(duration - 300, credits - 60) || time / duration < 0.5) return;
     prefetched = true;
     api.prefetchSources(request.meta.type, following.id).catch(() => {});
   }
 
   // The next episode was already queued for the credits the film is in now.
   let queuedAtCredits = false;
+  // Which one these credits have in the queue, or on its way there: put there again as this page is
+  // left, a film paused in them would bring it back over what another device watched since.
+  let queuedNext: string | null = null;
+  // One at a time, in the order they were asked for: the title's latest is the last one saved.
+  let queueing = Promise.resolve();
 
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
   // `doing` tells Trakt and SIMKL, when the profile connected them, what the player is
@@ -602,14 +702,23 @@
     // app or the tab from here on runs nothing that could do it (R-LIB-5).
     const credits = finished && !queuedAtCredits && gotPicture && !!request.video;
     if (!force && !credits && now - lastSaved < 10_000) return Promise.resolve();
+    // Only a link that actually played is worth resuming with.
+    const stream = gotPicture && current ? current.stream : null;
+    const row = progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream });
+    const place: SavedPlace = { time, finished, stream: stream && streamKey(stream) };
+    if (!credits && samePlace(savedPlace, place)) {
+      // The row stays as it is (it may be another device's by now). The services still hear that
+      // the film plays again, or was left past what they count as seen; a browser has none to tell.
+      return force && !inWeb ? api.saveProgress(row, doing, ownerUid, true).catch(() => {}) : Promise.resolve();
+    }
     lastSaved = now;
     // Saved short of them, this episode is the title's latest again: the next time queues anew.
     queuedAtCredits = finished && (queuedAtCredits || credits);
-    // Only a link that actually played is worth resuming with.
-    const stream = gotPicture && current ? current.stream : null;
-    const saved = api
-      .saveProgress(progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream }), doing, ownerUid)
-      .catch(() => {});
+    if (!finished) queuedNext = null;
+    const saved = api.saveProgress(row, doing, ownerUid).then(
+      () => void (savedPlace = place),
+      () => {},
+    );
     // This episode's own save first: a finished one keeps its date on the later saves, so the
     // next one stays the title's latest.
     if (credits) void saved.then(() => queueNext(listedNext));
@@ -691,7 +800,9 @@
         break;
       case "endFile":
         if (e.reason === "error") {
-          failed(t("player.failed", { error: e.error ?? t("player.unknownError") }));
+          // The engines' own words, in English and in codes, are for whoever looks into it.
+          console.warn("player:", e.error);
+          failed(t(gotPicture ? "player.stalled" : "err.no_playable_source"), { dropped: gotPicture });
         } else if (e.reason === "eof" && gotPicture) {
           ended();
         }
@@ -722,16 +833,16 @@
             if (typeof e.value === "number") {
               duration = e.value;
               // A few seconds of "downloading…" instead of the title: move on (or say so).
-              if (isPlaceholder(e.value)) failed(t("player.placeholder"), true);
+              if (isPlaceholder(e.value)) failed(t("player.placeholder"), { clip: true });
               else {
                 settleCredit();
-                askSegments();
+                askSegmentsSoon();
               }
             }
             break;
           case "chapter-list":
             chapters = Array.isArray(e.value) ? (e.value as Chapter[]) : [];
-            askSegments();
+            askSegmentsSoon();
             break;
           case "demuxer-cache-time":
             buffered = typeof e.value === "number" ? e.value : 0;
@@ -819,12 +930,26 @@
   /**
    * An episode was watched to the credits: "Continue watching" moves on to the next one (at
    * the start, or where it was left), like Netflix and Stremio, instead of dropping the series.
-   * Asked as the credits start and again on every way out: the last one asked is the one there.
+   * Asked as the credits start and again on every way out, for one that isn't there yet: the last
+   * one asked is the one there.
    */
   async function queueNext(known?: Video | null) {
     if (owner !== viewer() || !request?.video || duration <= 0 || time / duration < FINISHED) return;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
     if (!next || !request || owner !== viewer()) return;
+    // Leaving in the credits asks twice, a moment apart: whoever waits, waits for the first.
+    if (next.id === queuedNext) return queueing;
+    queuedNext = next.id;
+    queueing = queueing
+      .then(() => putInQueue(next))
+      .catch(() => {
+        if (queuedNext === next.id) queuedNext = null;
+      });
+    return queueing;
+  }
+
+  async function putInQueue(next: Video) {
+    if (!request) return;
     const started = await api.progress(next.id).catch(() => null);
     if (owner !== viewer()) return;
     if (started && started.positionSecs > 0) {
@@ -832,10 +957,10 @@
       // again as the title's latest, or the one that just finished would drop the series. Already
       // finished: it doesn't come back.
       const finished = started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
-      if (!finished) await api.saveProgress(started, null, ownerUid).catch(() => {});
+      if (!finished) await api.saveProgress(started, null, ownerUid);
       return;
     }
-    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }), null, ownerUid).catch(() => {});
+    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }), null, ownerUid);
   }
 
   /** The title finished: offer the next episode, or leave. */
@@ -848,13 +973,13 @@
     // Over before it could be told from a clip (it never said how long it is): a few seconds
     // of "downloading…", not the title.
     if (creditDue !== null) {
-      failed(t("player.placeholder"), true);
+      failed(t("player.placeholder"), { clip: true });
       return;
     }
     // A link that drops mid-film often looks like an end: well before the credits, it is a
     // failure, and the next source picks up where this one stopped.
     if (endOf(time, duration) === "cutShort") {
-      failed(t("player.cutShort"));
+      failed(t("player.cutShort"), { dropped: true });
       return;
     }
     ending = true;
@@ -943,9 +1068,21 @@
   async function skipToNext() {
     if (!following || exiting) return;
     const next = following;
+    endInCredits();
     await saveProgress(true, "stopped");
     await queueNext(next);
     playNext(next);
+  }
+
+  /**
+   * Leaving for another episode where the credits are known: this one is over in them, even at
+   * 85%, and is saved as its end, like the real one. The film goes on for a moment, and its own
+   * position must not undo that.
+   */
+  function endInCredits() {
+    if (!creditsAt(segments, time, duration)) return;
+    attemptLive = false;
+    time = duration;
   }
 
   /**
@@ -956,6 +1093,7 @@
   async function pickEpisode(v: Video) {
     menu = null;
     if (!request || exiting || v.id === request.videoId) return;
+    endInCredits();
     await saveProgress(true, "stopped");
     await queueNext(v);
     playNext(v);
@@ -1011,25 +1149,48 @@
     if (say) flash(sub ? "subtitles" : "volume", t(sub ? "player.delaySubsValue" : "player.delayAudioValue", { value: formatDelay(v, locale()) }));
   }
 
+  /** The chapters come with the length or a moment after it: one question for both. */
+  function askSegmentsSoon() {
+    clearTimeout(segmentsTimer);
+    segmentsTimer = setTimeout(askSegments, 300);
+  }
+
   /**
    * The parts of this source to offer skipping, once its length is known; again when its
-   * chapters arrive after that. An answer for an earlier source is dropped.
+   * chapters arrive after that. An answer for an earlier source, or without its chapters, is dropped.
    */
   async function askSegments() {
-    if (!request || duration <= 0 || LIVE_TYPES.has(request.meta.type) || isPlaceholder(duration)) return;
+    if (exiting || !request || duration <= 0 || LIVE_TYPES.has(request.meta.type) || isPlaceholder(duration)) return;
     const ask = `${attempt}|${chapters.length}`;
     if (ask === segmentsAsked) return;
     segmentsAsked = ask;
-    const mine = attempt;
-    const list = await api.skipSegments(request.meta.type, request.videoId, chapters, duration).catch(() => []);
-    if (mine === attempt && !exiting) segments = list;
+    const { type } = request.meta;
+    const parts = (videoId: string) => api.skipSegments(type, videoId, chapters, duration).catch(() => []);
+    const all = parts(request.videoId);
+    const show = (list: SkipSegment[]) => {
+      if (ask === segmentsAsked && !exiting) segments = list;
+    };
+    // The chapters alone (no title is named, nobody is asked) don't wait for the community's answer.
+    if (chapters.length) show(await parts(""));
+    show(await all);
   }
 
-  // The part playing now, while its button is worth showing: not in its last second, not over
-  // the "Up next" card (which wins at the end), the picture, a menu's choices or the small window.
+  // What is offered over the picture: not over the "Up next" card (which wins at the end), a
+  // menu's choices or the small window.
+  const mayOffer = $derived(controls && !upNext && !pip);
+  // The part playing now, while its button is worth showing: not in its last second.
   const skippable = $derived(
-    controls && !upNext && !pip ? (segments.find((s) => time >= s.start && time < s.end - 1) ?? null) : null,
+    mayOffer ? (segments.find((s) => s.kind !== "scene" && time >= s.start && time < s.end - 1) ?? null) : null,
   );
+  // In the credits (R-PLAY-18): the next episode, with no countdown, and a scene after them.
+  const credits = $derived(mayOffer ? creditsAt(segments, time, duration) : null);
+  const scene = $derived(credits && sceneAfter(segments, credits));
+  const toScene = $derived(!!skippable && skipTarget(segments, skippable).scene);
+  const nextInCredits = $derived(
+    credits && offerNext({ segments, time, duration, following, autoNext, dismissed: creditsChosen }) ? following : null,
+  );
+  // The controls are over the film, waiting for data too: what is offered sits above them.
+  const barUp = $derived(showUi || status !== "playing" || !!upNext);
   const SKIP_LABEL = { intro: "player.skipIntro", recap: "player.skipRecap", credits: "player.skipCredits" } as const;
 
   // Openings and recaps go by themselves for whoever asked for it in Settings.
@@ -1040,11 +1201,12 @@
     if (part) untrack(() => command("seek", part.end, "absolute"));
   });
 
-  /** To the end of the part playing. Credits that run to the end reach it, as watching would. */
+  /** To the end of the part playing, or the scene after the credits. Credits that run to the end
+   * reach it, as watching would. */
   function skipSegment() {
     const s = skippable;
     if (!s) return;
-    command("seek", s.end, "absolute");
+    command("seek", skipTarget(segments, s).to, "absolute");
     poke();
   }
 
@@ -1275,6 +1437,7 @@
       step,
       duration,
       menuOpen: !!menu,
+      cardOpen: !!nextInCredits,
       fullscreen,
       onButton: e.target instanceof HTMLButtonElement,
     });
@@ -1321,6 +1484,9 @@
       case "closeMenu":
         stepBack();
         break;
+      case "closeCard":
+        creditsChosen = true;
+        break;
       case "back":
         exit();
         break;
@@ -1357,13 +1523,18 @@
       addEventListener("pagehide", closing);
       addEventListener("pagehide", lastMoment);
     }
-    // Android's Back button, like Esc: an open menu goes first (a step at a time), the "up next" card goes away
-    // (the film stays), and only then is the player left. While this listens, the app no
-    // longer goes back by itself, so it must be removed when the page goes.
+    // Android's Back button, like Esc: an open menu goes first (a step at a time), the "up next"
+    // card goes away, at the end or over the credits (the film stays), and only then is the
+    // player left. While this listens, the app no longer goes back by itself, so it must be
+    // removed when the page goes.
     const unback = inTauri && isAndroid
       ? onBackButtonPress(() => {
           if (menu) stepBack();
-          else if (upNext) resumeAfterEnd();
+          else if (upNext) {
+            resumeAfterEnd();
+            // Nor does the one over the credits take its place.
+            creditsChosen = true;
+          } else if (nextInCredits) creditsChosen = true;
           else exit();
         }).catch(() => null)
       : Promise.resolve(null);
@@ -1426,7 +1597,7 @@
           runtimeMins = runtimeMinutes(m.runtime);
           seasonless = !hasSeasons(m.videos ?? []);
           // The length may have come first and been judged without the runtime.
-          if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"), true);
+          if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"), { clip: true });
           else settleCredit();
         })
         .catch(() => {});
@@ -1456,6 +1627,7 @@
       clearTimeout(hideTimer);
       clearTimeout(tapTimer);
       clearTimeout(hintTimer);
+      clearTimeout(segmentsTimer);
       if (isAndroid) api.playerSet("brightness", -1).catch(() => {});
       // The engine outlives the page: a title started from a menu must not inherit 1.5×.
       if (speed !== 1) api.playerSet("speed", 1).catch(() => {});
@@ -1512,7 +1684,7 @@
     <div class="gestures" onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (drag = null)}></div>
   {/if}
   {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={20} /><span>{hint.text}</span></div>{/if}
-  <div class="ui" class:visible={showUi || status !== "playing" || upNext}>
+  <div class="ui" class:visible={barUp}>
     {#if !fullscreen && !touchPlayer}<TitleBar bare />{/if}
 
     <div class="top">
@@ -1546,8 +1718,8 @@
       {#if status === "error"}
         <div class="notice" class:over={videoVisible} role="alert">
           <span class="notice-icon"><Icon name="info" size={26} /></span>
-          <p>{offline ? t("net.offlineWatch") : message}</p>
-          {#if inWeb && !offline}
+          <p>{!offline ? message : net.online ? t("net.cutOff") : t("net.offlineWatch")}</p>
+          {#if inWeb && !offline && !unanswered}
             <!-- The browser was offered only what it plays: the rest is in the apps. -->
             <p class="stats">{t("web.onlyInApp")}</p>
           {/if}
@@ -1555,15 +1727,18 @@
             {#if offline}
               <button class="btn primary" onclick={startAgain}>{t("common.retry")}</button>
             {:else}
-              {#if request && !fallback}
-                <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
+              {#if request && !noLinks}
+                <button class="btn" class:primary={!fallback || unanswered} onclick={startAgain}>{t("common.retry")}</button>
               {/if}
-              {#if request && noLinks}
-                <button class="btn primary" onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
+              {#if request && !fallback}
+                <button class="btn" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
+              {/if}
+              {#if request && (noLinks || unanswered)}
+                <button class="btn" class:primary={noLinks} onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
               {:else if request}
                 <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
               {/if}
-              {#if inWeb}
+              {#if inWeb && !unanswered}
                 <a class="btn" href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
               {/if}
             {/if}
@@ -1595,12 +1770,12 @@
 
     {#if upNext}
       <div class="up-next" role="dialog" aria-label={t("player.upNext")}>
-        {#if upNext.video.thumbnail}<img class="up-thumb" src={upNext.video.thumbnail} alt="" />{/if}
+        {#if upNext.video.thumbnail && !thumbFailed}<img class="up-thumb" src={upNext.video.thumbnail} alt="" onerror={() => (thumbFailed = true)} />{/if}
         <div class="up-text">
           <small>{t("player.upNextIn", { n: upNext.secs })}</small>
           <b>
             <span class="code">{epCode(upNext.video)}</span>
-            {#if upNext.video.title}{upNext.video.title}{/if}
+            {#if upNext.video.title}<span class="ep-title">{upNext.video.title}</span>{/if}
           </b>
           <div class="up-actions">
             <button class="btn primary small countdown" style:--left={upNext.secs / 8} onclick={() => upNext && playNext(upNext.video)}>
@@ -1614,7 +1789,7 @@
 
     {#if controls}
       <div class="bottom">
-        <Seekbar {time} {duration} {buffered} onseek={(s) => command("seek", s, "absolute")} />
+        <Seekbar {time} {duration} {buffered} parts={segments} {chapters} onseek={(s) => command("seek", s, "absolute")} />
         <div class="bar">
           {#if !touchPlayer}
             <button class="ctl play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")} data-tip={paused ? t("player.play") : t("player.pause")}>
@@ -1754,11 +1929,43 @@
        they show (and not over the cast's panel or the audio's and speed's menus, whose buttons
        it would cover).
        Outside `.ui`, which fades and, on phones, lets taps through. -->
-  {#if skippable && menu !== "cast" && menu !== "tracks" && menu !== "speed"}
-    <button class="skip" class:raised={showUi} onclick={skipSegment} aria-keyshortcuts="S">
-      {t(SKIP_LABEL[skippable.kind])}<Icon name="next" size={18} />
+  {#if nextInCredits}
+    {#if !menu}
+      <section class="up-next in-credits" class:raised={barUp} class:bare={!nextInCredits.thumbnail || thumbFailed} aria-label={t("player.upNext")}>
+        {#if nextInCredits.thumbnail && !thumbFailed}<img class="up-thumb" src={nextInCredits.thumbnail} alt="" onerror={() => (thumbFailed = true)} />{/if}
+        <div class="up-text">
+          <small>{t("player.upNext")}</small>
+          <b>
+            <span class="code">{epCode(nextInCredits)}</span>
+            {#if nextInCredits.title}<span class="ep-title">{nextInCredits.title}</span>{/if}
+          </b>
+          <div class="up-actions">
+            <button class="btn primary small" onclick={skipToNext} aria-keyshortcuts="Shift+N"><Icon name="play" size={16} fill />{t("player.playNow")}</button>
+            <button class="btn small" onclick={() => (creditsChosen = true)}>{t("player.watchCredits")}</button>
+          </div>
+        </div>
+        {#if scene}
+          <div class="up-scene">
+            <span>{t("player.sceneAfter")}</span>
+            {#if toScene}<button onclick={skipSegment} aria-keyshortcuts="S">{t("player.goToScene")}<Icon name="next" size={16} /></button>{/if}
+          </div>
+        {/if}
+      </section>
+    {/if}
+  {:else if skippable && skippable.kind !== "scene" && (barUp || staysOver(skippable, time, creditsChosen)) && menu !== "cast" && menu !== "tracks" && menu !== "speed"}
+    <button class="skip" class:raised={barUp} class:told={scene} onclick={skipSegment} aria-keyshortcuts="S">
+      <span>
+        {#if scene}<small>{t("player.sceneAfter")}</small>{/if}
+        {t(toScene ? "player.goToScene" : SKIP_LABEL[skippable.kind])}
+      </span>
+      <Icon name="next" size={18} />
     </button>
   {/if}
+  <!-- Neither takes the focus: a screen reader hears of them here. -->
+  <div class="sr" role="status">
+    {#if nextInCredits}{t("player.upNext")}: {epCode(nextInCredits)} {nextInCredits.title ?? ""}.{/if}
+    {#if scene && !creditsChosen}{t("player.sceneAfter")}{/if}
+  </div>
   <!-- A phone's controls have no volume. An iPhone starts a film muted when nobody touched the
        page lately: this is how its sound comes on (a tap, which is what the browser wants). -->
   {#if touchPlayer && muted && controls && !menu}
@@ -2089,6 +2296,19 @@
   .skip:hover {
     background: rgba(40, 44, 56, 0.9);
   }
+  /* What it says first (a scene is coming) above what it does. */
+  .skip.told {
+    height: auto;
+    padding-block: 9px 10px;
+    text-align: left;
+  }
+  .skip small {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--slate-2);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
   .player.mobile .skip {
     right: max(14px, var(--safe-right));
     bottom: calc(24px + var(--safe-bottom));
@@ -2151,6 +2371,75 @@
     gap: 8px;
     margin-top: auto;
     padding-top: 8px;
+  }
+  /* The same card over the credits: it follows the controls up and down like "Skip intro", and
+     says on a line of its own that a scene comes after them. */
+  .in-credits {
+    z-index: 3;
+    bottom: 40px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    max-width: min(600px, calc(100vw - 48px));
+    transition: bottom var(--t-med) var(--ease-out);
+    animation: offered var(--t-med) var(--ease-out);
+  }
+  .in-credits.raised {
+    bottom: 128px;
+  }
+  .in-credits.bare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .in-credits .up-thumb {
+    height: 100%;
+  }
+  /* As wide as its buttons, whatever the episode is called. */
+  .in-credits b {
+    width: 0;
+    min-width: 100%;
+  }
+  .in-credits .up-actions {
+    flex-wrap: wrap;
+  }
+  .up-scene {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 16px;
+    padding: 10px 4px 0 0;
+    border-top: 1px solid var(--line);
+    color: var(--slate-2);
+    font-size: 13px;
+  }
+  .up-scene button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 8px;
+    margin: 0 -8px;
+    border-radius: var(--radius-s);
+    color: var(--snow);
+    font-weight: 650;
+    transition: background var(--t-fast);
+  }
+  .up-scene button:hover {
+    background: rgba(245, 245, 245, 0.12);
+  }
+  @keyframes offered {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   /* "Play now" empties as the countdown runs out. */
   .countdown {
@@ -2395,6 +2684,31 @@
     right: max(14px, var(--safe-right));
     bottom: calc(110px + var(--safe-bottom));
   }
+  .player.mobile .in-credits {
+    left: max(14px, var(--safe-left));
+    grid-template-columns: minmax(0, 1fr);
+    margin-left: auto;
+    width: fit-content;
+    max-width: 440px;
+    bottom: calc(24px + var(--safe-bottom));
+  }
+  .player.mobile .in-credits.raised {
+    bottom: calc(110px + var(--safe-bottom));
+  }
+  /* A finger's size, side by side or one under the other. */
+  .player.mobile .in-credits :is(.btn, .up-scene button) {
+    min-height: 44px;
+  }
+  .player.mobile .in-credits .btn {
+    flex: 1 1 auto;
+  }
+  /* A phone on its side, with its controls up: only what fits beside the ones in the middle. The
+     rest is back when they go. */
+  @media (max-height: 500px) {
+    .player.mobile .in-credits.raised :is(.btn:not(.primary), .up-scene) {
+      display: none;
+    }
+  }
   .player.mobile .up-thumb {
     display: none;
   }
@@ -2440,6 +2754,7 @@
      coming back with controls or a menu up). */
   .player.pip .ui,
   .player.pip .skip,
+  .player.pip .in-credits,
   .player.pip .hint {
     display: none;
   }

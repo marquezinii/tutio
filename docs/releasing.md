@@ -9,6 +9,8 @@
 
 ## Pending
 
+- **Before the next release of the apps, deploy the site**: its privacy page now names IntroDB,
+  which they ask for the skip times of films and series (R-PLAY-9).
 - **The server, the site and the web app have everything up to 2026-12-24; the apps don't yet.**
   Put live with the maintainer's OK, who wants no public release for now: `dev` stays off `main`
   until they ask. Live now:

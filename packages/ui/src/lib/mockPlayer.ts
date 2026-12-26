@@ -31,13 +31,17 @@ const CHAPTERS: Chapter[] = [
 
 /**
  * Stand-in for `skip_segments` (crates/tutio-core/src/skip.rs, whose rules are tested there):
- * each chapter named after a part, up to the next one.
+ * each chapter named after a part, up to the next one. A film has a scene in its credits.
  */
-export function mockSkipSegments(chapters: Chapter[], duration: number): SkipSegment[] {
+export function mockSkipSegments(kind: string, chapters: Chapter[], duration: number): SkipSegment[] {
   const kinds: Record<string, SkipSegment["kind"]> = { Recap: "recap", Opening: "intro", Credits: "credits" };
-  return chapters.flatMap((c, i) => {
-    const kind = kinds[c.title ?? ""];
-    return kind ? [{ kind, start: c.time, end: chapters[i + 1]?.time ?? duration }] : [];
+  return chapters.flatMap((c, i): SkipSegment[] => {
+    const part = kinds[c.title ?? ""];
+    if (!part) return [];
+    const own = { kind: part, start: c.time, end: chapters[i + 1]?.time ?? duration, sure: true };
+    if (part !== "credits" || kind !== "movie") return [own];
+    const scene: SkipSegment = { kind: "scene", start: duration - 50, end: duration - 15, sure: false };
+    return [{ ...own, end: scene.start }, scene, { ...own, start: scene.end }];
   });
 }
 
@@ -160,7 +164,7 @@ export function mockCommand(args: string[]) {
 export function mockSet(name: string, value: string) {
   switch (name) {
     case "pause":
-      state.paused = value === "true" || value === "yes";
+      state.paused = value === "true";
       prop("pause", state.paused);
       break;
     case "mute":

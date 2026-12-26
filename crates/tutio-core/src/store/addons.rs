@@ -2,16 +2,27 @@
 
 use rusqlite::params;
 
-use super::{AddonEntry, Store};
+use super::{AddonEntry, Store, now};
 use crate::addon::Addon;
 use crate::error::Result;
+use crate::types::Manifest;
+
+/// How long an add-on's manifest is taken as it was read (R-ADD-10): a little under a day, so
+/// whoever opens Tutio every evening at the same hour gets it every evening.
+const MANIFEST_FRESH_SECS: i64 = 20 * 3600;
+
+/// Where the cache remembers when an add-on's manifest was last read again.
+fn manifest_read(transport_url: &str) -> String {
+    format!("manifest|{transport_url}")
+}
 
 impl Store {
-    /// Every installed addon in user order, enabled or not.
+    /// Every installed addon in user order, enabled or not. Two at the same position (each added
+    /// on a device that didn't know of the other) go by address: the same order everywhere.
     pub fn addons(&self) -> Result<Vec<Addon>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT transport_url, manifest, enabled FROM addons ORDER BY position")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT transport_url, manifest, enabled FROM addons ORDER BY position, transport_url",
+        )?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -51,6 +62,46 @@ impl Store {
         self.clear_tombstone(0, "addon", &addon.transport_url)
     }
 
+    /// The add-ons in use whose manifest is due to be read again ([`crate::manifests`]).
+    pub fn manifests_due(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT transport_url FROM addons WHERE enabled = 1
+               AND NOT EXISTS (SELECT 1 FROM cache WHERE key = ?1 || transport_url
+                               AND fetched_at BETWEEN ?2 AND ?3)
+             ORDER BY position",
+        )?;
+        let now = now();
+        let rows = stmt.query_map(
+            params![manifest_read(""), now - MANIFEST_FRESH_SECS, now],
+            |r| r.get(0),
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// What the add-on at `transport_url` says of itself now. True when it replaced the copy
+    /// kept here: an add-on removed meanwhile stays out, and an answer that isn't the add-on as
+    /// it was set up (another id, asking to be configured, nothing to offer) is a server with a
+    /// problem. It is no choice of the person's: nothing to sync.
+    pub fn refresh_manifest(&self, transport_url: &str, fresh: &Manifest) -> Result<bool> {
+        let installed = self.addons()?;
+        let Some(kept) = installed.iter().find(|a| a.transport_url == transport_url) else {
+            return Ok(false);
+        };
+        let kept = &kept.manifest;
+        self.cache_put(&manifest_read(transport_url), "1")?;
+        let lost_its_setup = fresh.behavior_hints.configuration_required
+            && !kept.behavior_hints.configuration_required;
+        let offers_nothing = fresh.resources.is_empty() && !kept.resources.is_empty();
+        if fresh.id != kept.id || lost_its_setup || offers_nothing || fresh == kept {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "UPDATE addons SET manifest = ?2 WHERE transport_url = ?1",
+            params![transport_url, serde_json::to_string(fresh)?],
+        )?;
+        Ok(true)
+    }
+
     /// An add-on Tutio installed by itself (Cinemeta, OpenSubtitles) carries no decision of the
     /// person's: dated 0, it loses to whatever the account says (removed, disabled, moved).
     pub fn mark_default_addon(&self, transport_url: &str) -> Result<()> {
@@ -67,7 +118,7 @@ impl Store {
     /// removing them all doesn't bring them back. One already installed (`installed` lists the
     /// addresses here), or removed by the person, is marked as settled here.
     pub fn pending_default_addons(&self, installed: &[&str]) -> Vec<&'static str> {
-        [crate::CINEMETA_URL, crate::OPENSUBTITLES_URL]
+        crate::addon::STOCK_ADDONS
             .into_iter()
             .filter(|url| {
                 let key = default_marker(url);
@@ -219,6 +270,15 @@ impl Store {
     }
 }
 
+/// Whether `key` marks a stock add-on that `addons` (a backup's) has, switched on.
+pub(crate) fn marks_one_of(key: &str, addons: &[AddonEntry]) -> bool {
+    [crate::CINEMETA_URL, crate::OPENSUBTITLES_URL]
+        .into_iter()
+        .any(|url| {
+            default_marker(url) == key && addons.iter().any(|a| a.enabled && a.transport_url == url)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +309,25 @@ mod tests {
         assert_eq!(ids, ["a2", "b"]);
         s.remove_addon("https://a/manifest.json").unwrap();
         assert_eq!(s.addons().unwrap().len(), 1);
+    }
+
+    /// Two devices that each added one before they synced hold both at the same position: the
+    /// order can't depend on which came first here (R-ADD-3), as it decides who fills a page.
+    #[test]
+    fn addons_at_the_same_position_come_in_the_same_order_on_every_device() {
+        let on = |urls: [&str; 2]| -> Vec<String> {
+            let s = Store::open_in_memory().unwrap();
+            for url in urls {
+                s.upsert_addon(&addon(url, "x")).unwrap();
+            }
+            s.conn
+                .execute("UPDATE addons SET position = 5", [])
+                .unwrap();
+            let all = s.addons().unwrap();
+            all.into_iter().map(|a| a.transport_url).collect()
+        };
+        let (a, b) = ("https://a/manifest.json", "https://b/manifest.json");
+        assert_eq!(on([a, b]), on([b, a]));
     }
 
     #[test]

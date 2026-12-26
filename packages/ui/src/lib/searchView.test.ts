@@ -28,6 +28,19 @@ describe("a search's answer", () => {
     expect(toAnswer("x", results([])).state).toBe("nobody");
   });
 
+  // A dead add-on with five search catalogs is one line, not five.
+  it("says_once_per_addon_that_some_of_it_never_answered", () => {
+    const other = row("movie", null);
+    other.catalog = { ...other.catalog, transportUrl: "https://b/manifest.json", addonName: "B" };
+    const a = toAnswer("dark", results([row("movie", ["m1"]), row("series", null), row("anime", null), other]));
+    expect(a.state).toBe("found");
+    expect(a.failed.map((c) => c.addonName)).toEqual(["A", "B"]);
+    expect(toAnswer("x", results([row("movie", []), row("series", null)])).failed).toHaveLength(1);
+    // Nobody answered: the page says so whole.
+    expect(toAnswer("x", results([row("movie", null)])).failed).toEqual([]);
+    expect(toAnswer("x", results([row("movie", ["m1"]), row("series", [])])).failed).toEqual([]);
+  });
+
   it("gives_every_row_its_own_key_even_when_an_addon_repeats_a_catalog", () => {
     const a = toAnswer("x", results([row("movie", ["1"]), row("movie", ["2"])]));
     expect(new Set(a.rows.map((r) => r.key)).size).toBe(2);

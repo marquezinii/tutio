@@ -147,6 +147,7 @@ pub fn read(state: &Value, name: &str) -> Option<String> {
         "duration" => state.get("duration")?,
         "sid" => state.get("sid")?,
         "current-tracks/audio/lang" => state.get("audioLang")?,
+        "current-tracks/sub/lang" => state.get("subLang")?,
         _ => return None,
     };
     match v {
@@ -322,6 +323,10 @@ mod tests {
         assert_eq!(read(&s, "duration").as_deref(), Some("5400.5"));
         assert_eq!(read(&s, "sid").as_deref(), Some("1"));
         assert_eq!(read(&s, "current-tracks/audio/lang").as_deref(), Some("en"));
+        let s = json!({ "sid": 1, "subLang": "eng" });
+        assert_eq!(read(&s, "current-tracks/sub/lang").as_deref(), Some("eng"));
+        let s = json!({ "sid": 1, "subLang": null });
+        assert_eq!(read(&s, "current-tracks/sub/lang"), None);
         assert_eq!(read(&json!({ "sid": "no" }), "sid").as_deref(), Some("no"));
         assert_eq!(read(&json!({ "duration": null }), "duration"), None);
         assert_eq!(read(&s, "volume"), None);
