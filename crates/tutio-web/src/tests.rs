@@ -1384,6 +1384,57 @@ async fn a_slow_subtitle_holds_back_none_before_it() {
     assert_eq!(here[0]["subtitle"]["select"], true);
 }
 
+/// One failed request as the film starts doesn't leave it without subtitles to its end
+/// (R-PLAY-10). Another source playing by then has asked for itself.
+#[tokio::test]
+async fn an_add_on_that_gave_no_subtitles_is_asked_once_more() {
+    let (web, page, server) = with_video_addon().await;
+    in_portuguese(&web);
+    let refuse = |times: u64| {
+        Mock::given(method("GET"))
+            .and(path_regex("^/subtitles/movie/tt1"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(times)
+            .with_priority(1)
+            .mount(&server)
+    };
+    let asked = || json!({"kind": "movie", "videoId": "tt1", "stream": {}});
+    let requests = async || {
+        let all = server.received_requests().await.unwrap();
+        let asks = |r: &&wiremock::Request| r.url.path().starts_with("/subtitles/");
+        all.iter().filter(asks).count()
+    };
+    refuse(1).await;
+    let subs = subtitles(&web, &page, asked()).await;
+    assert_eq!(subs.len(), 1, "{subs:?}");
+    assert_eq!(subs[0]["select"], true);
+    assert_eq!(requests().await, 2);
+
+    // Down for good: twice is enough.
+    refuse(2).await;
+    assert_eq!(subtitles(&web, &page, asked()).await.len(), 0);
+    assert_eq!(requests().await, 4);
+
+    refuse(1).await;
+    let again = async {
+        while requests().await < 5 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        call(&web, "web_subtitles", {
+            let mut other = asked();
+            other["channel"] = json!("c2");
+            other
+        })
+        .await
+    };
+    let mut first = asked();
+    first["channel"] = json!("c1");
+    page.payloads.borrow_mut().clear();
+    let (first, second) = tokio::join!(call(&web, "web_subtitles", first), again);
+    assert_eq!((first.unwrap(), second.unwrap()), (json!(0), json!(1)));
+    assert_eq!(requests().await, 6);
+}
+
 /// A `<video>` has no chapters: an ordinary film gets no parts to skip, and asking never fails.
 #[tokio::test]
 async fn skip_segments_without_chapters_is_empty() {

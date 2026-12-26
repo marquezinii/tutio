@@ -4,6 +4,7 @@
 //! (`packages/ui/src/lib/webPlayer.ts`); the rules are the core's, shared with the apps.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use futures::StreamExt;
 use serde::Serialize;
@@ -14,8 +15,8 @@ use tutio_core::player_prefs::PlayerPrefs;
 use tutio_core::skip::{Chapter, Segment, SkipTimes};
 use tutio_core::sources::Ask;
 use tutio_core::subtitles::{self, SubsChoice};
-use tutio_core::types::Stream;
-use tutio_core::{keys, sources, subtitle_files};
+use tutio_core::types::{Stream, Subtitle};
+use tutio_core::{Addon, keys, sources, subtitle_files};
 
 use crate::{Web, arg, err};
 
@@ -23,7 +24,7 @@ use crate::{Web, arg, err};
 const PARALLEL: usize = 4;
 /// How long the subtitles may take in all, once the add-ons answered: the ones not here by then
 /// are left out, so a few slow servers never keep those behind them from the player for minutes.
-const SUBTITLES_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
+const SUBTITLES_WAIT: Duration = Duration::from_secs(25);
 
 /// One subtitle for the `<video>`: its WebVTT text, the name in the player's menu and whether it
 /// goes on as the title starts.
@@ -35,6 +36,20 @@ pub(crate) struct WebSubtitle {
     pub(crate) select: bool,
     pub(crate) vtt: String,
 }
+
+/// The subtitles sent to the page for one source.
+#[derive(Default)]
+struct Sent {
+    count: usize,
+    one_is_on: bool,
+}
+
+/// How long until the add-ons that gave no subtitles are asked again (at once in the tests).
+const ASK_AGAIN_AFTER: Duration = if cfg!(test) {
+    Duration::from_millis(50)
+} else {
+    subtitle_files::ASK_AGAIN_AFTER
+};
 
 /// Whether the worker may download this subtitle: `autopick::browser_url_allowed`, the same
 /// rule as for sources. The native tests' mock server lives on loopback, so there it may too.
@@ -189,13 +204,52 @@ impl Web {
     /// each with the person's languages first, one maybe switched on (`tutio_core::subtitles`),
     /// downloaded and turned into WebVTT. Each is sent to the page once it and those before it are
     /// here (`subtitles` events under `channel`); those that fail to download or convert are left
-    /// out. Answers how many were sent.
+    /// out. The add-ons that gave no answer are asked once more, a while later, unless another
+    /// source plays by then. Answers how many were sent.
     pub(crate) async fn web_subtitles(&self, a: &Value) -> Result<usize, String> {
         let channel: String = arg(a, "channel")?;
         let kind: Option<String> = arg(a, "kind")?;
         let video_id: Option<String> = arg(a, "videoId")?;
         let stream: Stream = arg(a, "stream")?;
-        let file_name = stream.behavior_hints.filename.as_deref();
+        let own = vec![(String::new(), stream.subtitles.clone())];
+        let mut sent = Sent::default();
+        let Some((kind, video_id)) = kind.zip(video_id) else {
+            self.send_subtitles(&channel, &stream, vec![own], usize::MAX, &mut sent)
+                .await;
+            return Ok(sent.count);
+        };
+        let turn = self.subtitles_asked.get() + 1;
+        self.subtitles_asked.set(turn);
+        let ask = async |addons: &[Addon]| {
+            let file_name = stream.behavior_hints.filename.as_deref();
+            subtitle_files::from_addons(&self.client, addons, &kind, &video_id, file_name).await
+        };
+        let first = ask(&self.enabled_addons()).await;
+        let groups = vec![own, first.given];
+        self.send_subtitles(&channel, &stream, groups, usize::MAX, &mut sent)
+            .await;
+        if !first.silent.is_empty() {
+            tutio_core::rt::sleep(ASK_AGAIN_AFTER).await;
+            if self.subtitles_asked.get() == turn {
+                let late = ask(&first.silent).await.given;
+                let room = subtitles::MAX_ADDON_SUBTITLES.saturating_sub(sent.count);
+                self.send_subtitles(&channel, &stream, vec![late], room, &mut sent)
+                    .await;
+            }
+        }
+        Ok(sent.count)
+    }
+
+    /// Ranks each of `groups` (each add-on's name and its subtitles), then downloads, converts and
+    /// sends up to `room` of them for [`Self::web_subtitles`].
+    async fn send_subtitles(
+        &self,
+        channel: &str,
+        stream: &Stream,
+        groups: Vec<Vec<(String, Vec<Subtitle>)>>,
+        room: usize,
+        sent: &mut Sent,
+    ) {
         let language = self.language();
         let prefs = self.prefs();
         let choice = SubsChoice::from_setting(
@@ -212,21 +266,11 @@ impl Web {
             &choice,
             &language,
         ));
-        let mut ranked = subtitles::rank_addon_subtitles(
-            vec![(String::new(), stream.subtitles.clone())],
-            &wanted,
-        );
-        if let (Some(kind), Some(video_id)) = (kind, video_id) {
-            let answers = subtitle_files::from_addons(
-                &self.client,
-                &self.enabled_addons(),
-                &kind,
-                &video_id,
-                file_name,
-            )
-            .await;
-            ranked.extend(subtitles::rank_addon_subtitles(answers, &wanted));
-        }
+        let mut ranked: Vec<_> = groups
+            .into_iter()
+            .flat_map(|answers| subtitles::rank_addon_subtitles(answers, &wanted))
+            .take(room)
+            .collect();
         // Only what a page may fetch (`autopick::browser_url_allowed`): an add-on's address
         // never reaches this computer or the home network from here.
         ranked.retain(|s| fetchable(&s.subtitle.url));
@@ -249,13 +293,12 @@ impl Web {
                 })
                 .buffered(PARALLEL)
         );
-        let (mut chosen, mut count) = (false, 0);
         while let Some(here) = converted.next().await {
             let Some((s, vtt)) = here else { continue };
             // The first one allowed to go on that actually arrived does.
-            let select = s.select && !chosen;
-            chosen |= select;
-            count += 1;
+            let select = s.select && !sent.one_is_on;
+            sent.one_is_on |= select;
+            sent.count += 1;
             let lang = s.subtitle.lang;
             // The source's own have no add-on to be named after.
             let title = match s.addon_name {
@@ -271,7 +314,6 @@ impl Web {
             let payload = serde_json::json!({ "channel": channel, "subtitle": subtitle });
             self.host.emit_with("subtitles", payload);
         }
-        Ok(count)
     }
 
     /// The parts to offer skipping (`tutio_core::skip`): a `<video>` reports no chapters, so

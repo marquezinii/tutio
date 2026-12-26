@@ -82,6 +82,10 @@ internal object MediaRules {
   fun startPosition(resumeMs: Long, live: Boolean): Long =
     if (live && resumeMs <= 0) C.TIME_UNSET else resumeMs.coerceAtLeast(0)
 
+  /** Whether a file has a picture that this phone can't decode: Media3 plays its sound over black
+   * and reports no error. A radio's stream has no picture to miss. */
+  fun soundOverBlack(hasVideo: Boolean, decodable: Boolean) = hasVideo && !decodable
+
   /** Whether a play asked for starts the film: it has to be on screen (full or in the small
    * window), and there has to be one: the window's button outlives a film that ended there. */
   fun plays(asked: Boolean, onScreen: Boolean, videoOpen: Boolean) = asked && onScreen && videoOpen

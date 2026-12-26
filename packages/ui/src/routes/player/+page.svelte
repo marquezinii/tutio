@@ -24,7 +24,7 @@
   import { answerClosing, saveBeforeClosing } from "#lib/closing.ts";
   import { wheelNotches } from "#lib/windowInput.ts";
   import type { Playback } from "#lib/commands.ts";
-  import { FINISHED, endOf, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
+  import { type Before, FINISHED, endOf, episodeToQueue, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, reopens, samePlace, type SavedPlace, sourcesPage } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
@@ -50,7 +50,7 @@
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, queuePlayback, takePlayback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
-  import type { Candidate, Chapter, PlayerEvent, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
+  import type { Candidate, Chapter, PlayerEvent, Progress, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
 
   interface Track {
     id: number;
@@ -220,9 +220,10 @@
   let segmentsTimer: ReturnType<typeof setTimeout> | undefined;
   // The episode after this one (series only), for the "Next episode" button and Shift+N.
   let following = $state<Video | null>(null);
-  // The same one as the add-on lists it, announced or not: what "Continue watching" gets.
-  // Undefined until the title's page has answered.
-  let listedNext: Video | null | undefined;
+  // The series' episodes, as its page lists them. Undefined until it has answered.
+  let episodes: Video[] | undefined;
+  // What was seen and where the person was, for what "Continue watching" goes on to.
+  let before: Promise<Before> = Promise.resolve({ seen: new Set(), waiting: null });
   // Last subtitle track that was on, so C can switch subtitles back on.
   let lastSub: number | null = null;
   let fullscreen = $state(false);
@@ -267,6 +268,9 @@
   let peerlessSince: number | null = null;
   let fallback = $state(true);
   let resumeAt: number | undefined;
+  // Where another device may have left the film meanwhile (`newsOfOthers`): the first source waits
+  // for it. Null once it did.
+  let latest: Promise<Progress | null> | null = null;
   let attemptStart = 0;
   // Android was elsewhere while this source opened: how long it took says nothing of the source.
   let away = false;
@@ -387,6 +391,8 @@
   let shownAt: number | null = null;
   let reopened = "";
   let again = false;
+  // The film was paused when its source broke: the one that takes its place only shows its picture.
+  let stayPaused = false;
 
   let answeredAt = 0;
   /** Whether the internet really answers. A yes holds for a moment, or a row of sources that
@@ -426,6 +432,12 @@
       // No answer, or none in time (long into a film the add-ons are asked anew, and may be
       // down by then): what was left of the last one is still worth trying.
       if (found.length) queue = found;
+    }
+    if (latest) {
+      const newer = await latest;
+      latest = null;
+      if (exiting || search !== searches) return;
+      resumeAt = placeIn(newer) ?? resumeAt;
     }
     let c = queue.shift();
     if (engineDown && c && isTorrent(c)) {
@@ -566,6 +578,7 @@
     lastFailure = reason;
     attemptLive = false;
     creditDue = null;
+    if (gotPicture) stayPaused = paused;
     if (clip) playedTime.drop();
     // Without a network no source is to blame (R-PLAY-14), and the next ones would fail the
     // same way: the offline screen waits, and starts again from here once there is one.
@@ -613,6 +626,8 @@
     creditDue = again ? null : away ? 0 : Date.now() - attemptStart;
     creditFrom = null;
     settleCredit();
+    if (stayPaused) api.playerSet("pause", true).catch(() => {});
+    stayPaused = false;
   }
 
   /**
@@ -646,6 +661,7 @@
   /** From the error screen in manual mode: let Tutio find a working source. */
   function tryAutomatically() {
     fallback = true;
+    stayPaused = false;
     next();
   }
 
@@ -657,6 +673,11 @@
    * itself once there is. */
   const offline = $derived(status === "error" && (cutOff || !net.online));
   let wasOffline = false;
+  /** The error screen's button: whoever presses it wants to watch, paused before or not. */
+  function tryAgain() {
+    stayPaused = false;
+    startAgain();
+  }
   function startAgain() {
     tried.length = 0;
     skipped.length = 0;
@@ -727,8 +748,9 @@
 
   // The next episode was already queued for the credits the film is in now.
   let queuedAtCredits = false;
-  // Which one these credits have in the queue, or on its way there: put there again as this page is
-  // left, a film paused in them would bring it back over what another device watched since.
+  // What these credits have in the queue, or on its way there (the episode picked, or "" for what
+  // follows): put there again as this page is left, a film paused in them would bring it back over
+  // what another device watched since.
   let queuedNext: string | null = null;
   // One at a time, in the order they were asked for: the title's latest is the last one saved.
   let queueing = Promise.resolve();
@@ -774,7 +796,7 @@
     );
     // This episode's own save first: a finished one keeps its date on the later saves, so the
     // next one stays the title's latest.
-    if (credits) void saved.then(() => queueNext(listedNext));
+    if (credits) void saved.then(() => queueNext());
     return saved;
   }
 
@@ -994,39 +1016,35 @@
   }
 
   /**
-   * An episode was watched to the credits: "Continue watching" moves on to the next one (at
-   * the start, or where it was left), like Netflix and Stremio, instead of dropping the series.
-   * Asked as the credits start and again on every way out, for one that isn't there yet: the last
-   * one asked is the one there.
+   * An episode was watched to the credits: "Continue watching" moves on, to the next one or to
+   * where the person was (`episodeToQueue`), like Netflix and Stremio, instead of dropping the
+   * series. `picked`: the episode chosen to go on with. Asked as the credits start and again on
+   * every way out, for one that isn't there yet: the last one asked is the one there.
    */
-  async function queueNext(known?: Video | null) {
+  async function queueNext(picked?: Video) {
     if (owner !== viewer() || !request?.video || duration <= 0 || time / duration < FINISHED) return;
-    const next = known !== undefined ? known : await nextVideo().catch(() => null);
-    if (!next || !request || owner !== viewer()) return;
+    const asked = picked?.id ?? "";
     // Leaving in the credits asks twice, a moment apart: whoever waits, waits for the first.
-    if (next.id === queuedNext) return queueing;
-    queuedNext = next.id;
+    if (asked === queuedNext) return queueing;
+    queuedNext = asked;
     queueing = queueing
-      .then(() => putInQueue(next))
+      .then(() => putInQueue(picked))
       .catch(() => {
-        if (queuedNext === next.id) queuedNext = null;
+        if (queuedNext === asked) queuedNext = null;
       });
     return queueing;
   }
 
-  async function putInQueue(next: Video) {
+  async function putInQueue(picked?: Video) {
     if (!request) return;
-    const started = await api.progress(next.id).catch(() => null);
-    if (owner !== viewer()) return;
-    if (started && started.positionSecs > 0) {
-      // Already started (watched ahead, then back to this one's ending): it keeps its place, saved
-      // again as the title's latest, or the one that just finished would drop the series. Already
-      // finished: it doesn't come back.
-      const finished = started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
-      if (!finished) await api.saveProgress(started, null, ownerUid);
-      return;
-    }
-    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }), null, ownerUid);
+    // One picked needs no list to go there.
+    const videos = await (picked ? listed().catch(() => []) : listed());
+    const to = await episodeToQueue(videos, request.videoId, await before, api.progress, picked);
+    if (!to || owner !== viewer()) return;
+    // A place it had is saved again as the title's latest, or the one that just finished would drop
+    // the series.
+    const row = to.at ?? progressRow(request.meta, to.video.id, { positionSecs: 0, durationSecs: duration, stream: null });
+    await api.saveProgress(row, null, ownerUid);
   }
 
   /** The title finished: offer the next episode, or leave. */
@@ -1058,7 +1076,7 @@
     const next = await nextVideo().catch(() => null);
     // Seeking back during the countdown undoes the end: nothing is queued then.
     if (seq !== endSeq) return;
-    await queueNext(next);
+    await queueNext();
     if (seq !== endSeq) return;
     const following = nextToPlay(next);
     if (!autoNext) {
@@ -1078,10 +1096,14 @@
     );
   }
 
+  async function listed(): Promise<Video[]> {
+    if (!request) return [];
+    return (episodes ??= (await api.meta(request.meta.type, request.meta.id)).videos ?? []);
+  }
+
   async function nextVideo(): Promise<Video | null> {
     if (!request?.video) return null;
-    const meta = await api.meta(request.meta.type, request.meta.id);
-    return nextEpisode(meta.videos ?? [], request.videoId) ?? null;
+    return nextEpisode(await listed(), request.videoId) ?? null;
   }
 
   function resumeAfterEnd() {
@@ -1137,7 +1159,7 @@
     const next = following;
     endInCredits();
     await saveProgress(true, "stopped");
-    await queueNext(next);
+    await queueNext();
     playNext(next);
   }
 
@@ -1330,6 +1352,19 @@
     flash(v === 0 ? "mute" : "volume", `${v}%`);
   }
 
+  /** Where to go on from, in a film left there; nowhere in one that was over (R-LIB-3). */
+  const placeIn = (p: Progress | null) => (p && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED ? p.positionSecs : undefined);
+
+  /** How long the first source may wait for what other devices did. */
+  const SYNC_WAIT_MS = 1500;
+  /**
+   * What this device doesn't know yet of a film watched further on another one (R-LIB-2): opened at
+   * the older place, its first save would go over the newer one on every device. Without an account
+   * it says so at once. What came is read even when the sync isn't over: it brings before it sends.
+   */
+  const newsOfOthers = () =>
+    Promise.race([api.syncNow().catch(() => {}), new Promise((r) => setTimeout(r, SYNC_WAIT_MS))]);
+
   let exiting = false;
   async function exit() {
     if (exiting) return;
@@ -1383,6 +1418,7 @@
   /** Not before the first picture: a film paused while it loads never shows one, and the wait for
    * it would end up blaming the source. */
   const togglePause = () => {
+    stayPaused = false;
     if (gotPicture || paused) command("cycle", "pause");
   };
   const seek = (secs: number) => command("seek", secs, "relative");
@@ -1674,11 +1710,26 @@
     }, 2000);
 
     (async () => {
+      const { meta, videoId } = request;
+      const resumes = !request.fromStart && !LIVE_TYPES.has(meta.type);
+      const news = resumes ? newsOfOthers() : Promise.resolve();
+      if (request.video)
+        before = news
+          .then(() => Promise.all([api.watchedFor(meta.id), api.continueWatching()]))
+          .then(
+            ([seen, rows]) => ({ seen: new Set(seen), waiting: rows.find((r) => r.metaId === meta.id)?.videoId ?? null }),
+            () => ({ seen: new Set(), waiting: null }),
+          );
       const [prefs, saved] = await Promise.all([
         loadPlayerPrefs(),
-        api.progress(request.videoId).catch(() => null),
+        api.progress(videoId).catch(() => null),
       ]);
       if (exiting) return;
+      if (resumes) {
+        resumeAt = placeIn(saved);
+        const known = saved?.updatedAt ?? 0;
+        latest = news.then(() => api.progress(videoId)).then((p) => (p && p.updatedAt > known ? p : null), () => null);
+      }
       fallback = prefs.sourceMode !== "manual";
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
@@ -1695,14 +1746,10 @@
           return;
         }
       }
-      const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < FINISHED;
-      resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
       if (request.video)
         nextVideo()
           .then((v) => {
-            if (exiting) return;
-            listedNext = v;
-            following = nextToPlay(v);
+            if (!exiting) following = nextToPlay(v);
           })
           .catch(() => {});
       // The title's length, to tell a debrid service's "downloading…" clip from it.
@@ -1840,10 +1887,10 @@
           {/if}
           <div class="err-actions">
             {#if offline}
-              <button class="btn primary" onclick={startAgain}>{t("common.retry")}</button>
+              <button class="btn primary" onclick={tryAgain}>{t("common.retry")}</button>
             {:else}
               {#if request && !noLinks}
-                <button class="btn" class:primary={!fallback || unanswered} onclick={startAgain}>{t("common.retry")}</button>
+                <button class="btn" class:primary={!fallback || unanswered} onclick={tryAgain}>{t("common.retry")}</button>
               {/if}
               {#if request && !fallback}
                 <button class="btn" onclick={tryAutomatically}>{t("player.tryAuto")}</button>

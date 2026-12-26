@@ -2,10 +2,13 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tutio_core::autopick::episode_in_pack;
+use tutio_core::subtitle_files::ASK_AGAIN_AFTER;
+use tutio_core::subtitles::MAX_ADDON_SUBTITLES;
 use tutio_core::types::{Stream, StreamSource};
 use tutio_stream::{FileHint, TorrentSource};
 
@@ -325,20 +328,34 @@ pub async fn play(
                     SubFile::new(s, headers)
                 })
                 .collect();
-            let one_is_on = put_on(&state, &player, generation, &dir, "s", own, picks).await;
-            let Some((kind, video_id)) = addon_query else {
+            let mut one_is_on = put_on(&state, &player, generation, &dir, "s", own, picks).await;
+            let Some((kind, video_id)) = &addon_query else {
                 return;
             };
-            let others = addon_subtitles(&state, &player, generation, kind, video_id, name)
-                .await
-                .into_iter()
-                .map(|mut s| {
-                    s.select &= !one_is_on;
-                    // Other add-ons' servers never get the video's headers.
-                    SubFile::new(s, Vec::new())
-                })
-                .collect();
-            put_on(&state, &player, generation, &dir, "a", others, picks).await;
+            let mut addons = state.enabled_addons().await;
+            let mut room = MAX_ADDON_SUBTITLES;
+            // Those that gave no answer are asked once more, a while later.
+            for (prefix, wait) in [("a", Duration::ZERO), ("b", ASK_AGAIN_AFTER)] {
+                tokio::time::sleep(wait).await;
+                if addons.is_empty() || state.play_gen.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let query = (kind.as_str(), video_id.as_str());
+                let (mut others, silent) =
+                    addon_subtitles(&state, &player, generation, &addons, query, name).await;
+                others.truncate(room);
+                room -= others.len();
+                let others = others
+                    .into_iter()
+                    .map(|mut s| {
+                        s.select &= !one_is_on;
+                        // Other add-ons' servers never get the video's headers.
+                        SubFile::new(s, Vec::new())
+                    })
+                    .collect();
+                one_is_on |= put_on(&state, &player, generation, &dir, prefix, others, picks).await;
+                addons = silent;
+            }
         });
     }
     Ok(PlaybackInfo {
@@ -412,7 +429,7 @@ fn playing_torrent(state: &AppState) -> Option<(Arc<tutio_stream::StreamEngine>,
 
 /// How long the player screen may be out of sight before its torrent stops: a glance at a
 /// message costs it nothing, a film left paused in a pocket doesn't use up the data plan.
-const REST_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+const REST_AFTER: Duration = Duration::from_secs(30);
 
 /// The player screen went out of sight with the film paused (Android): its torrent stops, both
 /// ways, unless the person is back within [`REST_AFTER`]. Answers once that time is over.

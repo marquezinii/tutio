@@ -54,8 +54,9 @@ test.describe("the next episode", () => {
     await playSeries(page, core);
     await seekTo(page, 560);
     await expect.poll(() => places(core).some(([id]) => id === "tt5000:1:2")).toBe(true);
+    const from = core.asked.length;
     await page.close({ runBeforeUnload: true });
-    await expect.poll(() => core.asked.some((a) => a.cmd === "sync_now")).toBe(true);
+    await expect.poll(() => core.asked.slice(from).some((a) => a.cmd === "sync_now")).toBe(true);
     expect(overTheNext(core, 0.92 * 600)).toEqual([]);
   });
 
@@ -118,7 +119,7 @@ test.describe("the next episode", () => {
     expect(places(core).at(-1)).toEqual(["tt5000:1:3", 30]);
   });
 
-  test("one already finished doesn't come back to Continue watching", async ({ page, context }) => {
+  test("one already finished doesn't come back to Continue watching: the one after it goes there", async ({ page, context }) => {
     const core = await webVersion(context, { "tt5000:1:1": { secs: 80 } });
     core.answers.progress_get = ({ videoId }: { videoId: string }) =>
       videoId === "tt5000:1:2" ? { videoId, metaId: "tt5000", metaType: "series", name: "Long Show", positionSecs: 79, durationSecs: 80, updatedAt: 5, stream: null } : null;
@@ -126,7 +127,45 @@ test.describe("the next episode", () => {
     await toCredits(page);
     await nextButton(page).click();
     await expect(page.getByRole("alert")).toBeVisible();
-    expect(new Set(places(core).map(([id]) => id))).toEqual(new Set(["tt5000:1:1"]));
+    expect(places(core).at(-1)).toEqual(["tt5000:1:3", 0]);
+    expect(places(core).some(([id]) => id === "tt5000:1:2")).toBe(false);
+  });
+
+  // Marked ahead (fillers): the player goes on in order, Home says what the title's page does.
+  test("those marked as seen are passed over in Continue watching, not in the player", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    core.answers.watched_for = ["tt5000:1:2"];
+    core.answers.meta = series();
+    core.answers.auto_sources = ({ id }: { id: string }) => [source(id)];
+    await page.goto("/detail/series/tt5000?video=tt5000:1:1");
+    await page.getByRole("button", { name: /^Watch/ }).first().click();
+    await expect(pause(page)).toBeVisible();
+    await seekTo(page, 560);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:3", 0]);
+    await nextButton(page).click();
+    await expect(page).toHaveURL(/v=tt5000%3A1%3A2/);
+  });
+
+  test("an extra leaves the series in Continue watching, where it was", async ({ page, context }) => {
+    const core = await webVersion(context, { "tt5000:0:1": { secs: 600 } });
+    const left = { videoId: "tt5000:1:2", metaId: "tt5000", metaType: "series", name: "Long Show", positionSecs: 200, durationSecs: 600, updatedAt: 5, stream: null };
+    const show = series([
+      { season: 0, episode: 1, released: "2020-01-01T00:00:00.000Z" },
+      { season: 1, episode: 1, released: "2020-01-01T00:00:00.000Z" },
+      { season: 1, episode: 2, released: "2020-01-01T00:00:00.000Z" },
+    ]);
+    core.answers.meta = show;
+    core.answers.watched_for = ["tt5000:1:1"];
+    core.answers.continue_watching = [left];
+    core.answers.progress_get = ({ videoId }: { videoId: string }) => (videoId === left.videoId ? left : null);
+    core.answers.auto_sources = ({ id }: { id: string }) => [source(id)];
+    await page.goto("/detail/series/tt5000?video=tt5000:0:1");
+    await page.getByRole("button", { name: /^Watch/ }).first().click();
+    await expect(pause(page)).toBeVisible();
+    await expect(nextButton(page)).toHaveCount(0);
+    await seekTo(page, 560);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 200]);
+    expect(places(core).at(-2)?.[0]).toBe("tt5000:0:1");
   });
 
   test("it stays in full screen", async ({ page, context }) => {
@@ -210,6 +249,42 @@ test.describe("where the film was left", () => {
     await expect.poll(() => position(page)).toBeGreaterThan(301);
     await page.keyboard.press("k");
     await expect.poll(() => places(core).at(-1)?.[1]).toBeGreaterThanOrEqual(301);
+  });
+
+  // The phone went on with it, and this computer hasn't heard: its older place, saved again, would
+  // go over the phone's on every device.
+  test.describe("on another device meanwhile", () => {
+    const setUp = async (page: Page, context: Parameters<typeof webVersion>[0]) => {
+      const core = await webVersion(context, { "whole.wav": {} });
+      core.answers.continue_watching = [left(100)];
+      core.answers.progress_get = left(100);
+      await page.goto("/");
+      await expect(page.getByRole("link", { name: /Long Film/ }).first()).toBeVisible();
+      return core;
+    };
+    const resume = (page: Page) => page.getByRole("link", { name: /Long Film/ }).first().click();
+
+    test("it opens at the newer place, brought by a sync asked for then", async ({ page, context }) => {
+      const core = await setUp(page, context);
+      core.answers.sync_now = async () => {
+        await new Promise((r) => setTimeout(r, 400));
+        core.answers.progress_get = { ...left(400), updatedAt: 9 };
+        return { pulled: 1, pushed: 0 };
+      };
+      await resume(page);
+      await expect(pause(page)).toBeVisible();
+      await expect.poll(() => position(page)).toBeGreaterThan(399);
+      expect(places(core).every(([, secs]) => Number(secs) >= 400)).toBe(true);
+    });
+
+    test("a server that doesn't answer holds it only for a moment", async ({ page, context }) => {
+      const core = await setUp(page, context);
+      core.answers.sync_now = () => new Promise(() => {});
+      await resume(page);
+      await expect(pause(page)).toBeVisible({ timeout: 8000 });
+      await expect.poll(() => position(page)).toBeGreaterThan(100);
+      expect(await position(page)).toBeLessThan(130);
+    });
   });
 
   for (const mode of ["auto", "manual"]) {
@@ -331,6 +406,39 @@ test.describe("when a source fails", () => {
     await expect.poll(() => position(page)).toBeGreaterThan(300);
     expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
     expect(blamed(core)).toEqual([]);
+  });
+
+  // Paused and left alone, a film whose source goes away must not start talking by itself.
+  test("a paused film stays paused on the source that takes its place", async ({ page, context }) => {
+    await webVersion(context, { "a.wav": {}, "b.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    await page.keyboard.press("k");
+    const play = page.getByRole("button", { name: "Play", exact: true });
+    await expect(play).toBeVisible();
+    await drop(page);
+    await expect.poll(() => page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
+    await expect(play).toBeVisible();
+    const at = await position(page);
+    expect(at).toBeGreaterThan(299);
+    await page.waitForTimeout(1500);
+    expect(await position(page)).toBe(at);
+    // Pressed, it plays, and the one after it would too.
+    await play.click();
+    await expect.poll(() => position(page)).toBeGreaterThan(at + 0.5);
+  });
+
+  // A browser that can't decode the picture plays the sound and calls that playing.
+  test("a film with sound and no picture gives way to the next source", async ({ page, context }) => {
+    const core = await webVersion(context, { black: {}, "b.wav": {} });
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [source("b.wav")] : [source("black", "Long.Film.2160p.mp4")]);
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
+    expect(blamed(core).map((a) => a.args.sourceKey)).toEqual([`${FILMS}/black`]);
+    expect(core.asked.filter((a) => a.cmd === "source_report" && a.args.ok).map((a) => a.args.sourceKey)).not.toContain(`${FILMS}/black`);
   });
 
   // "No add-on has a source" would send the person to change add-ons that are only asleep.

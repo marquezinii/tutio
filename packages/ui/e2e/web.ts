@@ -81,9 +81,10 @@ export const series = (videos = [1, 2, 3].map((n) => ({ season: 1 as number | nu
   videos: videos.map((v) => ({ ...v, id: `tt5000:${v.season ?? 0}:${v.episode}`, title: `Part ${v.episode}` })),
 });
 
-/** A source as automatic mode gets it. */
-export const source = (file: string) => ({
-  stream: { url: `${FILMS}/${file}`, name: file, sources: [], subtitles: [], behaviorHints: { notWebReady: false } },
+/** A source as automatic mode gets it. Its name says that it is only sound: a film whose picture
+ * never comes is given up. */
+export const source = (file: string, filename = `${file}.wav`) => ({
+  stream: { url: `${FILMS}/${file}`, name: file, sources: [], subtitles: [], behaviorHints: { notWebReady: false, filename } },
   addonUrl: "https://addon.example/manifest.json",
   addonName: "Films",
   score: 1,
@@ -118,7 +119,7 @@ export async function webVersion(context: BrowserContext, films: Record<string, 
       board: [{ transportUrl: "https://addon.example/manifest.json", addonName: "Films", type: "movie", id: "top", name: "Popular" }],
       catalog: [{ id: MOVIE.id, type: MOVIE.type, name: MOVIE.name }],
       catalog_page: { items: [{ id: MOVIE.id, type: MOVIE.type, name: MOVIE.name }], sent: 1 },
-      auto_sources: ({ exclude }: { exclude: string[] }) => Object.keys(films).filter((f) => !exclude.includes(`${FILMS}/${f}`)).map(source),
+      auto_sources: ({ exclude }: { exclude: string[] }) => Object.keys(films).filter((f) => !exclude.includes(`${FILMS}/${f}`)).map((f) => source(f)),
       addons_list: [{ transportUrl: "https://addon.example/manifest.json", manifest: { id: "films", name: "Films", version: "1.0.0", resources: ["stream"], types: ["movie", "series"], catalogs: [], behaviorHints: {} }, enabled: true }],
       addons_answer: true,
       web_sound: { voiceDb: 0, restDb: 0, rest: null, surround: null },

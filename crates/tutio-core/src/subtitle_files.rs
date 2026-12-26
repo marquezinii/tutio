@@ -19,16 +19,28 @@ const ADDON_WAIT: Duration = Duration::from_secs(10);
 /// for good.
 pub const DOWNLOAD_WAIT: Duration = Duration::from_secs(20);
 
-/// Every subtitle add-on's subtitles for the video `video_id` of this `kind`, each under the
-/// name of the add-on it came from (shown in the player's menu). `file_name` helps add-ons that
-/// match by release. One that fails or takes too long is left out.
+/// How long after the first answers the add-ons that gave none are asked once more: the film was
+/// filling its buffer then, and may have left them no room on a slow connection.
+pub const ASK_AGAIN_AFTER: Duration = Duration::from_secs(10);
+
+/// What the subtitle add-ons said of a video.
+#[derive(Debug, Default)]
+pub struct Answers {
+    /// Each add-on's name (shown in the player's menu) and its subtitles.
+    pub given: Vec<(String, Vec<Subtitle>)>,
+    /// Those that failed or took too long, to be asked once more.
+    pub silent: Vec<Addon>,
+}
+
+/// Every subtitle add-on's subtitles for the video `video_id` of this `kind`. `file_name` helps
+/// add-ons that match by release.
 pub async fn from_addons(
     client: &AddonClient,
     addons: &[Addon],
     kind: &str,
     video_id: &str,
     file_name: Option<&str>,
-) -> Vec<(String, Vec<Subtitle>)> {
+) -> Answers {
     let asked: Vec<&Addon> = addons
         .iter()
         .filter(|a| a.supports(Resource::Subtitles, kind, video_id))
@@ -40,11 +52,17 @@ pub async fn from_addons(
             .map(|a| rt::timeout(ADDON_WAIT, client.subtitles(a, kind, video_id, &extra))),
     )
     .await;
-    answers
-        .into_iter()
-        .zip(asked)
-        .filter_map(|(r, a)| Some((a.manifest.name.clone(), r.ok()?.ok()?)))
-        .collect()
+    let mut all = Answers::default();
+    for (answer, addon) in answers.into_iter().zip(asked) {
+        match answer {
+            Ok(Ok(subtitles)) => all.given.push((addon.manifest.name.clone(), subtitles)),
+            _ => {
+                tracing::debug!(addon = %addon.manifest.id, "no subtitles answer");
+                all.silent.push(addon.clone());
+            }
+        }
+    }
+    all
 }
 
 /// The subtitle at `url`, with these request `headers`. `None` when the server fails, answers

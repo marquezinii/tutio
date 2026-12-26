@@ -5,7 +5,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlayerEvent, Stream } from "./types";
 import { webListen } from "./webEvents";
-import { playerWorker, webCommand, webPlay } from "./webPlayer";
+import { playerWorker, webCommand, webPlay, webStop } from "./webPlayer";
+
+/** What hls.js was told to start each playlist at. */
+const starts: unknown[] = [];
+vi.mock("hls.js", () => ({
+  default: class {
+    static Events = {};
+    static isSupported = () => true;
+    subtitleTracks = [];
+    constructor(config: { startPosition: number }) {
+      starts.push(config.startPosition);
+    }
+    on() {}
+    loadSource() {}
+    attachMedia() {}
+    destroy() {}
+  },
+}));
 
 const events: PlayerEvent[] = [];
 await webListen<PlayerEvent>("player", (e) => void events.push(e.payload));
@@ -74,6 +91,89 @@ describe("jumping in the browser's player", () => {
     await play({ resumeAt: 1200 });
     await play({ seekable: 0 });
     expect(values("seek-refused")).toEqual([]);
+  });
+});
+
+// A server that makes the film as it is watched gives a list with no end yet: left to itself, a
+// player opens that as it does a live channel, near the newest part (R-PLAY-16).
+describe("a playlist still being written", () => {
+  const list = (kind: string, resumeAt: number | null) => webPlay({ url: "https://films.example/a.m3u8", behaviorHints: {} } as Stream, resumeAt, kind, "tt1");
+  const own = (v: HTMLVideoElement, name: string, value: unknown) => Object.defineProperty(v, name, { value, writable: true, configurable: true });
+
+  it("is asked for its beginning through hls.js, and a channel for what is on now", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("");
+    starts.length = 0;
+    await list("movie", 0);
+    await list("movie", 300);
+    await list("tv", null);
+    expect(starts).toEqual([0, 300, -1]);
+  });
+
+  it("goes to its beginning in the browser's own HLS, and a channel stays where it opened", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+    const opened = async (kind: string, resumeAt: number | null, duration: number) => {
+      await list(kind, resumeAt);
+      const v = document.querySelector("video")!;
+      own(v, "duration", duration);
+      own(v, "seekable", { length: 1, start: () => 2, end: () => 90 });
+      own(v, "currentTime", 72);
+      v.dispatchEvent(new Event("loadedmetadata"));
+      return v.currentTime;
+    };
+    expect(await opened("movie", 0, Infinity)).toBe(2);
+    expect(await opened("tv", null, Infinity)).toBe(72);
+    expect(await opened("movie", 0, 90)).toBe(72);
+  });
+});
+
+// A `<video>` plays the sound of a film whose picture it can't decode, and says nothing of it.
+describe("sound without a picture", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => {
+    webStop();
+    vi.useRealTimers();
+  });
+
+  /** Opens `address`, whose picture is `width` pixels wide by the time it plays. */
+  async function sounds(address: string, kind = "movie", width = 0) {
+    await webPlay({ url: `https://films.example/${address}`, behaviorHints: {} } as Stream, 0, kind, "tt1");
+    const v = document.querySelector("video")!;
+    Object.defineProperty(v, "videoWidth", { value: width, writable: true, configurable: true });
+    events.length = 0;
+    for (const e of ["loadedmetadata", "playing", "timeupdate"]) v.dispatchEvent(new Event(e));
+    return v;
+  }
+  const told = () => events.filter((e) => e.type !== "property").map((e) => e.type);
+
+  it("is a source that fails, told once the picture had its time to come", async () => {
+    const v = await sounds("a.mp4");
+    expect(told()).toEqual(["fileLoaded"]);
+    // A position that moves would count as a picture.
+    expect(values("time-pos")).toEqual([]);
+    vi.advanceTimersByTime(2000);
+    expect(told()).toEqual(["fileLoaded", "endFile"]);
+    expect(v.getAttribute("src")).toBeNull();
+  });
+
+  it("isn't when the size comes a moment later, as in Safari", async () => {
+    const v = await sounds("a.mp4");
+    vi.advanceTimersByTime(300);
+    Object.defineProperty(v, "videoWidth", { value: 1920 });
+    v.dispatchEvent(new Event("resize"));
+    expect(told()).toEqual(["fileLoaded", "playbackRestart"]);
+    vi.advanceTimersByTime(5000);
+    v.dispatchEvent(new Event("timeupdate"));
+    expect(told()).toEqual(["fileLoaded", "playbackRestart"]);
+    expect(values("time-pos")).toHaveLength(1);
+  });
+
+  it("is what a podcast, a radio or a file of sound has", async () => {
+    for (const [address, kind] of [["a.mp3?key=1", "series"], ["a.mp4", "channel"], ["a.mp4", "podcast"]]) {
+      await sounds(address, kind);
+      expect(told()).toEqual(["fileLoaded", "playbackRestart"]);
+    }
+    await sounds("a.mp4", "movie", 1920);
+    expect(told()).toEqual(["fileLoaded", "playbackRestart"]);
   });
 });
 

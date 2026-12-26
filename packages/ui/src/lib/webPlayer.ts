@@ -67,8 +67,15 @@ const atBottom = new WeakSet<VTTCue>();
 let startingVolumeSet = false;
 let atEnd = false;
 let shownPicture = false;
-/** Where this title was asked to start (0: its beginning). */
-let startAt = 0;
+/** Where this title was asked to start (0: its beginning). Null: wherever the browser would, which
+ * for a live stream is what is on now. */
+let startAt: number | null = null;
+/** A film or an episode: sound alone is a picture this browser can't decode, not what plays. */
+let needsPicture = false;
+/** It plays with no picture so far: until one comes, or `BLIND_MS` is over, the page isn't told. */
+let blind: ReturnType<typeof setTimeout> | undefined;
+/** Safari may know the picture's size only a moment after its own HLS plays. */
+const BLIND_MS = 1500;
 
 // ---- sound modes ------------------------------------------------------------------------
 let mode: SoundMode = "original";
@@ -149,9 +156,10 @@ async function setMode(to: SoundMode) {
   }
 }
 
-/** Loads the film by `how`, from `at` seconds. */
-async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
+/** Loads the film by `how`, from `at` seconds (null: see `startAt`). */
+async function load(v: HTMLVideoElement, how: Way, at: number | null, mine: number) {
   way = how;
+  stopLooking();
   hls?.destroy();
   hls = null;
   // The playlist's own subtitles went with it.
@@ -167,7 +175,8 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
   if (mine !== generation) throw "cancelled";
   if (!Hls.isSupported()) throw "no_playable_source";
   // No worker: the page's CSP allows workers from this host only, not from blob: addresses.
-  const h = new Hls({ enableWorker: false, startPosition: at || -1 });
+  // A start it isn't told it chooses, and in a list still being written that is near the end.
+  const h = new Hls({ enableWorker: false, startPosition: at ?? -1 });
   h.on(Hls.Events.ERROR, (_e, data) => {
     if (mine !== generation || hls !== h) return;
     // A piece that can't be had is asked for again for half a minute, longer than the page waits
@@ -188,10 +197,13 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
   hls = h;
 }
 
+/** Where what plays goes on from when it is loaded again: a live stream, from what is on now. A film
+ * whose list is still being written has no end either, and does have a place. */
+const placeIn = (v: HTMLVideoElement) => (startAt === null && !Number.isFinite(v.duration) ? null : v.currentTime);
+
 /** The same film another way, at the same moment. For the page nothing was loaded anew. */
 async function swap(v: HTMLVideoElement, to: Way, mine: number) {
-  // A live stream goes on from its edge.
-  const at = Number.isFinite(v.duration) ? v.currentTime : 0;
+  const at = placeIn(v);
   const [paused, speed] = [v.paused, v.playbackRate];
   swapping = true;
   // An error alone doesn't end the wait: `broke` may be loading the film the plain way, and
@@ -234,7 +246,7 @@ function broke(old: HTMLVideoElement, error: string) {
     emit({ type: "endFile", reason: "error", error });
     return;
   }
-  const at = shownPicture ? old.currentTime : startAt;
+  const at = shownPicture ? placeIn(old) : startAt;
   const [paused, speed] = [shownPicture && old.paused, old.playbackRate];
   const mine = generation;
   offerSound(null);
@@ -324,6 +336,8 @@ function element(): HTMLVideoElement {
   const mine = () => !swapping && v.dataset.generation === String(generation);
   v.addEventListener("loadedmetadata", () => {
     if (!mine()) return;
+    // The browser's own HLS opens a list still being written near its end too.
+    if (startAt === 0 && !shownPicture && playlist && way !== "hls" && !Number.isFinite(v.duration) && v.seekable.length) v.currentTime = v.seekable.start(0);
     emit({ type: "fileLoaded" });
     prop("duration", Number.isFinite(v.duration) ? v.duration : 0);
     prop("track-list", trackList());
@@ -336,7 +350,7 @@ function element(): HTMLVideoElement {
   });
   v.addEventListener("durationchange", () => mine() && Number.isFinite(v.duration) && prop("duration", v.duration));
   v.addEventListener("timeupdate", () => {
-    if (!mine()) return;
+    if (!mine() || blind) return;
     prop("time-pos", v.currentTime);
     prop("demuxer-cache-time", bufferedEnd(v));
   });
@@ -344,11 +358,10 @@ function element(): HTMLVideoElement {
   v.addEventListener("playing", () => {
     if (!mine()) return;
     prop("paused-for-cache", false);
-    if (!shownPicture) probeSound(v);
-    // The first picture, and every restart after a seek (mpv's playback-restart).
-    shownPicture = true;
-    emit({ type: "playbackRestart" });
+    if (shownPicture || !needsPicture || v.videoWidth) playing(v);
+    else blind ??= setTimeout(() => (v.videoWidth ? playing(v) : noPicture(v)), BLIND_MS);
   });
+  v.addEventListener("resize", () => mine() && blind && v.videoWidth && playing(v));
   v.addEventListener("seeked", () => mine() && shownPicture && emit({ type: "playbackRestart" }));
   v.addEventListener("waiting", () => mine() && prop("paused-for-cache", true));
   v.addEventListener("pause", () => mine() && !v.ended && prop("pause", true));
@@ -400,6 +413,31 @@ function element(): HTMLVideoElement {
   document.body.prepend(v);
   video = v;
   return v;
+}
+
+/** The first picture, and every restart after a seek (mpv's playback-restart). */
+function playing(v: HTMLVideoElement) {
+  stopLooking();
+  if (!shownPicture) probeSound(v);
+  shownPicture = true;
+  emit({ type: "playbackRestart" });
+}
+
+/** A `<video>` plays the sound of a film whose picture it can't decode and says nothing of it. No
+ * other way to load the same file would show it: the page goes to the next source (R-PLAY-12). */
+function noPicture(v: HTMLVideoElement) {
+  unload(v);
+  emit({ type: "endFile", reason: "error", error: "this browser can't decode the picture" });
+}
+
+function stopLooking() {
+  clearTimeout(blind);
+  blind = undefined;
+}
+
+/** Whether `stream` is sound and nothing else (some podcast add-ons call their shows series). */
+function soundOnly(stream: Stream): boolean {
+  return [stream.url, stream.behaviorHints.filename].some((name) => /\.(mp3|m4a|m4b|aac|ogg|oga|opus|flac|wav|weba)(\?|#|$)/i.test(name ?? ""));
 }
 
 /** Once a film plays in the original mode: whether the modes could be offered for it. Asked only
@@ -502,6 +540,7 @@ function unload(v: HTMLVideoElement) {
   subDelay = 0;
   atEnd = false;
   shownPicture = false;
+  stopLooking();
   swapping = false;
   v.removeAttribute("src");
   v.load();
@@ -542,7 +581,8 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
   failed.clear();
   v.dataset.generation = String(mine);
   offerSound(null);
-  startAt = resumeAt ?? 0;
+  startAt = resumeAt;
+  needsPicture = ["movie", "series", "anime"].includes(kind ?? "") && !soundOnly(stream);
   const p = await prefs();
   if (mine !== generation) throw "cancelled";
   styleCues(p);

@@ -362,12 +362,19 @@ impl Player {
         command_inner(&self.inner, args)
     }
 
-    /// Start playing `url`, optionally resuming at `start_secs`.
+    /// Start playing `url` at `start_secs` (0: its beginning). `None` leaves it to the stream: a
+    /// live one opens at what is on now.
     pub fn load(&self, url: &str, start_secs: Option<f64>) -> Result<()> {
-        match start_secs.filter(|s| s.is_finite() && *s > 1.0) {
+        match start_secs.filter(|s| s.is_finite()) {
             Some(start) => {
-                let opt = format!("start={start:.3}");
-                self.command(&["loadfile", url, "replace", "0", &opt])?;
+                // ffmpeg opens an HLS list with no end yet near its newest part, also when it is a
+                // film being written as it is watched. Added to the player's own option, so
+                // `PLAYLIST_PROTOCOLS` holds.
+                let mut opts = "demuxer-lavf-o-append=live_start_index=0".to_owned();
+                if start > 1.0 {
+                    opts.push_str(&format!(",start={start:.3}"));
+                }
+                self.command(&["loadfile", url, "replace", "0", &opts])?;
             }
             None => self.command(&["loadfile", url, "replace"])?,
         }
