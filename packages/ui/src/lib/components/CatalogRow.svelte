@@ -114,7 +114,7 @@
 
 <div class="slot" class:mounted class:ranked class:wide class:flat bind:this={sentinel}>
   {#if mounted && !(items && items.length === 0)}
-    <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined} place={items ? asked : undefined} {places}>
+    <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined} {ranked} place={items ? asked : undefined} {places}>
       {#if items}
         {#each items as meta, i (meta.id)}
           {#if ranked}<RankCard {meta} rank={i + 1} />{:else}<PosterCard {meta} />{/if}
@@ -141,7 +141,7 @@
      see Shelf, PosterCard and RankCard), so the page keeps its length when it does. */
   .slot:not(.mounted) {
     height: calc(var(--poster-w) * 1.5 + 89px);
-    margin-bottom: 40px;
+    margin-bottom: var(--row-gap);
   }
   .slot.ranked {
     --shelf-h: calc(var(--poster-w) * 1.5 + 59px);
@@ -178,11 +178,12 @@
   .wide .ph .skeleton {
     aspect-ratio: 16 / 9;
   }
+  /* A name's line and the space over it (PosterCard), drawn thinner. */
   .ph span {
     display: block;
-    height: 12px;
+    height: 10px;
     width: 70%;
-    margin-top: 12px;
+    margin: 14.5px 0 5px;
     border-radius: 6px;
     background: var(--ink-2);
   }

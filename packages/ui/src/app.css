@@ -18,6 +18,8 @@
   --topbar-h: 60px;
   --gutter: clamp(28px, 4vw, 64px);
   --poster-w: clamp(140px, 11vw, 186px);
+  /* Under each row of titles. */
+  --row-gap: 40px;
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Ubuntu, sans-serif;
   --font-display: "Outfit Variable", var(--font-ui);
@@ -43,7 +45,9 @@ html.mobile {
   --topbar-h: calc(54px + var(--safe-top));
   --bottomnav-h: calc(62px + var(--safe-bottom));
   --gutter: 16px;
-  --poster-w: 116px;
+  /* The medium size of ui.svelte.ts, which sets the person's. */
+  --poster-w: clamp(92px, calc((min(100vw, 100vh) - 52px) / 3.35), 132px);
+  --row-gap: 26px;
   -webkit-tap-highlight-color: transparent;
 }
 html.mobile body {

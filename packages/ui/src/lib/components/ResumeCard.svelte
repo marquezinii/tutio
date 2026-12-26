@@ -164,6 +164,10 @@
     display: block;
     outline: none;
   }
+  /* Wide enough for most names, and for a part of the next one to show. */
+  :global(html.mobile) .card {
+    width: calc(var(--poster-w) * 2.05);
+  }
   .art {
     position: relative;
     aspect-ratio: 16 / 9;
