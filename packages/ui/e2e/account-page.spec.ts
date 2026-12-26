@@ -406,7 +406,7 @@ test("a profile is made, renamed and deleted here", async ({ page }) => {
 
   await page.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Name").fill("Beatriz");
-  await page.getByRole("radio", { name: "Picture 7", exact: true }).check({ force: true });
+  await page.getByRole("radio", { name: "Avatar 7", exact: true }).check({ force: true });
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(heading(page)).toHaveText("Beatriz");
   expect(bia).toMatchObject({ name: "Beatriz", avatar: "a07" });
