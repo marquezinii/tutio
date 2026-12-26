@@ -192,6 +192,8 @@ test("the library tells what is left to watch from what was seen", async ({ page
   await open(page, "tt1000,tt2000:1:1,tt2000:1:2");
   for (const n of [1, 2]) {
     await row(page, "Top 10 movies").getByRole("link", { name: `Number ${n}: Film ${n}` }).click();
+    // Home's highlight has a Library button too.
+    await expect(page.getByRole("button", { name: "Lists", exact: true })).toBeVisible();
     const save = page.getByRole("button", { name: "Library", exact: true });
     if ((await save.getAttribute("aria-pressed")) !== "true") await save.click();
     await page.goBack();
@@ -223,6 +225,7 @@ test("the library tells what is left to watch from what was seen", async ({ page
 test("a title taken out of the history isn't seen in the library any more", async ({ page }) => {
   await open(page, "");
   await row(page, "Top 10 movies").getByRole("link", { name: "Number 1: Film 1" }).click();
+  await expect(page.getByRole("button", { name: "Lists", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Library", exact: true }).click();
   await page.getByRole("button", { name: "Mark as seen" }).click();
   await page.goBack();
