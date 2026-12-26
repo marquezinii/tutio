@@ -893,7 +893,7 @@
             </button>
           {/if}
           </div>
-          <!-- Desktop: round buttons in the same line, their names over them under the mouse or
+          <!-- Desktop: round buttons in the same line, their names under them with the mouse or
                the keyboard. Phone: icon-over-label tiles. -->
           <div class="more-acts">
             <button
@@ -1395,7 +1395,7 @@
     background: rgba(245, 245, 245, 0.22);
     box-shadow: inset 0 0 0 1px rgba(245, 245, 245, 0.45);
   }
-  /* With a mouse, what isn't "Watch" is a round button; its name shows over it. */
+  /* With a mouse, what isn't "Watch" is a round button; its name shows under it. */
   @media (hover: hover) {
     .actions.compact :global(.tip) {
       position: relative;
@@ -1404,7 +1404,8 @@
     }
     .actions.compact :global(.tip > span) {
       position: absolute;
-      bottom: calc(100% + 10px);
+      /* Under it: over it are the words the button is about. */
+      top: calc(100% + 6px);
       left: 50%;
       z-index: 5;
       padding: 5px 10px;
@@ -1414,7 +1415,7 @@
       font-size: 12.5px;
       font-weight: 600;
       opacity: 0;
-      transform: translate(-50%, 4px);
+      transform: translate(-50%, -4px);
       transition:
         opacity var(--t-fast),
         transform var(--t-fast) var(--ease-out);
@@ -1454,6 +1455,10 @@
     margin-top: 24px;
     width: max-content;
     max-width: min(920px, 100vw - 2 * var(--gutter));
+  }
+  /* Clear of those names. */
+  .actions.compact + .cast-row {
+    margin-top: 32px;
   }
   .cast-row .credits,
   .cast-row + .credits {
@@ -2001,6 +2006,12 @@
     -webkit-line-clamp: 3;
     line-clamp: 3;
     -webkit-box-orient: vertical;
+  }
+  /* Narrow, a wrapped name would push out the size and the languages. */
+  .series .s-info,
+  :global(html.mobile) .s-info {
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
   }
   .stream-ph {
     height: 58px;
