@@ -293,6 +293,43 @@ const film = (page: Page) => page.evaluate(() => (window as unknown as Mock).tut
 const filmWaits = (page: Page, on = true) => page.evaluate((on) => (window as unknown as Mock).tutioMock.wait(on), on);
 const tracksAgain = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.tracks());
 
+/** Just into the credits of the mock's film (from 40:00; its scene is at 41:10), the controls gone again. */
+async function filmsCredits(page: Page) {
+  await playMock(page);
+  await page.keyboard.press("9");
+  for (const key of ["Shift+ArrowRight", "Shift+ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
+  await page.clock.runFor(4000);
+  const { time } = await film(page);
+  expect(time).toBeGreaterThanOrEqual(2400);
+  expect(time).toBeLessThan(2406);
+}
+const toScene = (page: Page) => page.getByRole("button", { name: /There's a scene after the credits/ });
+
+test("the way out of the credits is said as they start, and leaves them alone after that", async ({ page }) => {
+  await filmsCredits(page);
+  await expect(toScene(page)).toBeVisible();
+  await page.clock.runFor(10_000);
+  await expect(toScene(page)).toHaveCount(0);
+  // It is back with the controls, and gone with them.
+  await page.mouse.move(300, 300);
+  await expect(toScene(page)).toBeVisible();
+  await page.clock.runFor(4000);
+  await expect(toScene(page)).toHaveCount(0);
+  // S works without the button.
+  await page.keyboard.press("s");
+  expect((await film(page)).time).toBeGreaterThanOrEqual(2470);
+});
+
+test("controls that come up while the film waits for data don't end up under the button", async ({ page }) => {
+  await filmsCredits(page);
+  await filmWaits(page);
+  const edges = async () => {
+    const [button, bar] = [await toScene(page).boundingBox(), await page.getByRole("slider", { name: "Position" }).boundingBox()];
+    return bar!.y - (button!.y + button!.height);
+  };
+  await expect.poll(edges).toBeGreaterThan(0);
+});
+
 test("a source that stops sending gives way after 30 seconds, at the same moment of the film", async ({ page }) => {
   await playMock(page);
   await filmWaits(page);
@@ -364,6 +401,25 @@ test("going back from the Up next card plays the film on", async ({ page }) => {
   await expect(pause).toBeVisible();
   const at = (await film(page)).time;
   await expect.poll(async () => (await film(page)).time).toBeGreaterThan(at);
+});
+
+test("credits somebody chose to watch go on without the card on another source too", async ({ page }) => {
+  await openHome(page, { episodes: true });
+  await page.locator('a.card[href="/detail/series/tt2005"]').first().click();
+  await page.getByRole("button", { name: /^Watch/ }).first().click();
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  await expect(pause).toBeVisible();
+  await page.keyboard.press("9");
+  for (const key of ["Shift+ArrowRight", "Shift+ArrowRight", "ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
+  const card = page.getByRole("region", { name: "Next episode" });
+  await card.getByRole("button", { name: "Watch the credits" }).click();
+  await expect(card).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as Mock).tutioMock.fail());
+  await expect.poll(async () => (await film(page)).starts.length).toBe(2);
+  // Its parts are known, and the film is in the credits again.
+  await expect(page.locator('[data-part="credits"]')).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Skip credits" })).toBeVisible();
+  await expect(card).toHaveCount(0);
 });
 
 // Off screen, the Android player opens a source paused and says nothing of it: a deadline

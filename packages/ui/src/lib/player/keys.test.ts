@@ -51,6 +51,14 @@ describe("player keys", () => {
     expect(playerKeyAction(key("z", { ctrlKey: true }), ctx)).toBeNull();
   });
 
+  it("esc_closes_the_next_episodes_card_before_anything_else", () => {
+    expect(playerKeyAction(key("Escape"), { ...ctx, cardOpen: true })).toEqual({ kind: "closeCard" });
+    expect(playerKeyAction(key("Escape"), { ...ctx, cardOpen: true, fullscreen: true })).toEqual({ kind: "closeCard" });
+    // A menu open over it goes first.
+    expect(playerKeyAction(key("Escape"), { ...ctx, cardOpen: true, menuOpen: true })).toEqual({ kind: "closeMenu" });
+    expect(playerKeyAction(key("Escape"), ctx)).toEqual({ kind: "back" });
+  });
+
   it("s_skips_the_part_playing", () => {
     expect(playerKeyAction(key("s"), ctx)).toEqual({ kind: "skip" });
     expect(playerKeyAction(key("S", { shiftKey: true }), ctx)).toEqual({ kind: "skip" });

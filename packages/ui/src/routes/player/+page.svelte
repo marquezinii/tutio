@@ -27,6 +27,7 @@
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { autoSkipper } from "#lib/player/autoSkip.ts";
   import { countdown } from "#lib/player/countdown.ts";
+  import { creditsAt, offerNext, sceneAfter, skipTarget, staysOver } from "#lib/player/credits.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { StallWatch } from "#lib/player/stall.ts";
@@ -44,7 +45,7 @@
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, queuePlayback, takePlayback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
-  import type { Candidate, Chapter, PlayerEvent, Progress, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
+  import type { Candidate, Chapter, PlayerEvent, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
 
   interface Track {
     id: number;
@@ -139,7 +140,8 @@
   let swallowClick = false;
   function onPointerDown(e: PointerEvent) {
     const target = e.target as Element | null;
-    held = !!target?.closest?.(".top, .bottom, .transport, .up-next");
+    // Not the card over the credits: the controls coming up would push it from under the finger.
+    held = !!target?.closest?.(".top, .bottom, .transport, .up-next:not(.in-credits)");
     if (held) poke();
     swallowClick = false;
     if (!menu || target?.closest?.(".menu-wrap")) return;
@@ -192,12 +194,13 @@
   let pip = $state(engine.pip);
   let pipAvailable = $state(engine.pipAvailable);
   // "Skip intro / recap / credits" (crates/tutio-core/src/skip.rs): the file's chapters (mpv's
-  // chapter-list; Media3 reads none, so Android has only AniSkip's times for anime) and the
-  // parts they and AniSkip give, for the source playing.
-  let chapters: Chapter[] = [];
-  let segments = $state<SkipSegment[]>([]);
+  // chapter-list; Media3 reads none, so Android has only the community's times) and the parts
+  // they, AniSkip and IntroDB give, for the source playing.
+  let chapters = $state.raw<Chapter[]>([]);
+  let segments = $state.raw<SkipSegment[]>([]);
   // What was last asked for this source (its attempt and how many chapters it had then).
   let segmentsAsked = "";
+  let segmentsTimer: ReturnType<typeof setTimeout> | undefined;
   // The episode after this one (series only), for the "Next episode" button and Shift+N.
   let following = $state<Video | null>(null);
   // The same one as the add-on lists it, announced or not: what "Continue watching" gets.
@@ -213,12 +216,16 @@
   let savedPlace: SavedPlace | null = null;
   // Preferences from Settings → Playback.
   let step = $state(10);
-  let autoNext = true;
+  let autoNext = $state(true);
   let autoSkip = false;
   const skipper = autoSkipper();
   // "Up next" card at the end of an episode: counts down, then plays the next one.
   let upNext = $state<{ video: Video; secs: number } | null>(null);
   let callOffUpNext = () => {};
+  // "Watch the credits": the next episode isn't offered over them again, whatever source they go on from.
+  let creditsChosen = $state(false);
+  // The next episode's picture didn't load: its card goes without, instead of with a broken one.
+  let thumbFailed = $state(false);
 
   // ---- source attempts ------------------------------------------------------------
   // Automatic mode: links are tried best-first; one that errors or shows no picture in time
@@ -661,17 +668,21 @@
    */
   function prefetchNext() {
     if (prefetched || !fallback || !following || !request || !gotPicture || duration <= 0) return;
-    // Five minutes before the end (gathered links stay usable ten), past the episode's middle.
-    if (duration - time > 300 || time / duration < 0.5) return;
+    // Five minutes before the end (gathered links stay usable ten), or just before credits longer
+    // than that, which offer it as they start; always past the episode's middle.
+    const credits = segments.find((s) => s.kind === "credits")?.start ?? duration;
+    if (time < Math.min(duration - 300, credits - 60) || time / duration < 0.5) return;
     prefetched = true;
     api.prefetchSources(request.meta.type, following.id).catch(() => {});
   }
 
   // The next episode was already queued for the credits the film is in now.
   let queuedAtCredits = false;
-  // Which one these credits have in the queue: put there again as this page is left, a film paused
-  // in them would bring it back over what another device watched since.
+  // Which one these credits have in the queue, or on its way there: put there again as this page is
+  // left, a film paused in them would bring it back over what another device watched since.
   let queuedNext: string | null = null;
+  // One at a time, in the order they were asked for: the title's latest is the last one saved.
+  let queueing = Promise.resolve();
 
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
   // `doing` tells Trakt and SIMKL, when the profile connected them, what the player is
@@ -825,13 +836,13 @@
               if (isPlaceholder(e.value)) failed(t("player.placeholder"), { clip: true });
               else {
                 settleCredit();
-                askSegments();
+                askSegmentsSoon();
               }
             }
             break;
           case "chapter-list":
             chapters = Array.isArray(e.value) ? (e.value as Chapter[]) : [];
-            askSegments();
+            askSegmentsSoon();
             break;
           case "demuxer-cache-time":
             buffered = typeof e.value === "number" ? e.value : 0;
@@ -925,11 +936,20 @@
   async function queueNext(known?: Video | null) {
     if (owner !== viewer() || !request?.video || duration <= 0 || time / duration < FINISHED) return;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
-    if (!next || !request || owner !== viewer() || next.id === queuedNext) return;
-    const queue = (row: Progress) => {
-      queuedNext = next.id;
-      return api.saveProgress(row, null, ownerUid).catch(() => void (queuedNext = null));
-    };
+    if (!next || !request || owner !== viewer()) return;
+    // Leaving in the credits asks twice, a moment apart: whoever waits, waits for the first.
+    if (next.id === queuedNext) return queueing;
+    queuedNext = next.id;
+    queueing = queueing
+      .then(() => putInQueue(next))
+      .catch(() => {
+        if (queuedNext === next.id) queuedNext = null;
+      });
+    return queueing;
+  }
+
+  async function putInQueue(next: Video) {
+    if (!request) return;
     const started = await api.progress(next.id).catch(() => null);
     if (owner !== viewer()) return;
     if (started && started.positionSecs > 0) {
@@ -937,10 +957,10 @@
       // again as the title's latest, or the one that just finished would drop the series. Already
       // finished: it doesn't come back.
       const finished = started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
-      if (!finished) await queue(started);
+      if (!finished) await api.saveProgress(started, null, ownerUid);
       return;
     }
-    await queue(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }));
+    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }), null, ownerUid);
   }
 
   /** The title finished: offer the next episode, or leave. */
@@ -1048,9 +1068,21 @@
   async function skipToNext() {
     if (!following || exiting) return;
     const next = following;
+    endInCredits();
     await saveProgress(true, "stopped");
     await queueNext(next);
     playNext(next);
+  }
+
+  /**
+   * Leaving for another episode where the credits are known: this one is over in them, even at
+   * 85%, and is saved as its end, like the real one. The film goes on for a moment, and its own
+   * position must not undo that.
+   */
+  function endInCredits() {
+    if (!creditsAt(segments, time, duration)) return;
+    attemptLive = false;
+    time = duration;
   }
 
   /**
@@ -1061,6 +1093,7 @@
   async function pickEpisode(v: Video) {
     menu = null;
     if (!request || exiting || v.id === request.videoId) return;
+    endInCredits();
     await saveProgress(true, "stopped");
     await queueNext(v);
     playNext(v);
@@ -1116,25 +1149,48 @@
     if (say) flash(sub ? "subtitles" : "volume", t(sub ? "player.delaySubsValue" : "player.delayAudioValue", { value: formatDelay(v, locale()) }));
   }
 
+  /** The chapters come with the length or a moment after it: one question for both. */
+  function askSegmentsSoon() {
+    clearTimeout(segmentsTimer);
+    segmentsTimer = setTimeout(askSegments, 300);
+  }
+
   /**
    * The parts of this source to offer skipping, once its length is known; again when its
-   * chapters arrive after that. An answer for an earlier source is dropped.
+   * chapters arrive after that. An answer for an earlier source, or without its chapters, is dropped.
    */
   async function askSegments() {
-    if (!request || duration <= 0 || LIVE_TYPES.has(request.meta.type) || isPlaceholder(duration)) return;
+    if (exiting || !request || duration <= 0 || LIVE_TYPES.has(request.meta.type) || isPlaceholder(duration)) return;
     const ask = `${attempt}|${chapters.length}`;
     if (ask === segmentsAsked) return;
     segmentsAsked = ask;
-    const mine = attempt;
-    const list = await api.skipSegments(request.meta.type, request.videoId, chapters, duration).catch(() => []);
-    if (mine === attempt && !exiting) segments = list;
+    const { type } = request.meta;
+    const parts = (videoId: string) => api.skipSegments(type, videoId, chapters, duration).catch(() => []);
+    const all = parts(request.videoId);
+    const show = (list: SkipSegment[]) => {
+      if (ask === segmentsAsked && !exiting) segments = list;
+    };
+    // The chapters alone (no title is named, nobody is asked) don't wait for the community's answer.
+    if (chapters.length) show(await parts(""));
+    show(await all);
   }
 
-  // The part playing now, while its button is worth showing: not in its last second, not over
-  // the "Up next" card (which wins at the end), the picture, a menu's choices or the small window.
+  // What is offered over the picture: not over the "Up next" card (which wins at the end), a
+  // menu's choices or the small window.
+  const mayOffer = $derived(controls && !upNext && !pip);
+  // The part playing now, while its button is worth showing: not in its last second.
   const skippable = $derived(
-    controls && !upNext && !pip ? (segments.find((s) => time >= s.start && time < s.end - 1) ?? null) : null,
+    mayOffer ? (segments.find((s) => s.kind !== "scene" && time >= s.start && time < s.end - 1) ?? null) : null,
   );
+  // In the credits (R-PLAY-18): the next episode, with no countdown, and a scene after them.
+  const credits = $derived(mayOffer ? creditsAt(segments, time, duration) : null);
+  const scene = $derived(credits && sceneAfter(segments, credits));
+  const toScene = $derived(!!skippable && skipTarget(segments, skippable).scene);
+  const nextInCredits = $derived(
+    credits && offerNext({ segments, time, duration, following, autoNext, dismissed: creditsChosen }) ? following : null,
+  );
+  // The controls are over the film, waiting for data too: what is offered sits above them.
+  const barUp = $derived(showUi || status !== "playing" || !!upNext);
   const SKIP_LABEL = { intro: "player.skipIntro", recap: "player.skipRecap", credits: "player.skipCredits" } as const;
 
   // Openings and recaps go by themselves for whoever asked for it in Settings.
@@ -1145,11 +1201,12 @@
     if (part) untrack(() => command("seek", part.end, "absolute"));
   });
 
-  /** To the end of the part playing. Credits that run to the end reach it, as watching would. */
+  /** To the end of the part playing, or the scene after the credits. Credits that run to the end
+   * reach it, as watching would. */
   function skipSegment() {
     const s = skippable;
     if (!s) return;
-    command("seek", s.end, "absolute");
+    command("seek", skipTarget(segments, s).to, "absolute");
     poke();
   }
 
@@ -1380,6 +1437,7 @@
       step,
       duration,
       menuOpen: !!menu,
+      cardOpen: !!nextInCredits,
       fullscreen,
       onButton: e.target instanceof HTMLButtonElement,
     });
@@ -1426,6 +1484,9 @@
       case "closeMenu":
         stepBack();
         break;
+      case "closeCard":
+        creditsChosen = true;
+        break;
       case "back":
         exit();
         break;
@@ -1462,13 +1523,18 @@
       addEventListener("pagehide", closing);
       addEventListener("pagehide", lastMoment);
     }
-    // Android's Back button, like Esc: an open menu goes first (a step at a time), the "up next" card goes away
-    // (the film stays), and only then is the player left. While this listens, the app no
-    // longer goes back by itself, so it must be removed when the page goes.
+    // Android's Back button, like Esc: an open menu goes first (a step at a time), the "up next"
+    // card goes away, at the end or over the credits (the film stays), and only then is the
+    // player left. While this listens, the app no longer goes back by itself, so it must be
+    // removed when the page goes.
     const unback = inTauri && isAndroid
       ? onBackButtonPress(() => {
           if (menu) stepBack();
-          else if (upNext) resumeAfterEnd();
+          else if (upNext) {
+            resumeAfterEnd();
+            // Nor does the one over the credits take its place.
+            creditsChosen = true;
+          } else if (nextInCredits) creditsChosen = true;
           else exit();
         }).catch(() => null)
       : Promise.resolve(null);
@@ -1561,6 +1627,7 @@
       clearTimeout(hideTimer);
       clearTimeout(tapTimer);
       clearTimeout(hintTimer);
+      clearTimeout(segmentsTimer);
       if (isAndroid) api.playerSet("brightness", -1).catch(() => {});
       // The engine outlives the page: a title started from a menu must not inherit 1.5×.
       if (speed !== 1) api.playerSet("speed", 1).catch(() => {});
@@ -1617,7 +1684,7 @@
     <div class="gestures" onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (drag = null)}></div>
   {/if}
   {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={20} /><span>{hint.text}</span></div>{/if}
-  <div class="ui" class:visible={showUi || status !== "playing" || upNext}>
+  <div class="ui" class:visible={barUp}>
     {#if !fullscreen && !touchPlayer}<TitleBar bare />{/if}
 
     <div class="top">
@@ -1703,12 +1770,12 @@
 
     {#if upNext}
       <div class="up-next" role="dialog" aria-label={t("player.upNext")}>
-        {#if upNext.video.thumbnail}<img class="up-thumb" src={upNext.video.thumbnail} alt="" />{/if}
+        {#if upNext.video.thumbnail && !thumbFailed}<img class="up-thumb" src={upNext.video.thumbnail} alt="" onerror={() => (thumbFailed = true)} />{/if}
         <div class="up-text">
           <small>{t("player.upNextIn", { n: upNext.secs })}</small>
           <b>
             <span class="code">{epCode(upNext.video)}</span>
-            {#if upNext.video.title}{upNext.video.title}{/if}
+            {#if upNext.video.title}<span class="ep-title">{upNext.video.title}</span>{/if}
           </b>
           <div class="up-actions">
             <button class="btn primary small countdown" style:--left={upNext.secs / 8} onclick={() => upNext && playNext(upNext.video)}>
@@ -1722,7 +1789,7 @@
 
     {#if controls}
       <div class="bottom">
-        <Seekbar {time} {duration} {buffered} onseek={(s) => command("seek", s, "absolute")} />
+        <Seekbar {time} {duration} {buffered} parts={segments} {chapters} onseek={(s) => command("seek", s, "absolute")} />
         <div class="bar">
           {#if !touchPlayer}
             <button class="ctl play" onclick={togglePause} aria-label={paused ? t("player.play") : t("player.pause")} data-tip={paused ? t("player.play") : t("player.pause")}>
@@ -1862,11 +1929,43 @@
        they show (and not over the cast's panel or the audio's and speed's menus, whose buttons
        it would cover).
        Outside `.ui`, which fades and, on phones, lets taps through. -->
-  {#if skippable && menu !== "cast" && menu !== "tracks" && menu !== "speed"}
-    <button class="skip" class:raised={showUi} onclick={skipSegment} aria-keyshortcuts="S">
-      {t(SKIP_LABEL[skippable.kind])}<Icon name="next" size={18} />
+  {#if nextInCredits}
+    {#if !menu}
+      <section class="up-next in-credits" class:raised={barUp} class:bare={!nextInCredits.thumbnail || thumbFailed} aria-label={t("player.upNext")}>
+        {#if nextInCredits.thumbnail && !thumbFailed}<img class="up-thumb" src={nextInCredits.thumbnail} alt="" onerror={() => (thumbFailed = true)} />{/if}
+        <div class="up-text">
+          <small>{t("player.upNext")}</small>
+          <b>
+            <span class="code">{epCode(nextInCredits)}</span>
+            {#if nextInCredits.title}<span class="ep-title">{nextInCredits.title}</span>{/if}
+          </b>
+          <div class="up-actions">
+            <button class="btn primary small" onclick={skipToNext} aria-keyshortcuts="Shift+N"><Icon name="play" size={16} fill />{t("player.playNow")}</button>
+            <button class="btn small" onclick={() => (creditsChosen = true)}>{t("player.watchCredits")}</button>
+          </div>
+        </div>
+        {#if scene}
+          <div class="up-scene">
+            <span>{t("player.sceneAfter")}</span>
+            {#if toScene}<button onclick={skipSegment} aria-keyshortcuts="S">{t("player.goToScene")}<Icon name="next" size={16} /></button>{/if}
+          </div>
+        {/if}
+      </section>
+    {/if}
+  {:else if skippable && skippable.kind !== "scene" && (barUp || staysOver(skippable, time, creditsChosen)) && menu !== "cast" && menu !== "tracks" && menu !== "speed"}
+    <button class="skip" class:raised={barUp} class:told={scene} onclick={skipSegment} aria-keyshortcuts="S">
+      <span>
+        {#if scene}<small>{t("player.sceneAfter")}</small>{/if}
+        {t(toScene ? "player.goToScene" : SKIP_LABEL[skippable.kind])}
+      </span>
+      <Icon name="next" size={18} />
     </button>
   {/if}
+  <!-- Neither takes the focus: a screen reader hears of them here. -->
+  <div class="sr" role="status">
+    {#if nextInCredits}{t("player.upNext")}: {epCode(nextInCredits)} {nextInCredits.title ?? ""}.{/if}
+    {#if scene && !creditsChosen}{t("player.sceneAfter")}{/if}
+  </div>
   <!-- A phone's controls have no volume. An iPhone starts a film muted when nobody touched the
        page lately: this is how its sound comes on (a tap, which is what the browser wants). -->
   {#if touchPlayer && muted && controls && !menu}
@@ -2197,6 +2296,19 @@
   .skip:hover {
     background: rgba(40, 44, 56, 0.9);
   }
+  /* What it says first (a scene is coming) above what it does. */
+  .skip.told {
+    height: auto;
+    padding-block: 9px 10px;
+    text-align: left;
+  }
+  .skip small {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--slate-2);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
   .player.mobile .skip {
     right: max(14px, var(--safe-right));
     bottom: calc(24px + var(--safe-bottom));
@@ -2259,6 +2371,75 @@
     gap: 8px;
     margin-top: auto;
     padding-top: 8px;
+  }
+  /* The same card over the credits: it follows the controls up and down like "Skip intro", and
+     says on a line of its own that a scene comes after them. */
+  .in-credits {
+    z-index: 3;
+    bottom: 40px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    max-width: min(600px, calc(100vw - 48px));
+    transition: bottom var(--t-med) var(--ease-out);
+    animation: offered var(--t-med) var(--ease-out);
+  }
+  .in-credits.raised {
+    bottom: 128px;
+  }
+  .in-credits.bare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .in-credits .up-thumb {
+    height: 100%;
+  }
+  /* As wide as its buttons, whatever the episode is called. */
+  .in-credits b {
+    width: 0;
+    min-width: 100%;
+  }
+  .in-credits .up-actions {
+    flex-wrap: wrap;
+  }
+  .up-scene {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 16px;
+    padding: 10px 4px 0 0;
+    border-top: 1px solid var(--line);
+    color: var(--slate-2);
+    font-size: 13px;
+  }
+  .up-scene button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 8px;
+    margin: 0 -8px;
+    border-radius: var(--radius-s);
+    color: var(--snow);
+    font-weight: 650;
+    transition: background var(--t-fast);
+  }
+  .up-scene button:hover {
+    background: rgba(245, 245, 245, 0.12);
+  }
+  @keyframes offered {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   /* "Play now" empties as the countdown runs out. */
   .countdown {
@@ -2503,6 +2684,31 @@
     right: max(14px, var(--safe-right));
     bottom: calc(110px + var(--safe-bottom));
   }
+  .player.mobile .in-credits {
+    left: max(14px, var(--safe-left));
+    grid-template-columns: minmax(0, 1fr);
+    margin-left: auto;
+    width: fit-content;
+    max-width: 440px;
+    bottom: calc(24px + var(--safe-bottom));
+  }
+  .player.mobile .in-credits.raised {
+    bottom: calc(110px + var(--safe-bottom));
+  }
+  /* A finger's size, side by side or one under the other. */
+  .player.mobile .in-credits :is(.btn, .up-scene button) {
+    min-height: 44px;
+  }
+  .player.mobile .in-credits .btn {
+    flex: 1 1 auto;
+  }
+  /* A phone on its side, with its controls up: only what fits beside the ones in the middle. The
+     rest is back when they go. */
+  @media (max-height: 500px) {
+    .player.mobile .in-credits.raised :is(.btn:not(.primary), .up-scene) {
+      display: none;
+    }
+  }
   .player.mobile .up-thumb {
     display: none;
   }
@@ -2548,6 +2754,7 @@
      coming back with controls or a menu up). */
   .player.pip .ui,
   .player.pip .skip,
+  .player.pip .in-credits,
   .player.pip .hint {
     display: none;
   }
