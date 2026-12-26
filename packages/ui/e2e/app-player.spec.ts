@@ -139,6 +139,24 @@ test.describe("in the Windows app", () => {
     await expect.poll(() => panel(page)).toBeNull();
   });
 
+  test("turning the volume up brings back the sound of a muted film, turning it down doesn't", async ({ page }) => {
+    await playSeries(page);
+    const speaker = page.locator(".vol button");
+    const mutes = async () => (await askedOf(page, "player_command")).filter((a) => (a.args as string[]).join(" ") === "cycle mute").length;
+    await page.keyboard.press("m");
+    await expect(speaker).toHaveAccessibleName("Unmute");
+    await page.keyboard.press("ArrowDown");
+    await expect(speaker).toHaveAccessibleName("Unmute");
+    await expect(page.locator(".hint")).toHaveText("95%");
+    expect(await mutes()).toBe(1);
+    // Notches that come faster than the player answers don't mute it again.
+    await page.mouse.move(600, 300);
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
+    await expect(speaker).toHaveAccessibleName("Mute");
+    await expect(page.locator(".hint")).toHaveText("110%");
+    expect(await mutes()).toBe(2);
+  });
+
   test("with no source that works, the media keys are another app's again", async ({ page }) => {
     await playSeries(page);
     // Each source drops in its turn.

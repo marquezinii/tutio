@@ -1351,7 +1351,22 @@
     if (notches) changeVolume(-notches * 5);
   }
 
+  /**
+   * Turned up, a muted film is heard again, as in any player; turned down it stays silent. A
+   * browser that muted it by itself takes the sound back only from a click or a key, and pauses the
+   * film otherwise (a phone's has its own button for that).
+   */
+  function hearAgain(up: boolean) {
+    const touched = navigator.userActivation;
+    if (!up || !muted || (inWeb && touched && !(touchPlayer ? touched.isActive : touched.hasBeenActive))) return;
+    // Ahead of the player's own report, or the next notch of the wheel would mute it again.
+    muted = engine.muted = false;
+    sendToPlayer(api.playerCommand("cycle", "mute"), playerFailed, true, () => (muted = engine.muted = true));
+  }
+  const flashVolume = (v: number) => flash(v === 0 || muted ? "mute" : "volume", `${v}%`);
+
   function changeVolume(delta: number) {
+    hearAgain(delta > 0);
     const v = Math.min(MAX_VOLUME, Math.max(0, volume + delta));
     // Ahead of the player's own report, so quick steps add up instead of repeating one value;
     // a step that didn't land is taken back (unless a newer one moved it on).
@@ -1360,7 +1375,7 @@
     sendToPlayer(api.playerSet("volume", v), playerFailed, true, () => {
       if (volume === v) volume = engine.volume = before;
     });
-    flash(v === 0 ? "mute" : "volume", `${v}%`);
+    flashVolume(v);
   }
 
   /** Where to go on from, in a film left there; nowhere in one that was over (R-LIB-3). */
@@ -1484,6 +1499,7 @@
   }
   function setVolume(e: Event) {
     const slider = e.currentTarget as HTMLInputElement;
+    hearAgain(Number(slider.value) > volume);
     // The slider moved itself: one that didn't land goes back to what the player has.
     sendToPlayer(api.playerSet("volume", Number(slider.value)), playerFailed, true, () => (slider.value = String(volume)));
   }
@@ -1537,9 +1553,10 @@
       flash("star", `${Math.round(brightness * 100)}%`);
     } else {
       const v = Math.round(Math.min(dragCeiling(drag.base, MAX_VOLUME), Math.max(0, drag.base + delta * 100)));
+      hearAgain(delta > 0);
       // Not ahead of the player here: its own report moves the slider once a step lands.
       sendToPlayer(api.playerSet("volume", v), playerFailed, true);
-      flash(v === 0 ? "mute" : "volume", `${v}%`);
+      flashVolume(v);
     }
   }
   function touchUp(e: PointerEvent) {

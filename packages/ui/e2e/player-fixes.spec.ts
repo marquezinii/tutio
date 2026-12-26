@@ -603,6 +603,18 @@ test("a source that breaks while a sound mode is being put on gives way at once"
   expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
 });
 
+test("the wheel brings back the sound of a muted film, and the film goes on", async ({ page, context }) => {
+  await webVersion(context, { "a.wav": {} });
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  const film = () => page.evaluate(() => (({ muted, paused }) => ({ muted, paused }))(document.querySelector("video")!));
+  await page.keyboard.press("m");
+  await expect.poll(film).toEqual({ muted: true, paused: false });
+  await page.mouse.move(600, 300);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(film).toEqual({ muted: false, paused: false });
+});
+
 test("in picture-in-picture the tab keeps its controls", async ({ page, context }) => {
   await webVersion(context, { "a.wav": {} });
   await watch(page);
