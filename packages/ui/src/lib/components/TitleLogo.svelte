@@ -6,7 +6,8 @@
   // that is known: a black logo never flashes first.
   // Sized by the page: `--logo-w` and `--logo-h` are the most it may take, `--logo-x` the side it
   // keeps to (left unless said).
-  let { src, alt, onerror }: { src: string; alt: string; onerror: () => void } = $props();
+  // `onshown`: it is on screen (until then its page may write the name out).
+  let { src, alt, onerror, onshown }: { src: string; alt: string; onerror: () => void; onshown?: (src: string) => void } = $props();
 
   // Asked with CORS first, to read its pixels; a site that doesn't allow it shows the logo as it is.
   let refused = $state<string | null>(null);
@@ -14,6 +15,10 @@
   let shown = $state<{ src: string; look: LogoLook | null } | null>(null);
   const look = $derived(shown?.src === src ? shown.look : null);
 
+  function arrived(e: Event) {
+    shown = { src, look: plain ? null : readLogo(e.currentTarget as HTMLImageElement) };
+    onshown?.(src);
+  }
   function failed() {
     if (plain) onerror();
     else refused = src;
@@ -28,7 +33,7 @@
     src={plain ? src : readableLogo(src)}
     crossorigin={plain ? undefined : "anonymous"}
     {alt}
-    onload={(e) => (shown = { src, look: plain ? null : readLogo(e.currentTarget as HTMLImageElement) })}
+    onload={arrived}
     onerror={failed}
   />
 {/key}

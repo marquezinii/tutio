@@ -658,6 +658,8 @@
   const shownName = $derived(loc?.name ?? meta?.name ?? "");
   // A translated title without a logo in that language is written out, not drawn in English.
   const shownLogo = $derived(loc?.logo ?? (loc?.name ? null : meta?.logo));
+  /** The logo that is drawn. The first time, one can take seconds to come. */
+  let drawnLogo = $state<string | null>(null);
   const shownDesc = $derived(loc?.description ?? meta?.description);
 
   // Who is in it, with faces and characters (R-DESC-6). Wherever they may come, their row has its
@@ -839,7 +841,10 @@
         {#if holdTitle}
           <div class="logo-ph" aria-hidden="true"></div>
         {:else if shownLogo && !logoFailed}
-          <h1 class="drawn"><TitleLogo src={shownLogo} alt={shownName} onerror={() => (logoFailed = true)} /></h1>
+          <h1 class="drawn">
+            {#if drawnLogo !== shownLogo}<span class="written" aria-hidden="true">{shownName}</span>{/if}
+            <TitleLogo src={shownLogo} alt={shownName} onerror={() => (logoFailed = true)} onshown={(src) => (drawnLogo = src)} />
+          </h1>
         {:else}
           <h1>{shownName}</h1>
         {/if}
@@ -1254,6 +1259,7 @@
     height: 96px;
   }
   h1.drawn {
+    position: relative;
     --logo-w: 460px;
     --logo-h: clamp(90px, 19vh, 160px);
     display: flex;
@@ -1265,6 +1271,20 @@
     overflow-wrap: break-word;
     font-size: clamp(40px, 4.8vw, 72px);
     text-shadow: 0 4px 28px rgba(0, 0, 0, 0.5);
+  }
+  /* The name in the logo's place, once that is late. */
+  .written {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    max-width: 100%;
+    font-size: clamp(34px, 3.6vw, 52px);
+    animation: written var(--t-med) ease 600ms both;
+  }
+  @keyframes written {
+    from {
+      opacity: 0;
+    }
   }
   .facts {
     display: flex;

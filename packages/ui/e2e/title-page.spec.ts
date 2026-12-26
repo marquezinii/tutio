@@ -90,6 +90,20 @@ test("a black logo is turned light and lines up with the text under it", async (
   expect(box.width / box.height).toBeCloseTo(200 / 60, 1);
 });
 
+test("the name is written while the logo is on its way", async ({ page }) => {
+  await home(page, { about: { logo: "https://logos.test/black.png" } });
+  let answer = () => {};
+  const held = new Promise<void>((r) => (answer = r));
+  await page.route("https://logos.test/**", async (route) => (await held, route.fallback()));
+  await open(page, MOVIE);
+  const written = page.locator("h1 .written");
+  await expect(written).toHaveText("Bad Day");
+  await expect(written).toHaveCSS("opacity", "1");
+  answer();
+  await expect(page.getByRole("heading", { name: "Bad Day", level: 1 }).getByRole("img")).toHaveCSS("opacity", "1");
+  await expect(written).toHaveCount(0);
+});
+
 test("a logo whose site doesn't let it be read still shows, as it is", async ({ page }) => {
   await home(page, { about: { logo: "https://logos.test/black.png" }, noCors: true });
   await open(page, MOVIE);
