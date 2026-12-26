@@ -223,6 +223,12 @@
       </div>
     {/if}
   </section>
+{:else if layout.mobile}
+  <!-- Built as the highlight is, so it takes the same room: the rows below don't move when it comes. -->
+  <div class="hero mobile placeholder">
+    <div class="stage skeleton"></div>
+    <div class="dots"></div>
+  </div>
 {:else}
   <div class="hero placeholder skeleton"></div>
 {/if}
@@ -235,9 +241,6 @@
     align-items: flex-end;
     overflow: hidden;
     isolation: isolate;
-  }
-  .placeholder {
-    background: var(--ink-2);
   }
   .art,
   .shade {
@@ -403,12 +406,6 @@
     padding: calc(var(--topbar-h) + 48px) var(--gutter) 6px;
     touch-action: pan-y;
   }
-  :global(html.mobile) .hero.placeholder {
-    height: min(68vh, 560px);
-    margin: calc(var(--topbar-h) + 48px) var(--gutter) 30px;
-    padding: 0;
-    border-radius: var(--radius-l);
-  }
   :global(html.mobile) .hero::after {
     content: "";
     position: absolute;
@@ -496,6 +493,7 @@
   :global(html.mobile) .dots {
     position: static;
     justify-content: center;
+    min-height: 32px;
     margin-top: 4px;
   }
 </style>

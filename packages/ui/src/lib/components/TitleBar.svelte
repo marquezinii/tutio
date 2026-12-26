@@ -45,6 +45,12 @@
     if (menuOpen && menuEl) (menuEl.querySelector<HTMLElement>('[aria-checked="true"]') ?? menuEl.querySelector<HTMLElement>("button, a"))?.focus();
   });
 
+  // Left behind, by a shortcut or by "who's watching?": it isn't there on the next page.
+  $effect(() => {
+    void [page.url.pathname, bare];
+    menuOpen = false;
+  });
+
   // "My account" is there only for who has one, and not for a child (R-PROF-10). Asked when the
   // menu opens: signing in or out happens on another screen.
   let hasAccount = $state(false);

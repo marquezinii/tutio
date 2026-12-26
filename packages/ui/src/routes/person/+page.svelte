@@ -1,12 +1,20 @@
+<script lang="ts" module>
+  import { lastView } from "#lib/lastView.ts";
+  import type { Person } from "#lib/types.ts";
+
+  const openView = lastView<{ asked: string; person: Person | null | undefined; open: boolean }>();
+</script>
+
 <script lang="ts">
   // A person's page (R-DESC-3): photo, name, a short biography and the movies and series they
   // are known for, each opening its title page. Reached from a name on a title page.
+  import { untrack } from "svelte";
+  import { beforeNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { formatDate, locale, t } from "#lib/i18n/index.svelte.ts";
   import { api } from "#lib/api.ts";
   import Icon from "#lib/components/Icon.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
-  import type { Person } from "#lib/types.ts";
 
   const name = $derived(page.url.searchParams.get("name") ?? "");
   const title = $derived({
@@ -17,11 +25,17 @@
   /** TMDB's id for them, when the title's cast gave it: no search by name. */
   const personId = $derived(Number(page.url.searchParams.get("person")) || null);
 
+  // Gone back to from one of their titles: as it was left, so the scroll finds its place.
+  const asked = $derived(page.url.search + locale());
+  const { back, keep } = openView();
+  let left = back?.person && back.asked === untrack(() => asked) ? back : null;
+  beforeNavigate(() => keep({ asked, person, open }));
+
   /** undefined: loading; null: nothing to show now. */
-  let person = $state<Person | null | undefined>(undefined);
+  let person = $state<Person | null | undefined>(left?.person);
   let photoFailed = $state(false);
   let longBio = $state(false);
-  let open = $state(false);
+  let open = $state(left?.open ?? false);
   let bioEl = $state<HTMLElement | null>(null);
 
   let loadSeq = 0;
@@ -40,7 +54,9 @@
       });
   }
   $effect(() => {
-    load();
+    void asked;
+    if (left) left = null;
+    else load();
     return () => {
       loadSeq++;
     };

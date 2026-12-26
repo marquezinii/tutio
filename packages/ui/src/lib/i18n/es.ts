@@ -729,7 +729,7 @@ export default {
   "settings.reduceMotion": "Reducir animaciones",
   "settings.reduceMotionHint": "Menos animaciones y transiciones, aunque el sistema las tenga activadas.",
   "settings.showTonight": "Mostrar «¿Qué ver hoy?»",
-  "settings.showTonightHint": "El atajo a tres sugerencias para el tiempo que tienes, encima de Seguir viendo.",
+  "settings.showTonightHint": "El atajo a tres sugerencias para el tiempo que tienes, debajo de Seguir viendo.",
   "settings.showContinue": "Mostrar Seguir viendo",
   "settings.showContinueHint": "La fila con los títulos que empezaste, arriba en Inicio.",
   "settings.clearCache": "Borrar catálogos guardados",

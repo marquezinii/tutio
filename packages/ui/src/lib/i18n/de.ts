@@ -732,7 +732,7 @@ export default {
   "settings.reduceMotion": "Bewegung reduzieren",
   "settings.reduceMotionHint": "Weniger Animationen und Übergänge, auch wenn das System sie eingeschaltet hat.",
   "settings.showTonight": "„Was gibt es heute?“ anzeigen",
-  "settings.showTonightHint": "Der Weg zu drei Vorschlägen für die Zeit, die du hast, über Weiterschauen.",
+  "settings.showTonightHint": "Der Weg zu drei Vorschlägen für die Zeit, die du hast, unter Weiterschauen.",
   "settings.showContinue": "Weiterschauen anzeigen",
   "settings.showContinueHint": "Die Reihe mit angefangenen Titeln oben auf der Startseite.",
   "settings.clearCache": "Gespeicherte Kataloge leeren",
