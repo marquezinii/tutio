@@ -775,6 +775,50 @@ async fn a_forbidden_import_doesnt_ask_to_reconnect() {
     assert!(!f.account(Service::Trakt).needs_reconnect);
 }
 
+/// The same when something is sent, and when the token is renewed: what waits to be sent keeps
+/// waiting, and nobody is asked to type a code. Only a renewal refused as such asks for that.
+#[tokio::test]
+async fn a_wall_in_front_of_the_service_does_not_disconnect() {
+    for (service, history, renewal) in [
+        (Service::Trakt, "/sync/history", "/auth/oauth/token"),
+        (Service::Simkl, "/sync/history", "/oauth2/token"),
+    ] {
+        let f = fake().await;
+        let answers = |at: &str, status: u16| {
+            Mock::given(method("POST"))
+                .and(path(at))
+                .respond_with(
+                    ResponseTemplate::new(status).set_body_json(json!({"error": "invalid_grant"})),
+                )
+                .expect(1)
+        };
+        f.connect(service, None);
+        let wall = answers(history, 403).mount_as_scoped(&f.server).await;
+        // Its token is not to blame: no other is asked for.
+        let kept = answers(renewal, 403).expect(0);
+        let kept = kept.mount_as_scoped(&f.server).await;
+        let one = [mark("tt1", "movie")];
+        f.trackers.mark_seen(&f.store, P, &one).await;
+        assert_eq!(f.queued(service), 1, "{service:?}");
+        assert!(!f.account(service).needs_reconnect, "{service:?}");
+        drop((wall, kept));
+
+        // Its token is about to run out: the renewal meets the same wall.
+        f.connect(service, Some(now() + 60));
+        let wall = answers(renewal, 403).mount_as_scoped(&f.server).await;
+        let renewed = f.trackers.token(&f.store, P, service).await;
+        assert!(matches!(renewed, Err(Error::Status(_, 403))));
+        assert!(!f.account(service).needs_reconnect, "{service:?}");
+        drop(wall);
+
+        let refused = answers(renewal, 400).mount_as_scoped(&f.server).await;
+        let renewed = f.trackers.token(&f.store, P, service).await;
+        assert_eq!(renewed.unwrap(), None);
+        assert!(f.account(service).needs_reconnect, "{service:?}");
+        drop(refused);
+    }
+}
+
 #[tokio::test]
 async fn importing_without_a_connection_says_so() {
     let f = fake().await;

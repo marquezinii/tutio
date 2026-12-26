@@ -438,6 +438,7 @@ export default {
   "err.bad_answer": "A resposta do servidor não serviu. Ele pode estar com problemas, ou o endereço pode estar errado.",
   "err.no_details": "Nenhum dos seus addons tem os detalhes deste título.",
   "err.backup_invalid": "Não foi possível ler este arquivo.",
+  "err.backup_cancelled": "Nenhum lugar foi escolhido para ele.",
   "err.backup_wrong_format": "Este arquivo não é um backup do Tutio.",
   "err.profile_limit": "Você chegou ao limite de 8 perfis.",
   "err.viewer_changed": "O perfil mudou. Confira a seleção de novo.",

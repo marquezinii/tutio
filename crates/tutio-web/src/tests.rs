@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
 use serde_json::{Value, json};
-use tutio_core::{Store, keys};
+use tutio_core::{CINEMETA_URL, OPENSUBTITLES_URL, Store, keys};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -547,6 +547,27 @@ async fn the_default_addons_install_in_the_background() {
     web.start();
     assert_eq!(page.tasks.borrow().len(), 1);
     assert!(web.addons.lock().unwrap().is_empty());
+}
+
+/// A first opening without internet has them once it is back: the page's background sync, signed
+/// in or not, tries again what failed. One try at a time, and never again once they are in.
+#[tokio::test]
+async fn the_default_addons_are_tried_until_they_are_in() {
+    let (web, page) = web();
+    let tries = async || {
+        call(&web, "sync_background", json!({})).await.unwrap();
+        page.tasks.borrow().len()
+    };
+    web.start();
+    assert_eq!(tries().await, 1, "the first try is still on its way");
+    web.offering_defaults.set(None);
+    assert_eq!(tries().await, 2, "it failed");
+    web.offering_defaults.set(None);
+    for url in [CINEMETA_URL, OPENSUBTITLES_URL] {
+        let store = web.store.lock().unwrap();
+        store.settle_default_addon(url).unwrap();
+    }
+    assert_eq!(tries().await, 2);
 }
 
 async fn addon_server() -> MockServer {

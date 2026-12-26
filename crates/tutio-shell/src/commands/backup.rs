@@ -96,7 +96,7 @@ pub async fn import_stremio(
 /// which no files app shows and which is deleted with the app. An app that needs one manages
 /// it (`app.manage`, Android: `apps/android/src-tauri/src/files.rs`); without one, files go to
 /// the downloads folder. Takes the file name and its contents, answers where the file went as
-/// the person would look for it ("Downloads/…").
+/// the person would look for it ("Downloads/…"), or an error that starts with a code.
 pub struct DownloadSaver(
     pub fn(AppHandle, String, Vec<u8>) -> BoxFuture<'static, anyhow::Result<String>>,
 );
@@ -109,12 +109,9 @@ pub async fn backup_export(app: AppHandle, state: Shared<'_>) -> CmdResult<Strin
     let json = serde_json::to_string_pretty(&backup).map_err(err)?;
     let saver = app.try_state::<DownloadSaver>().map(|s| s.0);
     if let Some(save) = saver {
-        match save(app.clone(), name.clone(), json.clone().into_bytes()).await {
-            Ok(place) => return Ok(place),
-            // Older Android has no shared Downloads to write to without a permission: the
-            // app's own folder, as before.
-            Err(e) => tracing::warn!(error = %e, "backup not saved to the shared Downloads"),
-        }
+        // Failed or given up, it is said: a copy in the downloads folder of such an app would
+        // read as saved, and go away with the app.
+        return save(app, name, json.into_bytes()).await.map_err(err);
     }
     let dir = app
         .path()

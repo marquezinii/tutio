@@ -540,9 +540,11 @@ impl Answer {
     fn outcome(&self) -> Outcome {
         match self.status {
             200..=299 | 409 => Outcome::Done,
-            401 | 403 => Outcome::Unauthorized,
+            401 => Outcome::Unauthorized,
             400 | 404 | 422 => Outcome::Refused,
-            // Down or busy, or it turns the app or the account away for now (412, 420, 423).
+            // Down or busy, or it turns the app or the account away for now (412, 420, 423). 403
+            // is about the app's key or a wall in front of the service (a VPN's address), and
+            // connecting again wouldn't help.
             _ => Outcome::Retry,
         }
     }
@@ -1100,8 +1102,7 @@ impl Trackers {
         let connected_at = account.as_ref().map(|a| a.connected_at);
         let left_out = account.as_ref().map_or(0, |a| a.left_out);
         let last = account.and_then(|a| a.imported_at.and(a.activity));
-        // Not 403: that is about the app's key or a wall in front of the service, passes by
-        // itself, and connecting again wouldn't help. The next import tries again.
+        // Not 403 (see `Answer::outcome`): it passes by itself, and the next import tries again.
         let is_unauth = |e: &Error| matches!(e, Error::Status(_, 401));
         let mut renewed = false;
         let mut activity = self.activity(service, &token).await;

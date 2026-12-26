@@ -440,6 +440,7 @@ export default {
   "err.bad_answer": "La réponse du serveur est inutilisable. Il a peut-être un problème, ou l'adresse est incorrecte.",
   "err.no_details": "Aucune de vos extensions n'a les détails de ce titre.",
   "err.backup_invalid": "Impossible de lire ce fichier.",
+  "err.backup_cancelled": "Aucun emplacement n'a été choisi.",
   "err.backup_wrong_format": "Ce fichier n'est pas une sauvegarde Tutio.",
   "err.profile_limit": "Vous avez atteint la limite de 8 profils.",
   "err.viewer_changed": "Le profil a changé. Vérifiez à nouveau votre sélection.",

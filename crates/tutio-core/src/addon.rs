@@ -14,7 +14,7 @@ use crate::rt::Instant;
 use crate::tmdb::is_imdb;
 use crate::types::{
     CatalogResponse, FullCatalogResponse, Manifest, ManifestResource, Meta, MetaPreview,
-    MetaResponse, Stream, StreamsResponse, Subtitle, SubtitlesResponse,
+    MetaResponse, Stream, StreamsResponse, Subtitle, SubtitlesResponse, TitlePage,
 };
 
 /// The default metadata addon. Tutio ships with metadata only, never with stream sources.
@@ -224,14 +224,17 @@ pub struct AddonClient {
     /// The limit of a request that sets none of its own. Each request carries it: a browser's
     /// fetch has no client-wide limit (a native client also enforces it itself).
     timeout: Duration,
-    /// The catalogs that let a search wait to its limit ([`Self::catalog_within`]): when, and the
-    /// last thing they were asked and didn't answer.
+    /// The catalogs that let a search wait to its limit ([`Self::catalog_within`]), and the
+    /// add-ons that did it to a title's page ([`Self::hung_on_a_page`]): when, and the last thing
+    /// they were asked and didn't answer.
     hung: Arc<Mutex<HashMap<String, (Instant, String)>>>,
 }
 
 /// How long a catalog that hung is given less time to answer a search, and how much less.
 const HUNG_FOR: Duration = Duration::from_secs(30);
 const HUNG_SHARE: u32 = 4;
+/// The same for a title's page: titles are opened further apart than letters are typed.
+const PAGE_HUNG_FOR: Duration = Duration::from_secs(5 * 60);
 
 impl Default for AddonClient {
     fn default() -> Self {
@@ -433,12 +436,24 @@ impl AddonClient {
     /// `no_details`, and not a connection to check.
     pub async fn meta(&self, addon: &Addon, kind: &str, id: &str) -> Result<Meta> {
         let url = addon.resource_url("meta", kind, id, &[]);
-        let found = match self.get_json::<MetaResponse>(&url).await {
-            Ok(answer) => answer.meta,
-            Err(Error::Status(_, 404)) => None,
-            Err(e) => return Err(e),
+        let since = Instant::now();
+        let answer = match self.get_json::<MetaResponse>(&url).await {
+            Err(Error::Status(_, 404)) => Ok(None),
+            answer => answer.map(|a| a.meta),
         };
-        let Some(mut meta) = found else {
+        {
+            let mut hung = self.hung.lock().unwrap();
+            if answer.is_err() && since.elapsed() > self.page_grace() {
+                hung.insert(addon.transport_url.clone(), (Instant::now(), id.to_owned()));
+            } else {
+                hung.remove(&addon.transport_url);
+            }
+        }
+        let Some(TitlePage {
+            mut meta,
+            default_video,
+        }) = answer?
+        else {
             return Err(Error::no_details(id));
         };
         // The title is the one asked for, whatever the add-on calls it: everything kept about it
@@ -447,10 +462,31 @@ impl AddonClient {
         if is_imdb(id) || !is_imdb(&meta.preview.id) {
             meta.preview.id = id.to_owned();
         }
+        // A film may keep its own id on the page and name the IMDb one as what to play (TMDB's
+        // add-on does).
+        if !is_imdb(id)
+            && !is_imdb(&meta.preview.id)
+            && meta.videos.is_empty()
+            && let Some(film) = default_video.filter(|video| is_imdb(video))
+        {
+            meta.preview.id = film;
+        }
         // Repeated episode ids (seen in anime add-ons) would show the same episode twice.
         let mut seen = std::collections::HashSet::new();
         meta.videos.retain(|v| seen.insert(v.id.clone()));
         Ok(meta)
+    }
+
+    /// Whether the add-on held up a title's page to no use in the last minutes, and hasn't
+    /// answered for one since.
+    pub(crate) fn hung_on_a_page(&self, addon: &Addon) -> bool {
+        (self.hung.lock().unwrap().get(&addon.transport_url))
+            .is_some_and(|(at, _)| at.elapsed() < PAGE_HUNG_FOR)
+    }
+
+    /// How long such an add-on may still hold up a page that another one gave.
+    pub(crate) fn page_grace(&self) -> Duration {
+        self.timeout / HUNG_SHARE
     }
 
     pub async fn streams(&self, addon: &Addon, kind: &str, id: &str) -> Result<Vec<Stream>> {

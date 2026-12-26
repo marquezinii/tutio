@@ -194,7 +194,11 @@ export const api = {
       authKey: login.authKey ?? null,
     }).finally(cacheClear);
   },
-  exportBackup: () => invoke("backup_export"),
+  /** Older Android asks where to keep the file, on a screen of the system's. */
+  exportBackup: () => {
+    holdUpdates(AWAY_MS);
+    return invoke("backup_export");
+  },
   importBackup: (json: string) => invoke("backup_import", { json }).finally(cacheClear),
 
   board: () => invoke("board"),

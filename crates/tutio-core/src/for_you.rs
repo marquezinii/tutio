@@ -23,6 +23,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
+use crate::addon::Resource;
 use crate::aggregate::{self, DiscoverCatalog};
 use crate::clock::{date_secs, now};
 use crate::error::Result;
@@ -172,6 +173,11 @@ impl Sources<'_> {
     fn pool(&self, profile: i64) -> Option<(Pool, i64)> {
         let (json, age) = self.store.lock().unwrap().taste_pool(profile).ok()??;
         Some((serde_json::from_str(&json).ok()?, age))
+    }
+
+    /// Whether some add-on has the pages of titles like this one.
+    pub(crate) fn describes(&self, kind: &str, id: &str) -> bool {
+        (self.addons.iter()).any(|a| a.supports(Resource::Meta, kind, id))
     }
 
     fn catalogs(&self) -> Vec<DiscoverCatalog> {
@@ -533,6 +539,12 @@ async fn learn(from: Sources<'_>, profile: i64) -> Result<Learnt> {
                 // Older versions saved pages without their country: read from one, it would be
                 // missing for good.
                 (None, Some(page)) if page.country.is_some() => Some(Facts::of(&page)),
+                // One no add-on describes (its own was removed) would take a place in every
+                // refresh; installing one that does makes the page ask again.
+                (None, _) if !from.describes(&e.kind, &e.id) => {
+                    unknown.push(e.id);
+                    continue;
+                }
                 (None, _) => {
                     missing.push((e.kind, e.id));
                     continue;

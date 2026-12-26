@@ -23,6 +23,10 @@
 ; And as Tutio is uninstalled (never in an update, which may run the old uninstaller):
 ; 4. stremio:// links, if the person had Windows open them with Tutio, go back to the program
 ;    that had them, or to none: what the switch in Settings does (src/links.rs).
+; 5. What Tutio kept only for itself goes, whatever the "delete app data" box says: the film of a
+;    torrent (gigabytes, when Tutio was closed by force with one open), subtitle files and update
+;    packages. The library is in %APPDATA% and stays unless that box is ticked. Never the folder
+;    around these three: it is also the WebView's.
 
 !include LogicLib.nsh
 
@@ -116,5 +120,9 @@
       ${EndIf}
     ${EndIf}
     Pop $R0
+    SetShellVarContext current
+    RMDir /r "$LOCALAPPDATA\${BUNDLEID}\torrents"
+    RMDir /r "$LOCALAPPDATA\${BUNDLEID}\subtitles"
+    RMDir /r "$LOCALAPPDATA\${BUNDLEID}\updates"
   ${EndIf}
 !macroend

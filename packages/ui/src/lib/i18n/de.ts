@@ -441,6 +441,7 @@ export default {
   "err.bad_answer": "Die Antwort des Servers war unbrauchbar. Vielleicht hat er Probleme, oder die Adresse stimmt nicht.",
   "err.no_details": "Keines deiner Add-ons hat die Details zu diesem Titel.",
   "err.backup_invalid": "Diese Datei konnte nicht gelesen werden.",
+  "err.backup_cancelled": "Es wurde kein Speicherort ausgewählt.",
   "err.backup_wrong_format": "Diese Datei ist kein Tutio-Backup.",
   "err.profile_limit": "Du hast das Limit von 8 Profilen erreicht.",
   "err.viewer_changed": "Das Profil hat sich geändert. Prüfe die Auswahl erneut.",

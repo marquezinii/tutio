@@ -137,8 +137,10 @@ impl Web {
     }
 
     /// The page's background sync (shortly after opening, then every two minutes while the
-    /// page is on screen, R-SYNC-1): nothing when signed out, and never an error.
-    pub(crate) async fn sync_background(&self) -> bool {
+    /// page is on screen, R-SYNC-1): nothing when signed out, and never an error. The default
+    /// add-ons that couldn't be installed yet are tried again at the same moments.
+    pub(crate) async fn sync_background(self: &Rc<Self>) -> bool {
+        self.offer_default_addons();
         if self.session.lock().unwrap().is_none() {
             return false;
         }

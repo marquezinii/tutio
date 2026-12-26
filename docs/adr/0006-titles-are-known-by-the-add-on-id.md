@@ -20,5 +20,9 @@ and a wrong match would mix two people's histories in a way nobody can undo.
 
 - The same film from two catalog add-ons with different ids is two titles: two progress rows, two
   seen marks, two cards. The default catalog add-on uses IMDb ids, as most source add-ons do.
+- When a title's own page names its IMDb id (as its id, or as the video a film plays:
+  `behaviorHints.defaultVideoId`), Tutio goes by that one (`AddonClient::meta`): it is the add-on's
+  word, not a mapping of ours. Nothing kept under the card's id is rewritten; the title's page
+  reads both.
 - Reading a season and an episode out of an id is a guess per format (`autopick::episode_of`,
   `import::meta_id_of`, the player's file hint), made where it is needed; nothing stores them.

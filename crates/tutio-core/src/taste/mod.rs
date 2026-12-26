@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use crate::autopick::episode_in_pack;
 use crate::types::Meta;
 
 /// Names of the cast read per title: the first ones are the leads.
@@ -464,10 +465,21 @@ fn watching(h: &TitleHistory, total: u32, at: Option<i64>, now: i64) -> (Option<
         // Marked as a whole: all of it, however long it is.
         n = n.max(total).max(8);
     }
+    // Being at a later episode means that the ones before it were watched, even where their marks
+    // didn't come (an import brings only the place): not something tried once and left.
+    let further = |video: &str| {
+        episode_in_pack(video).is_some_and(|(season, episode)| {
+            season != Some(0) && (season.is_some_and(|s| s > 1) || episode > 1)
+        })
+    };
+    let got_far = (h.reached.iter().filter(begun).map(|r| r.video.as_str()))
+        .chain(watched.iter().copied())
+        .any(further);
     if n == 0 {
         return match newest.and_then(|r| r.share) {
             Some(share) => {
                 let base = unfinished(share, idle).min(0.3);
+                let base = if got_far { base.max(0.0) } else { base };
                 let how = if base < 0.0 { How::Left } else { How::Started };
                 (Some(how), base, 0)
             }
@@ -487,7 +499,7 @@ fn watching(h: &TitleHistory, total: u32, at: Option<i64>, now: i64) -> (Option<
         return (Some(how), base, n);
     }
     // One episode of many and never again: they tried it and it wasn't for them.
-    if n == 1 && idle.is_some_and(|days| days >= IDLE_AFTER) {
+    if n == 1 && !got_far && idle.is_some_and(|days| days >= IDLE_AFTER) {
         return (Some(How::Left), -0.4, n);
     }
     let base = 1.2 * (1.0 - (-f64::from(n) / 4.0).exp());

@@ -447,6 +447,7 @@ export const en = {
   "err.bad_answer": "The server's answer couldn't be used. It may be having trouble, or the address may be wrong.",
   "err.no_details": "None of your add-ons has this title's details.",
   "err.backup_invalid": "This file couldn't be read.",
+  "err.backup_cancelled": "No place was chosen for it.",
   "err.backup_wrong_format": "This file isn't a Tutio backup.",
   "err.profile_limit": "You've reached the limit of 8 profiles.",
   "err.viewer_changed": "The profile changed. Review your selection again.",

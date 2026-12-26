@@ -143,8 +143,9 @@ impl Web {
         })
     }
 
-    /// Installs the default add-ons still pending, in the background (R-ADD-1): each is
-    /// settled only once it installed, so a browser that opened offline tries again.
+    /// Installs the default add-ons still pending (R-ADD-1), in the background and one try at a
+    /// time. Called at the start, after signing out and by the page's background sync, also when
+    /// the internet is back: each is settled only once it installed.
     pub(crate) fn offer_default_addons(self: &Rc<Self>) {
         let installed: Vec<String> = self
             .addons
@@ -159,10 +160,10 @@ impl Web {
             .lock()
             .unwrap()
             .pending_default_addons(&installed);
-        if pending.is_empty() {
+        let era = self.era.get();
+        if pending.is_empty() || self.offering_defaults.replace(Some(era)) == Some(era) {
             return;
         }
-        let era = self.era.get();
         let web = self.clone();
         self.host.spawn(Box::pin(async move {
             for url in pending {
@@ -185,6 +186,7 @@ impl Web {
                     }
                 }
             }
+            web.offering_defaults.set(None);
         }));
     }
 

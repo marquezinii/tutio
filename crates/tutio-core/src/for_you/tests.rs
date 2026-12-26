@@ -304,6 +304,27 @@ async fn an_unknown_title_does_not_keep_the_page_stale() {
     assert_eq!(answer(from, P).await.unwrap().stale, None);
 }
 
+/// Many of them (an imported history whose add-on was removed) don't take the place of the
+/// titles that can be learnt, and nobody was asked: that isn't being offline.
+#[tokio::test]
+async fn titles_no_add_on_describes_do_not_hold_up_the_others() {
+    let w = World::new().await.with_catalogs().await.with_pages().await;
+    for i in 0..PAGES {
+        w.watch(&format!("kitsu:{i}"), 8, 1);
+    }
+    let none = TmdbService::new(None);
+    let from = w.from(&none);
+    let cold = refresh(from, P).await.unwrap();
+    assert_eq!((cold.page.knows, cold.offline), (Knows::Cold, false));
+
+    w.watch("tt9000", 1, 40);
+    w.watch("tt9001", 1, 60);
+    refresh(from, P).await.unwrap();
+    let facts = w.store.lock().unwrap().title_facts().unwrap();
+    assert!(facts.contains_key("tt9000") && facts.contains_key("tt9001"));
+    assert_eq!(w.asked("/meta").await, 2);
+}
+
 /// Nor does one whose page says nothing about taste: no genre, no cast, no director.
 #[tokio::test]
 async fn a_title_whose_page_says_nothing_does_not_keep_the_page_stale() {

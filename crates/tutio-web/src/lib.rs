@@ -172,6 +172,8 @@ pub struct Web {
     /// How many databases came before this one (signing out starts an empty one): an answer
     /// asked for in an earlier one is not kept in it.
     pub(crate) era: Cell<u32>,
+    /// The database the default add-ons are being installed for (`offer_default_addons`).
+    pub(crate) offering_defaults: Cell<Option<u32>>,
     pub(crate) client: AddonClient,
     /// Every installed add-on in user order, including disabled ones.
     pub(crate) addons: Mutex<Vec<Addon>>,
@@ -234,6 +236,7 @@ impl Web {
         Ok(Rc::new(Self {
             store: Mutex::new(store),
             era: Cell::new(0),
+            offering_defaults: Cell::default(),
             client,
             addons: Mutex::new(addons),
             profile: Mutex::new(profile),

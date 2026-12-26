@@ -438,6 +438,7 @@ export default {
   "err.bad_answer": "La respuesta del servidor no se pudo usar. Puede que tenga problemas o que la dirección esté mal.",
   "err.no_details": "Ninguno de tus complementos tiene los detalles de este título.",
   "err.backup_invalid": "No se pudo leer este archivo.",
+  "err.backup_cancelled": "No se eligió dónde guardarla.",
   "err.backup_wrong_format": "Este archivo no es una copia de seguridad de Tutio.",
   "err.profile_limit": "Llegaste al límite de 8 perfiles.",
   "err.viewer_changed": "El perfil cambió. Revisa la selección.",
