@@ -318,6 +318,65 @@ test.describe("in the Android app", () => {
     await expect(page).toHaveURL(/\/detail\/series\/tt4001$/);
   });
 
+  // The mock's film is 42 minutes long, the last two its credits.
+  const seekTo = (page: Page, secs: number) =>
+    page.evaluate(
+      (at) => (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__.invoke("player_command", { args: ["seek", String(at), "absolute"] }),
+      secs,
+    );
+
+  // The Windows app's case (Android's player reads no chapters), on the same page.
+  test("the file's chapters don't wait for the community's times, nor go with a late answer", async ({ page }) => {
+    await openTitle(page, SERIES, { touch: true });
+    await page.evaluate(() => {
+      type Invoke = (cmd: string, args: { videoId?: string }) => Promise<unknown>;
+      const tauri = (window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke } }).__TAURI_INTERNALS__;
+      const real = tauri.invoke;
+      let asked = 0;
+      // The first question about the title is answered 6 s later, with nothing.
+      tauri.invoke = (cmd, args) => (cmd === "skip_segments" && args.videoId && !asked++ ? new Promise((r) => setTimeout(r, 6000, [])) : real(cmd, args));
+    });
+    await play(page, true);
+    const parts = page.locator("[data-part]");
+    await expect(parts).toHaveCount(3, { timeout: 3000 });
+    // One more chapter arrives: a second question, answered before the first.
+    const chapters = [["Recap", 0], ["Opening", 20], ["Part A", 110], ["Part B", 900], ["Credits", 2400]].map(([title, time]) => ({ title, time }));
+    await page.evaluate(
+      (value) => (window as unknown as { __tutioPlayer: (e: unknown) => void }).__tutioPlayer({ type: "property", name: "chapter-list", value }),
+      chapters,
+    );
+    await page.waitForTimeout(6500);
+    await expect(parts).toHaveCount(3);
+  });
+
+  test("Back puts away the next episode's card over the credits, then leaves the player", async ({ page }) => {
+    await openTitle(page, SERIES, { touch: true });
+    await play(page, true);
+    await seekTo(page, 2405);
+    const card = page.getByRole("region", { name: "Next episode" });
+    await expect(card).toBeVisible();
+    await androidBack(page);
+    await expect(card).toHaveCount(0);
+    await expect(page).toHaveURL(/\/player/);
+    await androidBack(page);
+    await expect(page).toHaveURL(/\/detail\/series\/tt4001$/);
+  });
+
+  test("Back from the countdown at the end leaves the film alone", async ({ page }) => {
+    await openTitle(page, SERIES, { touch: true });
+    await play(page, true);
+    await seekTo(page, 2520);
+    const countdown = page.getByRole("dialog", { name: "Next episode" });
+    await expect(countdown).toBeVisible();
+    await androidBack(page);
+    await expect(countdown).toHaveCount(0);
+    // The end is in the credits: their card doesn't come in its place.
+    await expect(page.getByRole("region", { name: "Next episode" })).toHaveCount(0);
+    await expect(page).toHaveURL(/\/player/);
+    await androidBack(page);
+    await expect(page).toHaveURL(/\/detail\/series\/tt4001$/);
+  });
+
   test("the small window has neither the button nor the panel", async ({ page }) => {
     await openTitle(page, SERIES, { touch: true });
     await play(page, true);

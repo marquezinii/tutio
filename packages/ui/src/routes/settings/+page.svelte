@@ -261,8 +261,9 @@
     noteTimer = setTimeout(() => (note = null), 3000);
   }
 
-  // AniSkip's times for anime ("Skip intro"): a key of its own, read by the core (tutio_core::keys
-  // ANISKIP), on unless set to "0". A switch that didn't save flips back and says so.
+  // The community's times ("Skip intro"): AniSkip's for anime and, but for the browser, IntroDB's
+  // for films and series. A key of its own, read by the core (tutio_core::keys ANISKIP), on unless
+  // set to "0". A switch that didn't save flips back and says so.
   const ANISKIP_KEY = "skip.aniskip";
   let aniskip = $state(true);
   async function setAniskip(e: Event) {
@@ -753,7 +754,7 @@
       <label class="switch">
         <input type="checkbox" checked={aniskip} onchange={setAniskip} aria-label={t("player.skipAniSkip")} />
         <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("player.skipAniSkipHint")}</span>
+        <span class="hint">{t(inWeb ? "player.skipAniSkipWebHint" : "player.skipAniSkipHint")}</span>
       </label>
 
       {#if discordOffered && !kids}

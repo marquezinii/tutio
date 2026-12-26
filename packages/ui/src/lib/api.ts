@@ -312,7 +312,7 @@ export const api = {
   torrentStats: () => invoke("torrent_stats"),
   torrentRest: () => invoke("torrent_rest"),
   torrentResume: () => invoke("torrent_resume"),
-  /** "Skip intro / recap / credits": the file's chapters and, for anime, AniSkip's times. */
+  /** "Skip intro / recap / credits": the file's chapters and the community's times (AniSkip, IntroDB). */
   skipSegments: (kind: string, videoId: string, chapters: Chapter[], duration: number) =>
     invoke("skip_segments", { kind, videoId, chapters, duration }),
 };

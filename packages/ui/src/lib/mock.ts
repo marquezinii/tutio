@@ -626,7 +626,7 @@ const handlers: Handlers = {
   torrent_stats: () => null,
   torrent_rest: () => mockTorrent("rest"),
   torrent_resume: () => mockTorrent("resume"),
-  skip_segments: ({ chapters, duration }) => mockSkipSegments(chapters, duration),
+  skip_segments: ({ kind, chapters, duration }) => mockSkipSegments(kind, chapters, duration),
   sync_status: () => ({
     available: true,
     email: settings.get("mock.email") ?? null,
