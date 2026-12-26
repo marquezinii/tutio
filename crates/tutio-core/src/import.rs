@@ -18,8 +18,8 @@ use crate::clock::iso8601_secs;
 use crate::error::{Error, Result};
 use crate::rt::Limited;
 use crate::store::{
-    AddonEntry, BACKUP_FORMAT, Backup, LibraryItem, MergeCounts, PROFILE_COLOR, ProfileData,
-    Progress, SeenMark, Store, same_profile_name,
+    AddonEntry, BACKUP_FORMAT, Backup, FINISHED_AT, LibraryItem, MergeCounts, PROFILE_COLOR,
+    ProfileData, Progress, SeenMark, Store, same_profile_name,
 };
 
 /// One person's data from another app, ready to merge.
@@ -459,7 +459,12 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let offset = n(state, "timeOffset").unwrap_or(0.0);
         let duration = n(state, "duration").unwrap_or(0.0);
         let video = s(state, &["video_id"]).unwrap_or_else(|| id.clone());
+        let mut stopped_midway = false;
         if (!removed || temp) && kind != "other" && offset > 0.0 && duration > 0.0 {
+            // When an episode ends, Stremio moves on to the next one and writes 1 ms: here that
+            // is the queued next episode, at exactly 0 (R-LIB-5).
+            let queued = kind != "movie" && offset < 1000.0;
+            stopped_midway = offset / duration < FINISHED_AT;
             data.progress.push(Progress {
                 video_id: video,
                 meta_id: id.clone(),
@@ -467,7 +472,7 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
                 name: name.clone(),
                 poster: poster.clone(),
                 background: None,
-                position_secs: offset / 1000.0,
+                position_secs: if queued { 0.0 } else { offset / 1000.0 },
                 duration_secs: duration / 1000.0,
                 updated_at: last,
                 stream: None,
@@ -476,12 +481,20 @@ pub fn stremio_to_profile(addons: &Value, items: &Value) -> ImportedProfile {
         let flagged = n(state, "flaggedWatched").unwrap_or(0.0) > 0.0;
         let times = n(state, "timesWatched").unwrap_or(0.0) > 0.0;
         if kind == "movie" && (flagged || times) {
+            // Stremio counts a film as watched from 70% and keeps its place: that one, or one
+            // being watched again, is on its Continue watching. A mark as new as the place would
+            // hide it here (R-LIB-6).
+            let marked_at = if stopped_midway {
+                (last - 1).max(0)
+            } else {
+                last
+            };
             data.watched.push(SeenMark {
                 item_id: id.clone(),
                 meta_id: id,
                 meta_type: kind,
                 name,
-                marked_at: last,
+                marked_at,
             });
         }
     }
@@ -1003,6 +1016,58 @@ addon_enabled_states_1={"https\://a/manifest.json"\:true,"https\://b/manifest.js
         // Watched marks hold whether the item stayed in the library or not.
         let seen: Vec<_> = p.data.watched.iter().map(|w| w.item_id.as_str()).collect();
         assert_eq!(seen, ["tt3", "tt5"]);
+    }
+
+    fn merged(items: serde_json::Value) -> Store {
+        let store = Store::open_in_memory().unwrap();
+        let person = stremio_to_profile(&serde_json::json!({}), &items);
+        merge_people(&store, 1, &[person], false).unwrap();
+        store
+    }
+
+    /// Between two episodes Stremio already points at the next one, 1 ms in: here it waits in
+    /// Continue watching as the next episode, not as one begun (R-LIB-5).
+    #[test]
+    fn stremios_next_episode_arrives_queued() {
+        let store = merged(serde_json::json!([
+            {"_id": "tt1", "type": "series", "name": "One", "removed": false, "temp": false,
+             "state": {"timeOffset": 1, "duration": 2_700_000, "video_id": "tt1:1:5",
+                       "lastWatched": "2026-02-01T00:00:00.000Z"}},
+            {"_id": "tt2", "type": "series", "name": "Two", "removed": false, "temp": false,
+             "state": {"timeOffset": 1000, "duration": 2_700_000, "video_id": "tt2:1:5",
+                       "lastWatched": "2026-01-01T00:00:00.000Z"}},
+        ]));
+        let row: Vec<_> = store
+            .continue_watching(1, 5)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.video_id, p.position_secs))
+            .collect();
+        assert_eq!(row, [("tt1:1:5".into(), 0.0), ("tt2:1:5".into(), 1.0)]);
+    }
+
+    /// Stremio counts a film as watched from 70% and keeps its place until 90%: stopped in
+    /// between, or halfway through a second time, it is on its Continue watching, and here too.
+    #[test]
+    fn a_film_seen_and_stopped_midway_is_on_the_row() {
+        let film = |id: &str, offset: u32| {
+            serde_json::json!({
+                "_id": id, "type": "movie", "name": id, "removed": false, "temp": false,
+                "state": {"timeOffset": offset, "duration": 100_000, "video_id": id,
+                          "timesWatched": 1, "lastWatched": "2026-02-01T00:00:00.000Z"}
+            })
+        };
+        let store = merged(serde_json::json!([
+            film("tt75", 75_000),
+            film("tt95", 95_000),
+            film("tt0", 0)
+        ]));
+        let row = store.continue_watching(1, 5).unwrap();
+        let row: Vec<&str> = row.iter().map(|p| p.video_id.as_str()).collect();
+        assert_eq!(row, ["tt75"]);
+        for id in ["tt75", "tt95", "tt0"] {
+            assert!(store.is_seen(1, id).unwrap(), "{id}");
+        }
     }
 
     fn person(name: &str, listed: &[&str]) -> ImportedProfile {
