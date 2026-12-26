@@ -96,6 +96,11 @@ class RulesTest {
   }
 
   @Test
+  fun the_end_comes_after_the_place_it_is_at() {
+    assertEquals(listOf("time-pos" to 600.181, "eof-reached" to true), MediaRules.atEnd(600_181L))
+  }
+
+  @Test
   fun a_seek_lands_inside_the_title() {
     // A minute into a ten-minute title, unless said otherwise.
     fun target(seconds: Double, relative: Boolean = false, percent: Double? = null, duration: Long? = 600_000L) =

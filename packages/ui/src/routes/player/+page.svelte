@@ -190,7 +190,7 @@
   // could arrive after this one started).
   const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
   let speed = $state(request?.speed ?? 1);
-  // Sync for the file playing, in seconds (lib/player/delay.ts): back to 0 with every source.
+  // Sync for the file playing, in seconds (lib/player/delay.ts): back to 0 with another source.
   // Android has no audio delay (Media3 keeps time by the audio), so it isn't offered there.
   let subDelay = $state(0);
   let audioDelay = $state(0);
@@ -453,8 +453,8 @@
     // The previous link's tracks (and its last subtitle) mean nothing for this one.
     tracks = [];
     lastSub = null;
-    subDelay = 0;
-    audioDelay = 0;
+    // The same file opened again is as out of sync as it was.
+    if (!same) subDelay = audioDelay = 0;
     chapters = [];
     segments = [];
     segmentsAsked = "";
@@ -491,9 +491,9 @@
       // Opened after the app was left: this one has to stop too.
       if (offScreen()) mindTorrent();
       api.playerSet("speed", speed).catch(() => {});
-      // mpv keeps both delays from one file to the next, like the speed.
-      api.playerSet("sub-delay", 0).catch(() => {});
-      if (audioDelayOffered) api.playerSet("audio-delay", 0).catch(() => {});
+      // mpv keeps both delays from one file to the next, like the speed; the others forget them.
+      api.playerSet("sub-delay", subDelay).catch(() => {});
+      if (audioDelayOffered) api.playerSet("audio-delay", audioDelay).catch(() => {});
       // Android: the small window's buttons, named in the app's language, and how far back and
       // forward go. Here, once the player exists (before the first title it doesn't, and the
       // names would be lost).

@@ -328,8 +328,9 @@ test("what was watched: one line per title, taken out one at a time or all at on
   await expect(lines).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Remove Amélie from the history" })).toBeFocused();
   const gone = [...server.progress, ...server.watched].filter((r) => r.deleted);
-  // The last one tells the devices to forget the time spent on it too (R-LIB-14).
-  expect(gone.map((r) => r.item_id ?? r.video_id)).toEqual(["tt9:1:3", "tt9:1:1", "tt9:1:2", "viewing|tt9"]);
+  // Then the devices are told to forget the time spent on it too (R-LIB-14), and that the one
+  // stopped midway isn't watched either, whatever Trakt says (R-TRK-4).
+  expect(gone.map((r) => r.item_id ?? r.video_id)).toEqual(["tt9:1:3", "tt9:1:1", "tt9:1:2", "viewing|tt9", "tt9:1:3"]);
 
   await page.getByRole("button", { name: "Clear the history" }).click();
   await page.getByRole("button", { name: "Clear everything" }).click();

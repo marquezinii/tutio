@@ -89,6 +89,10 @@ release is published; each GitHub release also lists every commit.
   the media keys, headphones and the next episode button work.
 - A title that doesn't open says why in plain words and has a "Try again" button.
 - It opens with Tutio's mark while the program downloads, and says so when that takes too long.
+- Subtitles are as large as in the apps, stay above the controls and no longer show codes such
+  as {\an8}. The ones inside an HLS film are in the menu, off until you pick them.
+- More HLS sources play, and a dub named only in the source's title no longer starts with
+  subtitles in the same language.
 
 ### Watching
 - **Playing starts sooner.** In automatic mode Tutio looks for sources as soon as you open a
@@ -164,11 +168,16 @@ release is published; each GitHub release also lists every commit.
 - Android: picture-in-picture. Leave Tutio while a film plays (or tap the new button in the
   player) and it keeps going in a small window over your other apps, with its own play/pause.
   Closing the small window pauses the film, and calls still pause it as before.
-- "Skip intro", "Skip recap" and "Skip credits": a button appears while one plays (S on a
-  keyboard). It comes from the file's own chapters on Windows and, for anime from add-ons that
-  use MyAnimeList or Kitsu codes, from AniSkip's community times (on Windows and Android). Using
-  AniSkip tells it which anime and episode is playing; Settings › Video and sound turns it off. At the
-  end of an episode, "Up next" takes over from "Skip credits".
+- **Skip intro, recap and credits, on films and ordinary series too.** A button appears while
+  one plays (S on a keyboard). The times come from the file's own chapters and, on Windows and
+  Android, from two communities: IntroDB and, for anime, AniSkip. Asking them tells them which
+  title and episode is playing; one switch in Settings › Video and sound turns both off. They
+  only skip by themselves when Tutio is sure of the times.
+- The next episode is offered as soon as the credits start, without a countdown, and playing it
+  counts the current one as finished. Tutio also says when there is a scene after the credits,
+  and one press takes you to it.
+- The player's timeline shows the intro, the recap, the credits, a scene after them and the
+  file's chapters, and names the place under the pointer.
 - Resuming a title can no longer leave a black screen with no other source tried.
 - The next episode starts where you left it if you had started it before.
 - Live channels no longer fill Continue watching; "Clear" now clears all of it.
@@ -189,6 +198,24 @@ release is published; each GitHub release also lists every commit.
   to what your account can still sync; Settings says how much stayed on the service. Per
   profile and per device, never from a kids profile. Trakt follows in a later version, once it
   approves Tutio's app.
+- Windows: the keyboard's media keys, a headset's buttons and Windows' media panel control the
+  film, with its title and episode.
+- Android: a headset's buttons and media keys play, pause and seek; the small window has back
+  and forward buttons.
+- Android: the screen no longer turns off while a source is being found, which left the next
+  episode paused. The brightness you set by swiping stays for the next episode, and pulling down
+  the status bar no longer changes brightness or volume.
+- **Subtitles in your language come first, and sooner.** They show as soon as they download,
+  without waiting for the others; one from an add-on takes over when the film only has other
+  languages, unless you picked a track yourself; and picking "Portuguese" once no longer puts
+  Portugal's ahead of Brazil's in the next titles.
+- Subtitles are no longer last, or missing, when an add-on uses another code for your language.
+  Android: accents show correctly in older subtitle files.
+- Torrents: peers are found again as soon as the internet is back, and the player says when
+  you're offline. One you just closed reopens at once, and a season pack without your episode is
+  skipped instead of playing another one.
+- Android: a torrent stops downloading and sharing 30 seconds after you leave the app, and goes
+  on when you return. One you picked yourself is waited for as long as it takes.
 
 ### Your data
 - Settings says when something you changed on this device hasn't reached your account yet,
@@ -217,8 +244,41 @@ release is published; each GitHub release also lists every commit.
 - Continue watching across devices whose clocks disagree: marking an episode as seen takes it
   off the row everywhere, watching it again brings it back, and every device shows the same
   episode when two were watched in the same second.
+- **Watch history.** The Library shows what each profile has watched, latest first. Any title
+  can be taken out on all your devices, with its progress, seen marks and time watched.
+- **Time watched.** Tutio keeps how long each profile watches each title, by day and time of
+  day, on your devices and, with an account, in your account. Nobody else gets it. Settings can
+  switch it off or erase it, and backups include it.
+- **Bring a list.** Library › Import list takes an IMDb CSV or a list a friend shared, and shows
+  what is in it before adding anything. Share list copies your library or one of your lists,
+  with only names, types and IMDb codes.
+- Tutio can ask who's watching again after 5 to 60 minutes without use (Settings › This device).
+  It never interrupts a video.
+- Sync: a film left paused on one device no longer goes back to the old place after you watched
+  further on another, with SIMKL connected too, and neither does the next episode in Continue
+  watching.
+- Sync: the place you stopped at leaves the phone sooner, other devices' changes arrive sooner,
+  and a long history no longer gets stuck on a slow connection. In the browser, what you change
+  reaches your other devices even if you close the tab soon after.
+- Sync: add-ons keep the same order on every device, and adding, removing or switching one off
+  updates the open screens on the others right away. Cinemeta or OpenSubtitles, once removed, no
+  longer comes back months later.
+- Sync: a profile deleted on one device and changed later on another no longer comes back empty,
+  and joining another account after deleting one no longer replaces its main profile.
+- Signing out with changes that haven't reached your account says plainly that they would be
+  lost, with "Export backup" right there.
+- Importing or restoring asks a slow add-on again before giving up on it, and says how many were
+  left out, and why. Restoring without internet no longer leaves Home without catalogs.
 
 ### Look and feel
+- **What to watch tonight?** Say how long you have and what you feel like, and get three titles
+  that fit, each with its reason, its length and the time it would end. "Surprise me" picks one
+  for you. It is a row on Home, which Settings › Home screen can hide.
+- **What you have seen has a small check** on its poster: films, and series once you have seen
+  every episode that is out. "Hide what I've seen" (Settings › Appearance) keeps seen titles out
+  of Home and Explore, and the Library has "To watch" and "Seen" filters.
+- **A film's page shows its whole saga** in release order, with what you have seen and which one
+  to watch next. In a kids profile, only the films it may see.
 - Explore separates its three choices: films or series, the catalog, and the genre, whose row
   scrolls with arrows on the PC. Posters fill the width of the window.
 - Library starts with its name and your lists, the calendar puts each day beside its episodes,
@@ -254,8 +314,28 @@ release is published; each GitHub release also lists every commit.
   by its address, sign in, or restore a backup), make a profile with a portrait for each person,
   and create or sign in to an account so everything reaches every device. What is already done
   turns into a quick confirmation. Settings › Profiles › "Set up again" opens it any time.
+- Windows: Tutio opens where you left its window, at the same size, maximized or not, and fits
+  smaller screens the first time. Ctrl + and Ctrl − (or Ctrl + wheel) make everything larger or
+  smaller, and F11 is full screen in the player.
+- Titles made in the app's language keep their own name, such as "Cidade de Deus" in Portuguese,
+  and new releases get their translated title and poster within days instead of up to a month.
+- Kids profiles show titles that Spain and Portugal rate for children too, and say when age
+  ratings can't be checked instead of an empty screen, which then fills by itself.
+- Libraries with thousands of titles open much faster.
 
 ### Add-ons and browsing
+- **Search finds more, and says more.** A sequel by its number ("gladiator 2"), "rick e morty"
+  however the title writes its "and", and titles from your library and history, even without
+  internet. When an add-on doesn't answer, Tutio says so and offers to try again; one that is
+  slow no longer holds up every letter you type.
+- What an add-on gains after you installed it (a new year, a new list) arrives by itself, at
+  most once a day, without removing and installing it again. Home's rows of new films and series
+  follow the year.
+- An add-on that still has to be set up is no longer installed as if it were ready: Tutio says
+  so and opens its settings page. An address can be typed without https://.
+- Windows: Settings › Add-ons can let "Install" buttons on add-on pages open Tutio with the
+  address filled in. Off by default, and nothing installs until you press Install.
+- For you can be filtered by genre, year and IMDb rating.
 - **Discover starts with For you**: suggestions from what each profile watches, each with its
   reason ("Because you finished Dark", "With Pedro Pascal"). Never something already seen,
   started or saved; "Not interested" changes the page at once, and Adjust shows your choices.
@@ -294,6 +374,11 @@ release is published; each GitHub release also lists every commit.
 - The account page lives on its own address (app.tutio.online), away from the public site: its
   session stays in the open tab only, it has no visit statistics or cookies, a PIN is hashed in
   the browser before it leaves, and search engines are asked not to list it.
+- Windows: a downloaded subtitle can no longer make Tutio open other files or network shares.
+- An add-on can no longer hide a second request inside a source's request headers.
+- Settings says that watching a torrent also shares it; uploads are capped at 2 Mbit/s.
+- For "What to watch tonight?", TMDB may get the mood's genre and the longest length you choose,
+  under the same switch as before ("Titles and posters in your language").
 
 ### Settings
 - **Your language, by itself.** Until you choose one, Tutio is in your device's language (or
@@ -413,3 +498,17 @@ release is published; each GitHub release also lists every commit.
   the list.
 - A torrent that couldn't be opened because the previous one was still closing no longer keeps
   downloading in the background.
+- Home and Search show today's lists sooner after days away, and a slow add-on no longer holds
+  back the big picture at the top.
+- An episode dated for tomorrow is no longer offered, or marked as new, the evening before.
+- Windows: F5 or Ctrl+R during a film no longer leaves it playing out of sight with a window
+  that won't close, and the window can be moved or closed while a trailer or the PIN prompt is
+  open.
+- Android: when the phone's WebView is too old, Tutio says so and offers the update instead of a
+  blank screen.
+- Search: going back from a popular title returns to its card; on a phone, Enter puts the
+  keyboard away.
+- A title saved from Home is recognised on its own page, and one press removes it. Finding a
+  title in the Library ignores accents.
+- Settings: what an export or a restore did stays on screen instead of vanishing after 3
+  seconds.
