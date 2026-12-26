@@ -54,8 +54,9 @@ test.describe("the next episode", () => {
     await playSeries(page, core);
     await seekTo(page, 560);
     await expect.poll(() => places(core).some(([id]) => id === "tt5000:1:2")).toBe(true);
+    const from = core.asked.length;
     await page.close({ runBeforeUnload: true });
-    await expect.poll(() => core.asked.some((a) => a.cmd === "sync_now")).toBe(true);
+    await expect.poll(() => core.asked.slice(from).some((a) => a.cmd === "sync_now")).toBe(true);
     expect(overTheNext(core, 0.92 * 600)).toEqual([]);
   });
 
@@ -248,6 +249,42 @@ test.describe("where the film was left", () => {
     await expect.poll(() => position(page)).toBeGreaterThan(301);
     await page.keyboard.press("k");
     await expect.poll(() => places(core).at(-1)?.[1]).toBeGreaterThanOrEqual(301);
+  });
+
+  // The phone went on with it, and this computer hasn't heard: its older place, saved again, would
+  // go over the phone's on every device.
+  test.describe("on another device meanwhile", () => {
+    const setUp = async (page: Page, context: Parameters<typeof webVersion>[0]) => {
+      const core = await webVersion(context, { "whole.wav": {} });
+      core.answers.continue_watching = [left(100)];
+      core.answers.progress_get = left(100);
+      await page.goto("/");
+      await expect(page.getByRole("link", { name: /Long Film/ }).first()).toBeVisible();
+      return core;
+    };
+    const resume = (page: Page) => page.getByRole("link", { name: /Long Film/ }).first().click();
+
+    test("it opens at the newer place, brought by a sync asked for then", async ({ page, context }) => {
+      const core = await setUp(page, context);
+      core.answers.sync_now = async () => {
+        await new Promise((r) => setTimeout(r, 400));
+        core.answers.progress_get = { ...left(400), updatedAt: 9 };
+        return { pulled: 1, pushed: 0 };
+      };
+      await resume(page);
+      await expect(pause(page)).toBeVisible();
+      await expect.poll(() => position(page)).toBeGreaterThan(399);
+      expect(places(core).every(([, secs]) => Number(secs) >= 400)).toBe(true);
+    });
+
+    test("a server that doesn't answer holds it only for a moment", async ({ page, context }) => {
+      const core = await setUp(page, context);
+      core.answers.sync_now = () => new Promise(() => {});
+      await resume(page);
+      await expect(pause(page)).toBeVisible({ timeout: 8000 });
+      await expect.poll(() => position(page)).toBeGreaterThan(100);
+      expect(await position(page)).toBeLessThan(130);
+    });
   });
 
   for (const mode of ["auto", "manual"]) {

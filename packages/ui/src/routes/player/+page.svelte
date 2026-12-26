@@ -48,7 +48,7 @@
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, queuePlayback, takePlayback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
-  import type { Candidate, Chapter, PlayerEvent, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
+  import type { Candidate, Chapter, PlayerEvent, Progress, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
 
   interface Track {
     id: number;
@@ -262,6 +262,9 @@
   let peerlessSince: number | null = null;
   let fallback = $state(true);
   let resumeAt: number | undefined;
+  // Where another device may have left the film meanwhile (`newsOfOthers`): the first source waits
+  // for it. Null once it did.
+  let latest: Promise<Progress | null> | null = null;
   let attemptStart = 0;
   // Android was elsewhere while this source opened: how long it took says nothing of the source.
   let away = false;
@@ -421,6 +424,12 @@
       // No answer, or none in time (long into a film the add-ons are asked anew, and may be
       // down by then): what was left of the last one is still worth trying.
       if (found.length) queue = found;
+    }
+    if (latest) {
+      const newer = await latest;
+      latest = null;
+      if (exiting || search !== searches) return;
+      resumeAt = placeIn(newer) ?? resumeAt;
     }
     let c = queue.shift();
     if (engineDown && c && isTorrent(c)) {
@@ -1324,6 +1333,19 @@
     flash(v === 0 ? "mute" : "volume", `${v}%`);
   }
 
+  /** Where to go on from, in a film left there; nowhere in one that was over (R-LIB-3). */
+  const placeIn = (p: Progress | null) => (p && p.durationSecs > 0 && p.positionSecs / p.durationSecs < FINISHED ? p.positionSecs : undefined);
+
+  /** How long the first source may wait for what other devices did. */
+  const SYNC_WAIT_MS = 1500;
+  /**
+   * What this device doesn't know yet of a film watched further on another one (R-LIB-2): opened at
+   * the older place, its first save would go over the newer one on every device. Without an account
+   * it says so at once. What came is read even when the sync isn't over: it brings before it sends.
+   */
+  const newsOfOthers = () =>
+    Promise.race([api.syncNow().catch(() => {}), new Promise((r) => setTimeout(r, SYNC_WAIT_MS))]);
+
   let exiting = false;
   async function exit() {
     if (exiting) return;
@@ -1657,16 +1679,25 @@
 
     (async () => {
       const { meta, videoId } = request;
+      const resumes = !request.fromStart && !LIVE_TYPES.has(meta.type);
+      const news = resumes ? newsOfOthers() : Promise.resolve();
       if (request.video)
-        before = Promise.all([api.watchedFor(meta.id), api.continueWatching()]).then(
-          ([seen, rows]) => ({ seen: new Set(seen), waiting: rows.find((r) => r.metaId === meta.id)?.videoId ?? null }),
-          () => ({ seen: new Set(), waiting: null }),
-        );
+        before = news
+          .then(() => Promise.all([api.watchedFor(meta.id), api.continueWatching()]))
+          .then(
+            ([seen, rows]) => ({ seen: new Set(seen), waiting: rows.find((r) => r.metaId === meta.id)?.videoId ?? null }),
+            () => ({ seen: new Set(), waiting: null }),
+          );
       const [prefs, saved] = await Promise.all([
         loadPlayerPrefs(),
         api.progress(videoId).catch(() => null),
       ]);
       if (exiting) return;
+      if (resumes) {
+        resumeAt = placeIn(saved);
+        const known = saved?.updatedAt ?? 0;
+        latest = news.then(() => api.progress(videoId)).then((p) => (p && p.updatedAt > known ? p : null), () => null);
+      }
       fallback = prefs.sourceMode !== "manual";
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
@@ -1683,8 +1714,6 @@
           return;
         }
       }
-      const resumable = saved && saved.durationSecs > 0 && saved.positionSecs / saved.durationSecs < FINISHED;
-      resumeAt = resumable && !request.fromStart ? saved.positionSecs : undefined;
       if (request.video)
         nextVideo()
           .then((v) => {
