@@ -238,6 +238,40 @@ test("an episode of a series without seasons is called by its number alone", asy
   await expect(page.getByText(/S0/)).toHaveCount(0);
 });
 
+test.describe("an episode resumed from Home", () => {
+  const goOn = async (page: Page, core: Core, show: ReturnType<typeof series>, videoId: string) => {
+    core.answers.meta = show;
+    core.answers.auto_sources = [source("episode.wav")];
+    core.answers.continue_watching = [
+      { videoId, metaId: show.id, metaType: "series", name: show.name, positionSecs: 200, durationSecs: 600, updatedAt: 5, stream: null },
+    ];
+    await page.goto("/");
+    const card = page.getByRole("link", { name: new RegExp(show.name) }).first();
+    const said = await card.innerText();
+    await card.click();
+    await expect(pause(page)).toBeVisible();
+    return said;
+  };
+  const heading = (page: Page) => page.getByRole("heading", { name: "Long Show" }).locator("..");
+
+  // Only its id is known there; the name comes with the series' own page.
+  test("has its name in the player, as when it is started from the title's page", async ({ page, context }) => {
+    const core = await webVersion(context, { "episode.wav": {} });
+    expect(await goOn(page, core, series(), "tt5000:1:2")).toContain("S1 E2");
+    await expect(heading(page)).toContainText("S1 E2");
+    await expect(heading(page)).toContainText("Part 2");
+  });
+
+  test("of an anime without seasons has its number, on the card and in the player", async ({ page, context }) => {
+    const core = await webVersion(context, { "episode.wav": {} });
+    const anime = series();
+    const videos = [40, 41, 42].map((n) => ({ id: `kitsu:1376:${n}`, title: `Part ${n}`, season: null, episode: n, released: "2020-01-01T00:00:00.000Z" }));
+    expect(await goOn(page, core, { ...anime, id: "kitsu:1376", videos }, "kitsu:1376:41")).toContain("Episode 41");
+    await expect(heading(page)).toContainText("Episode 41");
+    await expect(heading(page)).toContainText("Part 41");
+  });
+});
+
 test.describe("before the first picture", () => {
   test("a click on the loading film doesn't pause it", async ({ page, context }) => {
     let answer = () => {};

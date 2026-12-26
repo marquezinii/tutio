@@ -335,9 +335,11 @@
     if (!v.season && seasonless !== false) return seasonless && v.episode != null ? t("detail.episode", { n: v.episode }) : "";
     return t("episode.short", { s: v.season ?? 0, e: v.episode ?? 0 });
   }
-  // Series: the show on top, the episode under it (its code, then its title when known).
-  const episodeCode = $derived(request?.video ? epCode(request.video) : "");
-  const episodeTitle = $derived(request?.video?.title ?? "");
+  // Series: the show on top, the episode under it (its code, then its title when known). Resumed
+  // from Home, only its id is known until the title's page answers.
+  let episode = $state.raw(request?.video);
+  const episodeCode = $derived(episode ? epCode(episode) : "");
+  const episodeTitle = $derived(episode?.title ?? "");
   const subsOn = $derived(subTracks.some((tr) => tr.selected));
   const sourceLabel = $derived(current ? candidateLabel(current) : "");
 
@@ -855,9 +857,9 @@
     const now = playing
       ? {
           title: request.meta.name,
-          season: request.video?.season ?? null,
-          episode: request.video?.episode ?? null,
-          episodeTitle: request.video?.title ?? null,
+          season: episode?.season ?? null,
+          episode: episode?.episode ?? null,
+          episodeTitle: episode?.title ?? null,
           poster: request.meta.poster ?? null,
           positionSecs: time,
           durationSecs: duration > 0 && !LIVE_TYPES.has(request.meta.type) ? duration : null,
@@ -1465,8 +1467,8 @@
   // film is in the small window (PlayerPlugin.kt): it only learns what is playing.
   const nowPlaying = $derived.by(() => {
     if (!request) return null;
-    const { meta, video } = request;
-    const code = video && [episodeCode, episodeTitle].filter(Boolean).join(" · ");
+    const { meta } = request;
+    const code = [episodeCode, episodeTitle].filter(Boolean).join(" · ");
     return code ? { title: code, show: meta.name } : { title: meta.name };
   });
   const systemControls: Controls = {
@@ -1793,6 +1795,12 @@
           if (exiting) return;
           runtimeMins = runtimeMinutes(m.runtime);
           seasonless = !hasSeasons(m.videos ?? []);
+          // Not for a film, which some add-ons list among its own videos.
+          const own = request.video && m.videos?.find((v) => v.id === request.videoId);
+          if (own) {
+            episode = { ...own, title: own.title || request.video?.title };
+            tellDiscord();
+          }
           // The length may have come first and been judged without the runtime.
           if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"), { clip: true });
           else settleCredit();

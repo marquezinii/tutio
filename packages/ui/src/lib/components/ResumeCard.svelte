@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatDate, t } from "#lib/i18n/index.svelte.ts";
   import type { Progress, Video } from "#lib/types.ts";
-  import { episodeOf, formatTime, resume } from "#lib/playback.svelte.ts";
+  import { episodeLabel, formatTime, resume } from "#lib/playback.svelte.ts";
   import Icon from "./Icon.svelte";
   import { ART_RETRY_MS, artCandidates, cardBackground } from "#lib/ui.svelte.ts";
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
@@ -18,11 +18,7 @@
 
   const pct = $derived(Math.min(100, (item.positionSecs / item.durationSecs) * 100));
   const left = $derived(Math.max(0, item.durationSecs - item.positionSecs));
-  // "tt123:2:5" → "T2 E5" (localised) for series episodes.
-  const episode = $derived.by(() => {
-    const v = episodeOf(item.videoId);
-    return v ? t("episode.short", { s: v.season ?? 0, e: v.episode ?? 0 }) : null;
-  });
+  const episode = $derived(episodeLabel(item.videoId));
   // Queued by the player after the previous episode ended: nothing watched yet.
   const upNext = $derived(item.positionSecs <= 0);
   // A queued episode may only be announced: the card says when it comes and opens the title's
