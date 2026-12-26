@@ -3,6 +3,10 @@
   // keep no place until they are asked again, or the page would be longer than it was left.
   import { perCache } from "#lib/cache.ts";
   const emptyRows = perCache(() => new Set<string>());
+  // And the ones of wide pictures (channels, videos), which are not as tall as posters.
+  const wideRows = perCache(() => new Set<string>());
+  /** Titles drawn in a row with "See all": an add-on may send thousands at once. */
+  const MAX_CARDS = 100;
 </script>
 
 <script lang="ts">
@@ -32,6 +36,7 @@
     exclude,
     from = 0,
     hideSeen = false,
+    places,
   }: {
     catalog: CatalogRef;
     genre?: string;
@@ -45,6 +50,8 @@
     from?: number;
     /** Leave out what the profile has seen, when it asked for that (R-LIB-12). */
     hideSeen?: boolean;
+    /** Where the page keeps how far its rows were scrolled (see Shelf). */
+    places?: Map<string, number>;
   } = $props();
 
   // Raw: the add-on's answer is only ever replaced whole, never changed in place.
@@ -57,18 +64,26 @@
   const asked = $derived([catalog.transportUrl, catalog.type, catalog.id, genre, ranked, from].join("|"));
   const cameEmpty = emptyRows();
   const flat = untrack(() => cameEmpty.has(asked));
+  const cameWide = wideRows();
+  // The cards of a ranked row are always posters.
+  const isWide = (row: MetaPreview[]) => !ranked && row.every((m) => m.posterShape === "landscape");
+  const wide = $derived(items?.length ? isWide(items) : cameWide.has(asked));
   let sentinel: HTMLElement;
 
   function load() {
+    error = null;
     const list = api.catalog(catalog, genre);
     Promise.all([list, hideSeen ? seenFilter(list) : null])
       .then(([r, hidden]) => {
         // Some add-ons list a title twice: the row shows it once.
-        const once = r.filter((m, i) => m.id !== exclude && r.findIndex((x) => x.id === m.id) === i);
-        const row = ranked ? once.slice(0, 10) : once.slice(from);
-        items = hidden ? row.filter((m) => !hidden(m.id)) : row;
+        const taken = new Set([exclude]);
+        const once = r.filter((m) => !taken.has(m.id) && taken.add(m.id));
+        const row = (ranked ? once.slice(0, 10) : once.slice(from)).filter((m) => !hidden?.(m.id));
+        items = more ? row.slice(0, MAX_CARDS) : row;
         if (items.length) cameEmpty.delete(asked);
         else cameEmpty.add(asked);
+        if (items.length && isWide(items)) cameWide.add(asked);
+        else cameWide.delete(asked);
         // The cards in view ask anyway; asking for the first ones together saves calls.
         request(...items.slice(0, 14));
       })
@@ -77,9 +92,7 @@
 
   // Failed for want of internet, most likely: asked again once it is back.
   onBack(() => {
-    if (!error) return;
-    error = null;
-    load();
+    if (error) load();
   });
 
   // Built and fetched shortly before the row scrolls into view. A wider margin (it was 600px)
@@ -99,15 +112,18 @@
   });
 </script>
 
-<div class="slot" class:mounted class:ranked class:flat bind:this={sentinel}>
+<div class="slot" class:mounted class:ranked class:wide class:flat bind:this={sentinel}>
   {#if mounted && !(items && items.length === 0)}
-    <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined}>
+    <Shelf title={title ?? catalog.name} note={note ?? typeLabel(catalog.type)} more={items?.length ? more : undefined} place={items ? asked : undefined} {places}>
       {#if items}
         {#each items as meta, i (meta.id)}
           {#if ranked}<RankCard {meta} rank={i + 1} />{:else}<PosterCard {meta} />{/if}
         {/each}
       {:else if error}
-        <p class="muted err">{t("row.failed", { addon: catalog.addonName })}</p>
+        <div class="err">
+          <p class="muted">{t("row.failed", { addon: catalog.addonName })}</p>
+          <button class="btn small" onclick={load}>{t("common.retry")}</button>
+        </div>
       {:else}
         {#each Array(9) as _, i (i)}
           <div class="ph" class:ranked>
@@ -133,6 +149,13 @@
   .slot.ranked:not(.mounted) {
     height: calc(var(--poster-w) * 1.5 + 59px);
   }
+  /* Wide pictures are about as tall as a poster is wide (16:9 at 1.78 times its width). */
+  .slot.wide {
+    --shelf-h: calc(var(--poster-w) + 89px);
+  }
+  .slot.wide:not(.mounted) {
+    height: calc(var(--poster-w) + 89px);
+  }
   .slot.flat:not(.mounted) {
     height: 0;
     margin: 0;
@@ -148,6 +171,12 @@
   .ph .skeleton {
     aspect-ratio: 2 / 3;
     border-radius: var(--radius-m);
+  }
+  .wide .ph {
+    width: calc(var(--poster-w) * 1.78);
+  }
+  .wide .ph .skeleton {
+    aspect-ratio: 16 / 9;
   }
   .ph span {
     display: block;
@@ -165,6 +194,12 @@
     height: calc(var(--poster-w) * 1.5);
     display: flex;
     align-items: center;
+    gap: 16px;
+  }
+  .wide .err {
+    height: var(--poster-w);
+  }
+  .err p {
     margin: 0;
   }
 </style>

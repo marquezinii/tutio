@@ -12,6 +12,7 @@
     noSources: boolean;
     sourcesHintDismissed: boolean;
     kidsBlocked: KidsStatus["blocked"];
+    places: Map<string, number>;
   }>();
   // Report the launch time once, the first time Home has settled its hero (or that it has none).
   let reported = false;
@@ -85,8 +86,10 @@
   const asksTonight = $derived(ui.showTonight && !!catalogs?.length && !kidsBlocked && !noSources);
   // Moves on when rows that came back empty are to be asked again.
   let rowsAsked = $state(0);
+  // How far each row was scrolled. Not "Continue watching": what was just watched is its first card.
+  const places = back?.places ?? new Map<string, number>();
   beforeNavigate(() =>
-    keep({ catalogs, offered, discovered, resume, saved, featured, importHint, noSources, sourcesHintDismissed, kidsBlocked }),
+    keep({ catalogs, offered, discovered, resume, saved, featured, importHint, noSources, sourcesHintDismissed, kidsBlocked, places }),
   );
   const kids = $derived(isKids());
 
@@ -326,7 +329,7 @@
     {/if}
 
     {#if savedMetas.length && ui.showMyList}
-      <Shelf title={t("home.myList")} more="/library">
+      <Shelf title={t("home.myList")} more="/library" place="library" {places}>
         {#each savedMetas as meta (meta.id)}
           <PosterCard {meta} />
         {/each}
@@ -334,7 +337,7 @@
     {/if}
 
     {#each rows as row, i (`${row.key}:${i}:${rowsAsked}`)}
-      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} hideSeen={!row.ranked} />
+      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} hideSeen={!row.ranked} {places} />
     {/each}
   </div>
 {/if}
