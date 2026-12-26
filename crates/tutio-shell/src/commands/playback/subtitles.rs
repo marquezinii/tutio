@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use tutio_core::Addon;
 use tutio_core::keys;
+use tutio_core::subtitle_files::{self, Answers};
 use tutio_core::subtitles::{self, AddonSubtitle, SubsChoice};
 use tutio_core::types::Subtitle;
 
@@ -80,31 +81,28 @@ pub(super) async fn stream_subtitles(
     choose(state, player, vec![(String::new(), own)], file_name, on).await
 }
 
-/// Subtitles from subtitle addons (OpenSubtitles and others), looked up once the video plays
-/// so a slow addon never delays the picture, as [`choose`] leaves them. Empty when there are none
-/// or a newer title started.
+/// Subtitles from these subtitle addons (OpenSubtitles and others), looked up once the video plays
+/// so a slow addon never delays the picture, as [`choose`] leaves them, and the addons that gave
+/// no answer. Neither when a newer title started.
 pub(super) async fn addon_subtitles(
     state: &AppState,
     player: &SharedPlayer,
     generation: u64,
-    kind: String,
-    video_id: String,
+    addons: &[Addon],
+    (kind, video_id): (&str, &str),
     file_name: Option<&str>,
-) -> Vec<AddonSubtitle> {
-    let addons: Vec<Addon> = state.enabled_addons().await;
+) -> (Vec<AddonSubtitle>, Vec<Addon>) {
     let on = player.get("sid").await.ok().flatten();
-    let answers = tutio_core::subtitle_files::from_addons(
-        &state.client,
-        &addons,
-        &kind,
-        &video_id,
-        file_name,
-    )
-    .await;
-    if answers.is_empty() || state.play_gen.load(Ordering::SeqCst) != generation {
-        return Vec::new();
+    let Answers { given, silent } =
+        subtitle_files::from_addons(&state.client, addons, kind, video_id, file_name).await;
+    if state.play_gen.load(Ordering::SeqCst) != generation {
+        return Default::default();
     }
-    choose(state, player, answers, file_name, on).await
+    if given.is_empty() {
+        return (Vec::new(), silent);
+    }
+    let subs = choose(state, player, given, file_name, on).await;
+    (subs, silent)
 }
 
 /// These answers as the menu gets them: the person's subtitle languages first, and one of those

@@ -188,6 +188,8 @@ pub struct Web {
     pub(crate) sources: std::sync::Arc<tutio_core::sources::SourceCache>,
     /// What this browser's `<video>` decodes; nothing until the page says (`web_caps`).
     pub(crate) caps: Mutex<tutio_core::autopick::BrowserCaps>,
+    /// How many sources asked for the add-ons' subtitles (`web_subtitles`): the latest one plays.
+    pub(crate) subtitles_asked: Cell<u32>,
     /// Held while a PIN is checked (`tutio_core::store::switch_profile`).
     pub(crate) pin_turn: Mutex<()>,
     pub(crate) config: Config,
@@ -242,6 +244,7 @@ impl Web {
             tmdb,
             sources: Default::default(),
             caps: Mutex::default(),
+            subtitles_asked: Cell::default(),
             pin_turn: Mutex::new(()),
             config,
             host,
