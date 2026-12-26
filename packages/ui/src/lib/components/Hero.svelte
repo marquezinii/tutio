@@ -537,4 +537,53 @@
   :global(html.mobile) .rotation {
     bottom: 6px;
   }
+  /* Held sideways: the card is as wide as the screen, with the words on its left and the dots in
+     its corner. */
+  @media (orientation: landscape) and (max-height: 480px) {
+    :global(html.mobile) .hero {
+      padding-top: calc(var(--topbar-h) + 4px);
+    }
+    :global(html.mobile) .stage {
+      width: 100%;
+      height: calc(100vh - var(--topbar-h) - var(--bottomnav-h) - 20px);
+      aspect-ratio: auto;
+    }
+    :global(html.mobile) .shade {
+      background:
+        linear-gradient(to right, rgba(8, 10, 16, 0.9), rgba(8, 10, 16, 0.5) 38%, transparent 68%),
+        linear-gradient(to top, rgba(8, 10, 16, 0.6), transparent 50%);
+    }
+    :global(html.mobile) .copy {
+      align-items: flex-start;
+      width: min(400px, 56%);
+      padding: 0 0 20px 24px;
+      text-align: left;
+    }
+    :global(html.mobile) .logo {
+      --logo-x: left;
+      --logo-w: 300px;
+      --logo-h: 84px;
+      justify-content: flex-start;
+    }
+    :global(html.mobile) .facts {
+      justify-content: flex-start;
+    }
+    :global(html.mobile) .actions {
+      width: 300px;
+    }
+    :global(html.mobile) .dots {
+      position: absolute;
+      right: calc(var(--gutter) + 14px);
+      bottom: 16px;
+      margin: 0;
+    }
+    :global(html.mobile) .dots.beside {
+      right: calc(var(--gutter) + 46px);
+    }
+    :global(html.mobile) .rotation {
+      z-index: 1;
+      right: calc(var(--gutter) + 14px);
+      bottom: 16px;
+    }
+  }
 </style>

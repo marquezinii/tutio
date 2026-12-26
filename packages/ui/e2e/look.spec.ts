@@ -37,7 +37,7 @@ async function openHome(page: Page, hold: (path: string) => Promise<unknown> | u
   });
   await page.goto("/?seed");
   await page.getByRole("dialog", { name: /./ }).getByRole("button", { name: /Felipe/ }).click();
-  await expect(page.locator("a.card").first()).toBeVisible();
+  await expect(page.locator(".rows")).toBeVisible();
 }
 const link = (page: Page, href: string) => page.locator(`a[href="${href}"]`).locator("visible=true").first();
 const tops = (page: Page) =>
@@ -71,3 +71,24 @@ test("a search that finds nothing offers the popular titles, in whole rows", asy
   const across = await popular.getByRole("link").evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().top === all[0].getBoundingClientRect().top).length);
   expect(24 % across).toBe(0);
 });
+
+for (const [name, width, height] of [["upright", 375, 812], ["sideways", 640, 360]] as const) {
+  test(`on a phone ${name}, Home's rows stay where they are when the highlight comes`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    await openHome(page, (path) => (path.includes("/catalog/") ? held : undefined));
+    const rows = () => page.locator(".rows").evaluate((e) => e.getBoundingClientRect().top + scrollY);
+    await expect(page.locator(".hero.placeholder")).toBeVisible();
+    const waiting = await rows();
+    answer();
+    const card = page.locator(".hero .stage");
+    await expect(card.getByRole("link", { name: /^Watch/ })).toBeVisible();
+    expect(await rows()).toBe(waiting);
+    // The whole of it is on the screen, over the bar, and nothing in it is cut.
+    const box = (await card.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual((await page.locator("nav.bottom").boundingBox())!.y);
+    const save = (await card.getByRole("button").first().boundingBox())!;
+    expect(save.x + save.width).toBeLessThanOrEqual(box.x + box.width);
+  });
+}
