@@ -120,10 +120,22 @@ pub fn format_of(url: &str, body: &[u8]) -> &'static str {
 /// The text of a subtitle file: UTF-16 or UTF-8 (a byte-order mark dropped), else
 /// Windows-1252, as older Portuguese and Spanish SRTs often are.
 fn decode(body: &[u8]) -> String {
-    utf16(body).unwrap_or_else(|| match std::str::from_utf8(body) {
-        Ok(s) => s.trim_start_matches('\u{feff}').to_owned(),
-        Err(_) => body.iter().map(|&b| windows_1252(b)).collect(),
+    utf16(body).unwrap_or_else(|| {
+        let text = String::from_utf8_lossy(body);
+        if std::str::from_utf8(body).is_ok() || mostly_utf8(&text) {
+            text.trim_start_matches('\u{feff}').to_owned()
+        } else {
+            body.iter().map(|&b| windows_1252(b)).collect()
+        }
     })
+}
+
+/// Whether text that isn't all UTF-8 is so but for a byte here and there (a line added in another
+/// encoding): more of its accents could be read than not. In Windows-1252 next to none can.
+fn mostly_utf8(text: &str) -> bool {
+    let accents = text.chars().filter(|c| !c.is_ascii()).count();
+    let lost = text.matches(char::REPLACEMENT_CHARACTER).count();
+    accents > 2 * lost
 }
 
 /// A file saved as "Unicode" on Windows: UTF-16, which its byte-order mark tells.
@@ -555,6 +567,15 @@ mod tests {
         assert_eq!(as_utf8(marked.clone(), "srt"), marked);
         // XML says its own encoding, which has to stay true.
         assert_eq!(as_utf8(old.to_vec(), "ttml"), old);
+        // UTF-8 with a byte out of place (a credits line in another encoding) loses only that one.
+        let mixed = [
+            read,
+            b"\n2\n00:00:03,000 --> 00:00:04,000\nLegendas: Jo\xe3o\n",
+        ]
+        .concat();
+        let kept = String::from_utf8(as_utf8(mixed, "srt")).unwrap();
+        assert!(kept.contains("Coração – “É”"), "{kept}");
+        assert!(kept.contains("Jo\u{fffd}o"), "{kept}");
     }
 
     #[test]

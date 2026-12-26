@@ -222,17 +222,14 @@ pub fn rank_addon_subtitles(
     wanted: &[String],
 ) -> Vec<AddonSubtitle> {
     let mut seen = std::collections::HashSet::new();
-    // The place in the list, and whether by the language only, after the codes the list has.
+    // Where the list first names the language, then where it has this very code (or not at all).
     let rank = |code: &str| {
-        let lang = base_lang(code);
-        let exact = wanted.iter().position(|w| *w == code.to_lowercase());
-        let same = || wanted.iter().rposition(|w| base_lang(w) == lang);
-        exact
-            .map(|i| (i, false))
-            .or_else(|| same().map(|i| (i, true)))
-            .unwrap_or((usize::MAX, true))
+        let (code, lang) = (code.to_lowercase(), base_lang(code));
+        let language = wanted.iter().position(|w| base_lang(w) == lang);
+        let exact = wanted.iter().position(|w| *w == code);
+        (language.unwrap_or(usize::MAX), exact.unwrap_or(usize::MAX))
     };
-    let mut subs: Vec<((usize, bool), AddonSubtitle)> = answers
+    let mut subs: Vec<((usize, usize), AddonSubtitle)> = answers
         .into_iter()
         .flat_map(|(name, list)| list.into_iter().map(move |s| (name.clone(), s)))
         .filter(|(_, s)| is_web_url(&s.url) && seen.insert(s.url.clone()))
@@ -535,6 +532,12 @@ mod tests {
         // French picked on Android, whose player names languages in two letters.
         let french = sub_langs_for(None, &SubsChoice::On("fr".into()), "pt-BR");
         assert_eq!(first(&french, "fre"), "fre");
+        // English picked there: it is also at the end of the app's own list, under its other code.
+        let english = wanted_langs(&sub_langs_for(None, &SubsChoice::On("en".into()), "pt-BR"));
+        let list = ["pob", "por", "eng"].map(|l| sub(l, &format!("https://x/{l}")));
+        let ranked = rank_addon_subtitles(vec![("X".into(), list.to_vec())], &english);
+        let langs: Vec<&str> = ranked.iter().map(|s| s.subtitle.lang.as_str()).collect();
+        assert_eq!(langs, ["eng", "pob", "por"]);
     }
 
     #[test]
