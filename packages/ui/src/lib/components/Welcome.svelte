@@ -49,6 +49,8 @@
   const step = $derived(steps.find((s) => s.id === current) ?? steps[0]);
   const where = $derived(position(steps, step.id));
   const last = $derived(neighbour(steps, step.id, 1) === null);
+  // What the step itself offers leads, a form or the account: "Next" steps back, being the way past it.
+  const ownPrimary = $derived(view !== "choose" || editing !== null || (step.id === "family" && step.account !== "signedIn"));
   const editingProfile = $derived(editing ? session.profiles.find((p) => p.id === editing) : undefined);
 
   // The steps show once the first read is in: the count must not jump under the person's eyes.
@@ -325,7 +327,7 @@
 
       <div class="foot">
         <div class="actions">
-          <button class="btn primary big" onclick={() => go(1)}>{last ? t("onboarding.done") : t("onboarding.next")}</button>
+          <button class="btn big" class:primary={!ownPrimary} onclick={() => go(1)}>{last ? t("onboarding.done") : t("onboarding.next")}</button>
           {#if where.n > 1}<button class="btn big" onclick={() => go(-1)}>{t("common.back")}</button>{/if}
         </div>
         {#if !last}<button class="link" onclick={finish}>{t("onboarding.skipAll")}</button>{/if}
@@ -343,10 +345,10 @@
     inset: 0;
     z-index: 40;
     display: flex;
-    /* "safe": on a short screen (a phone with the keyboard open) the top stays reachable and
-       the rest scrolls, instead of spilling above the edge. */
-    align-items: safe center;
-    padding: var(--topbar-h) var(--gutter) calc(40px + var(--safe-bottom));
+    /* From the top, so the steps change under a title and bars that stay put; about the middle of
+       a tall window. A longer step scrolls. */
+    align-items: flex-start;
+    padding: max(calc(var(--topbar-h) + 24px), calc(50vh - 300px)) var(--gutter) calc(40px + var(--safe-bottom));
     overflow-x: hidden;
     overflow-y: auto;
     background: var(--ink);
@@ -391,6 +393,8 @@
     position: relative;
     z-index: 2;
     width: min(600px, 100%);
+    /* Room for any step's choices: "Next" stays put as well. */
+    min-height: min(560px, calc(100vh - var(--topbar-h) - 120px));
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -656,9 +660,16 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    margin-top: 34px;
+    margin-top: auto;
+    padding-top: 28px;
   }
   @media (max-width: 760px) {
+    .welcome {
+      padding-top: calc(var(--safe-top) + 40px);
+    }
+    .panel {
+      min-height: 100%;
+    }
     .wall {
       inset: -20% -40% -20% -10%;
       opacity: 0.25;
