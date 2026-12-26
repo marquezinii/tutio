@@ -108,7 +108,8 @@ pub(super) async fn addon_subtitles(
 }
 
 /// These answers as the menu gets them: the person's subtitle languages first, and one of those
-/// marked to go on when the video has no subtitle selected. `on`: the subtitle the player had on
+/// marked to go on when the video has no subtitle selected, or one the player fell back to in
+/// another language (`subtitles::gives_way`). `on`: the subtitle the player had on
 /// (one of the video's own) before they were asked for. If that changed while they came, the
 /// person picked something in the menu and their choice stands.
 async fn choose(
@@ -130,12 +131,93 @@ async fn choose(
     let on_now = player.get("sid").await.ok().flatten();
     let untouched = on_now == on;
     let none_selected = matches!(on_now.as_deref(), None | Some("no") | Some("auto"));
+    let lang_on = player.get("current-tracks/sub/lang").await.ok().flatten();
+    let room = none_selected || subtitles::gives_way(lang_on.as_deref(), &wanted);
     // No subtitles needed when the audio is already in that language (English film, English
     // speaker).
     let reported = player.get("current-tracks/audio/lang").await.ok().flatten();
     let audio = subtitles::audio_lang(reported.as_deref(), file_name, &language);
     let may_select =
-        subtitles::wants_subs(&choice, prefs.subs_off == Some(true)) && untouched && none_selected;
+        subtitles::wants_subs(&choice, prefs.subs_off == Some(true)) && untouched && room;
     subtitles::switch_one_on(&mut subs, &wanted, may_select, &audio);
     subs
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::player::{BoxFuture, Player};
+
+    /// A player that answers these properties.
+    struct Playing(&'static [(&'static str, &'static str)]);
+
+    impl Player for Playing {
+        fn set_property(&self, _: &str, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn command(&self, _: &[&str]) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn load(&self, _: &str, _: Option<f64>) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn get<'a>(&'a self, name: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+            let value = self.0.iter().find(|(n, _)| *n == name);
+            Box::pin(async move { Ok(value.map(|(_, v)| (*v).to_owned())) })
+        }
+    }
+
+    /// Whether a Portuguese subtitle from an add-on goes on in this player, for someone using
+    /// Tutio in Portuguese. `before`: the subtitle on when it was asked for.
+    fn goes_on(state: &AppState, player: Playing, before: &str) -> bool {
+        let player: SharedPlayer = Arc::new(player);
+        let subtitle = Subtitle {
+            id: None,
+            url: "https://s.example/1.srt".into(),
+            lang: "pob".into(),
+        };
+        let answers = vec![("Subs".to_owned(), vec![subtitle])];
+        let on = Some(before.to_owned());
+        let subs = futures::executor::block_on(choose(state, &player, answers, None, on));
+        subs[0].select
+    }
+
+    #[test]
+    fn the_persons_language_takes_over_the_files_english() {
+        let store = tutio_core::Store::open_in_memory().unwrap();
+        store.set_setting(keys::LANGUAGE, "pt-BR").unwrap();
+        let state = AppState::for_tests(store);
+        const ANIME: &[(&str, &str)] = &[
+            ("sid", "1"),
+            ("current-tracks/sub/lang", "eng"),
+            ("current-tracks/audio/lang", "jpn"),
+        ];
+        assert!(goes_on(&state, Playing(ANIME), "1"));
+        // Another one was on when it was asked for: the person picked this one.
+        assert!(!goes_on(&state, Playing(ANIME), "2"));
+        // On, and in Portuguese already, or in no language it says.
+        assert!(!goes_on(
+            &state,
+            Playing(&[("sid", "1"), ("current-tracks/sub/lang", "por")]),
+            "1"
+        ));
+        assert!(!goes_on(&state, Playing(&[("sid", "1")]), "1"));
+        // Nothing on, as before.
+        assert!(goes_on(&state, Playing(&[("sid", "no")]), "no"));
+        // A Portuguese dub with English signs on: no Portuguese on top of Portuguese.
+        assert!(!goes_on(
+            &state,
+            Playing(&[
+                ("sid", "1"),
+                ("current-tracks/sub/lang", "eng"),
+                ("current-tracks/audio/lang", "por")
+            ]),
+            "1"
+        ));
+        // English picked by hand in the last title comes first in this one.
+        remember_pick(&state, Some("eng")).unwrap();
+        assert!(!goes_on(&state, Playing(ANIME), "1"));
+    }
 }
