@@ -42,6 +42,12 @@
   policy and the help name it) and the web app with the account page (clearing the history there
   clears it too). Nothing changes on the server. The account page can go before the apps, not long
   after them: until then its "Clear the history" leaves the time watched.
+- **The site and the account page, together** (fixes of 2026-12-26; nothing changes on the server):
+  the browser now keeps the id of the account page's last session, for the next sign-in to end it,
+  and the privacy policy says so. The same deploys bring the forgotten password changed with an
+  emailed code, deletions sent blank, `app.tutio.online/robots.txt` with `Allow: /` (so crawlers
+  read its `noindex`) and English as the site's `x-default`. Then try once with a real account: a
+  password changed with a code, and a closed tab that leaves the list of devices.
 - **Pushing to Supabase from here**: the CLI works on the local stack unless told `--remote`
   (`pnpm supabase db push --remote --dry-run`, then without it), and `config push` needs
   `RESEND_API_KEY` in its shell.
