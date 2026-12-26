@@ -1,8 +1,11 @@
 package app.tutio.android
 
 import android.content.pm.PackageInstaller
+import android.text.style.StyleSpan
+import android.text.style.UnderlineSpan
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.text.LanguageFeatureSpan
 import androidx.media3.common.util.Util
 import java.net.SocketTimeoutException
 
@@ -147,6 +150,15 @@ internal object SideRules {
   /** The slot an address or a track's id names, null for any other. Media3 puts the place of the
    * track's source before its id: "3:tutio-sub:2". */
   fun slot(name: String?): Int? = name?.substringAfterLast("$SCHEME:", "")?.toIntOrNull()
+}
+
+/** How a subtitle's line is drawn: in the person's colour, size and background (R-SET-6). */
+internal object LineRules {
+  /** What stays of the file's own style, whatever else it brings: italics are a voice off screen, a
+   * thought, a song. Media3's [LanguageFeatureSpan]s belong to the writing itself (ruby, emphasis). */
+  private val KEPT = listOf(StyleSpan::class.java, UnderlineSpan::class.java, LanguageFeatureSpan::class.java)
+
+  fun keeps(span: Class<*>) = KEPT.any { it.isAssignableFrom(span) }
 }
 
 /** The small window's buttons, each a broadcast to this app only. */

@@ -22,6 +22,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
 import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -45,6 +47,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -411,8 +414,23 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     }
 
     override fun onCues(cueGroup: CueGroup) {
-      subtitleView?.setCues(cueGroup.cues)
+      subtitleView?.setCues(cueGroup.cues.map(::inOwnStyle))
     }
+  }
+
+  /**
+   * A line in the person's style, with the file's italics and underlines. Not the view's own switch
+   * (`setApplyEmbeddedStyles(false)`), which takes those away too. A picture stays as it is.
+   */
+  private fun inOwnStyle(cue: Cue): Cue {
+    val text = cue.text ?: return cue
+    val line = cue.buildUpon().clearWindowColor()
+    if (text is Spanned) {
+      val kept = SpannableString(text)
+      kept.getSpans(0, kept.length, Any::class.java).filterNot { LineRules.keeps(it.javaClass) }.forEach(kept::removeSpan)
+      line.setText(kept)
+    }
+    return line.build()
   }
 
   // ---- tracks ---------------------------------------------------------------------
@@ -1038,7 +1056,8 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     }
     val face = if (subStyle.optBoolean("bold")) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
     view.setStyle(CaptionStyleCompat(fg, back, Color.TRANSPARENT, edge, Color.BLACK, face))
-    view.setApplyEmbeddedStyles(false)
+    // The rest of what the file asks for is taken off each line (`inOwnStyle`).
+    view.setApplyEmbeddedFontSizes(false)
     val scale = subStyle.optDouble("scale", 1.0).coerceIn(0.5, 2.5)
     view.setFractionalTextSize((SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale).toFloat())
     // mpv margins are in a 720-line frame; position 100 = bottom edge.
