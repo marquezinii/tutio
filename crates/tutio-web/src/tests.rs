@@ -992,6 +992,37 @@ async fn signing_out_of_a_deleted_account_keeps_everything() {
     assert!(page.heard("sync-changed"));
 }
 
+/// The screens hear once that the account stopped taking this browser's sign-in, and once that it
+/// takes it again (E-4). A server that doesn't answer is not that.
+#[tokio::test]
+async fn the_screens_hear_when_the_sign_in_ends_and_when_it_is_back() {
+    let server = sync_server().await;
+    let (web, page) = signed_in_with_a_title(&server).await;
+    web.run_sync().await.unwrap();
+    page.events.borrow_mut().clear();
+    let refuse = ResponseTemplate::new(400);
+    let refuse = refuse.set_body_json(json!({"error_code": "refresh_token_not_found"}));
+    for (answer, told) in [(ResponseTemplate::new(503), 0), (refuse, 1)] {
+        Mock::given(path("/auth/v1/token"))
+            .respond_with(answer)
+            .up_to_n_times(3)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        for _ in 0..3 {
+            web.session.lock().unwrap().as_mut().unwrap().expires_at = 0;
+            web.run_sync().await.unwrap_err();
+        }
+        assert_eq!(page.events.borrow().len(), told);
+    }
+    let status = call(&web, "sync_status", json!({})).await.unwrap();
+    assert_eq!(status["needsSignIn"], true);
+    web.run_sync().await.unwrap();
+    assert_eq!(*page.events.borrow(), ["sync-changed", "sync-changed"]);
+    web.run_sync().await.unwrap();
+    assert_eq!(page.events.borrow().len(), 2);
+}
+
 /// Hours after the deletion the server only refuses the session, as it does after a password
 /// change: the person says it is deleted, from the main profile (its PIN guards the others).
 #[tokio::test]

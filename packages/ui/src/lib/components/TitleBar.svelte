@@ -11,6 +11,7 @@
   import { isDesktopApp } from "#lib/platform.ts";
   import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { menuKey } from "#lib/a11y.ts";
+  import { signInEnded } from "#lib/signIn.svelte.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
   import ProfileMarks from "./ProfileMarks.svelte";
@@ -168,6 +169,11 @@
                 {#if p.id === session.active}<Icon name="check" size={16} />{/if}
               </button>
             {/each}
+            {#if signInEnded()}
+              <a role="menuitem" href="/settings#conta" onclick={() => (menuOpen = false)}>
+                <Icon name="info" size={16} /><span>{t("sync.signInAgain")}</span>
+              </a>
+            {/if}
             <a role="menuitem" href="/settings#perfis" onclick={() => (menuOpen = false)}>
               <Icon name="settings" size={16} /><span>{t("profile.manage")}</span>
             </a>

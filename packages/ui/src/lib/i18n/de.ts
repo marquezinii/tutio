@@ -379,6 +379,7 @@ export default {
   "sync.noAccount": "Neu hier? Konto erstellen",
   "sync.signedInAs": "Angemeldet als {email}",
   "sync.needsSignIn": "Die Anmeldung auf diesem Gerät ist abgelaufen. Melde dich erneut an, um weiter zu synchronisieren; noch nicht gesendete Änderungen bleiben erhalten.",
+  "sync.endedNotice": "Dieses Gerät synchronisiert nicht mehr mit deinem Konto.",
   "sync.signInAgain": "Erneut anmelden",
   "sync.lastSync": "Synchronisiert {time}",
   "sync.pending": "Einige Änderungen sind noch nicht in deinem Konto angekommen.",

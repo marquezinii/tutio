@@ -177,6 +177,31 @@ test("asked again after a while, the same person finds the page where they left 
   expect(await page.evaluate(() => Math.round(scrollY))).toBe(at);
 });
 
+// The password changed somewhere else, or somebody signed this device out (E-4).
+test("a device the account no longer takes says so on Home and in the profile menu, until it signs in", async ({ page }) => {
+  const notice = page.getByRole("status").filter({ hasText: "This device stopped syncing with your account." });
+  await open(page, /Bia/, "seed&refused");
+  // A child manages no account.
+  await page.getByRole("button", { name: /Switch profile/ }).click();
+  await expect(page.getByRole("menuitem", { name: "Sign in again" })).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+  await page.getByRole("menuitemradio", { name: /Felipe/ }).click();
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Later" }).click();
+  await expect(notice).toHaveCount(0);
+  await page.goto("/?seed&refused");
+  await expect(card(page)).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await page.getByRole("button", { name: /Switch profile/ }).click();
+  await page.getByRole("menuitem", { name: "Sign in again" }).click();
+  await expect(page).toHaveURL(/settings#conta$/);
+  await page.getByLabel("Password", { exact: true }).fill("a long password");
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await page.getByRole("button", { name: /Switch profile/ }).click();
+  await expect(page.getByRole("menuitem", { name: "My account" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Sign in again" })).toHaveCount(0);
+});
+
 test.describe("the Windows app", () => {
   test.beforeEach(({ page }) => inApp(page));
 

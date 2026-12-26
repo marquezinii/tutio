@@ -377,6 +377,7 @@ export default {
   "sync.noAccount": "¿Primera vez? Crea una cuenta",
   "sync.signedInAs": "Sesión iniciada como {email}",
   "sync.needsSignIn": "La sesión de este dispositivo caducó. Vuelve a iniciar sesión para seguir sincronizando; los cambios aún no enviados se conservan.",
+  "sync.endedNotice": "Este dispositivo dejó de sincronizarse con tu cuenta.",
   "sync.signInAgain": "Volver a iniciar sesión",
   "sync.lastSync": "Sincronizado {time}",
   "sync.pending": "Algunos cambios aún no llegaron a tu cuenta.",

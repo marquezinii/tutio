@@ -81,6 +81,7 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
     let state = app.state::<crate::state::AppState>();
     let _guard = state.sync_lock.lock().await;
     let cloud = configured_cloud(&state).map_err(anyhow::Error::msg)?;
+    let refused = state.sync_status.lock().unwrap().needs_sign_in;
     let mut session = state
         .sync_session
         .lock()
@@ -91,7 +92,7 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
         tutio_core::sync::run_cycle(&state.client, &cloud, &mut session, &state.store).await;
     // A refresh that went through is kept even when the rest of the cycle failed.
     *state.sync_session.lock().unwrap() = Some(session);
-    match result {
+    let outcome = match result {
         Ok(cycle) => {
             let _ = state.reload_addons().await;
             let switched = state.ensure_active_profile();
@@ -104,19 +105,26 @@ pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncR
             if cycle.changed() || switched {
                 let _ = app.emit("sync-changed", ());
             }
-            if let Some(e) = cycle.push_error {
-                tracing::warn!(error = %e, "sync push failed");
-                state.sync_status.lock().unwrap().failed(&e);
-                return Err(e.into());
+            match cycle.push_error {
+                Some(e) => {
+                    tracing::warn!(error = %e, "sync push failed");
+                    state.sync_status.lock().unwrap().failed(&e);
+                    Err(e.into())
+                }
+                None => Ok(cycle.report),
             }
-            Ok(cycle.report)
         }
         Err(e) => {
             tracing::warn!(error = %e, "sync failed");
             state.sync_status.lock().unwrap().failed(&e);
             Err(e.into())
         }
+    };
+    // The device was signed out from elsewhere, or is back: the screens say so (E-4).
+    if state.sync_status.lock().unwrap().needs_sign_in != refused {
+        let _ = app.emit("sync-changed", ());
     }
+    outcome
 }
 
 /// Kick a sync in the background (after playback, sign-in, ...).

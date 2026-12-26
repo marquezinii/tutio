@@ -352,9 +352,14 @@ sem conta ──criar──► aguardando código ──código certo──► c
 O servidor pode recusar a sessão (senha trocada em outro aparelho ou em Minha conta, conta
 excluída em Minha conta, sessão vencida): o aparelho
 fica conectado à conta mas **precisa entrar de novo** (`SyncInfo.needsSignIn`), e as mudanças
-ainda não enviadas ficam guardadas até lá. Sem servidor configurado no build, a seção mostra
+ainda não enviadas ficam guardadas até lá. A tela diz isso assim que acontece, e deixa de dizer
+quando a conta volta: um aviso no Início ("Depois" o esconde por uma semana; o de uma atualização
+esperando e o de falta de internet vêm antes) e um item no menu de perfis, os dois levando a
+Ajustes › Conta. Um perfil infantil não os vê. Sem servidor configurado no build, a seção mostra
 que o sync não está disponível (`available: false`).
-Onde: `core/sync/mod.rs`, `shell/commands/sync.rs`, `ui/lib/components/SyncSection.svelte`.
+Onde: `core/sync/mod.rs`, `shell/commands/sync.rs` e `web/account.rs` (`run_sync` avisa a tela
+quando a recusa começa e quando acaba), `ui/lib/signIn.svelte.ts`,
+`ui/lib/components/SyncSection.svelte`.
 
 ### E-5. Atualização
 

@@ -378,6 +378,7 @@ export default {
   "sync.noAccount": "Nouveau ? Créer un compte",
   "sync.signedInAs": "Connecté en tant que {email}",
   "sync.needsSignIn": "La connexion de cet appareil a expiré. Reconnectez-vous pour continuer la synchronisation ; les modifications pas encore envoyées sont conservées.",
+  "sync.endedNotice": "Cet appareil ne se synchronise plus avec votre compte.",
   "sync.signInAgain": "Se reconnecter",
   "sync.lastSync": "Synchronisé {time}",
   "sync.pending": "Certaines modifications ne sont pas encore arrivées à votre compte.",

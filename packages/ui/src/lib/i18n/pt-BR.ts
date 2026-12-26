@@ -377,6 +377,7 @@ export default {
   "sync.noAccount": "Primeira vez? Criar conta",
   "sync.signedInAs": "Conectado como {email}",
   "sync.needsSignIn": "Sua sessão neste aparelho expirou. Entre de novo para continuar sincronizando; as alterações ainda não enviadas são mantidas.",
+  "sync.endedNotice": "Este aparelho parou de sincronizar com a sua conta.",
   "sync.signInAgain": "Entrar de novo",
   "sync.lastSync": "Sincronizado {time}",
   "sync.pending": "Há alterações que ainda não chegaram à sua conta.",

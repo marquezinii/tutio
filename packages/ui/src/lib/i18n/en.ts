@@ -385,6 +385,7 @@ export const en = {
   "sync.noAccount": "New here? Create an account",
   "sync.signedInAs": "Signed in as {email}",
   "sync.needsSignIn": "This device's sign-in has expired. Sign in again to keep syncing; changes not sent yet are kept.",
+  "sync.endedNotice": "This device stopped syncing with your account.",
   "sync.signInAgain": "Sign in again",
   "sync.lastSync": "Last synced {time}",
   "sync.pending": "Some changes haven't reached your account yet.",

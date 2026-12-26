@@ -30,6 +30,8 @@
   import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
   import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { noticeDue, syncNotice, watchUpdates } from "#lib/updater.svelte.ts";
+  import { readSignIn, signInNoticeDue, snoozeSignIn } from "#lib/signIn.svelte.ts";
+  import HomeNotice from "#lib/components/HomeNotice.svelte";
   import UpdateNotice from "#lib/components/UpdateNotice.svelte";
   import { calm, loadUi } from "#lib/ui.svelte.ts";
   import { loadLocalize } from "#lib/localize.svelte.ts";
@@ -227,7 +229,9 @@
       void refreshSeen(true);
       void loadPersonal();
       loadProfiles().catch(() => {});
+      void readSignIn();
     });
+    void readSignIn();
     const offAddons = listen("addons-changed", cacheClear);
     // Leaving the app (Home on a phone, minimising on a PC) uploads where the person stopped, and
     // coming back pulls what other devices did meanwhile. Phones rarely get a clean exit: the
@@ -293,6 +297,13 @@
     void syncNotice();
   });
   const showGate = $derived(ready && gateNeeded());
+
+  // One notice at a time over Home. Signing in again takes the internet: the offline one goes first.
+  const homeNotice = $derived.by(() => {
+    if (page.url.pathname !== "/") return null;
+    if (phone && noticeDue()) return "update";
+    return net.online && signInNoticeDue() ? "signIn" : null;
+  });
 
   // Reading the profile list again on sync must not restart the inactivity timer.
   const canAsk = $derived(session.profiles.length > 1 || !!activeProfile()?.locked);
@@ -384,13 +395,12 @@
   {:else}
     <!-- Keyed by who is watching so every page reloads its data after a switch, and when a sync
          makes the profile in use a kids one (or no longer). -->
-    {@const notice = phone && page.url.pathname === "/" && noticeDue()}
     <!-- Asked again in the middle of a page, "who's watching?" leaves it there, out of sight:
          whoever comes back finds it as it was, scroll included (R-PROF-11). -->
     {#if !showGate || pageWaits()}
       {#key viewer()}
-        <!-- Room below the last row for the update notice, which floats over the page. -->
-        <main class:with-notice={notice} class:came-back={cameBack} class:waits={showGate}>
+        <!-- Room below the last row for the notice, which floats over the page. -->
+        <main class:with-notice={homeNotice} class:came-back={cameBack} class:waits={showGate}>
           {@render children()}
         </main>
       {/key}
@@ -400,10 +410,14 @@
       <ProfileGate />
     {:else}
       {#if layout.mobile}<BottomNav />{/if}
-      {#if notice}<UpdateNotice />{/if}
+      {#if homeNotice === "update"}
+        <UpdateNotice />
+      {:else if homeNotice === "signIn"}
+        <HomeNotice text={t("sync.endedNotice")} action={t("sync.signInAgain")} onaction={() => goto("/settings#conta")} onlater={snoozeSignIn} />
+      {/if}
       {#if linkRefused}<p class="toast" role="alert">{linkRefused}</p>{/if}
       <!-- What is on this device still opens; what add-ons give waits for the internet (R-UPD-6). -->
-      {#if !net.online && !notice}<p class="offline" role="status">{t("net.offline")}</p>{/if}
+      {#if !net.online && !homeNotice}<p class="offline" role="status">{t("net.offline")}</p>{/if}
     {/if}
   {/if}
   <PinPrompt />

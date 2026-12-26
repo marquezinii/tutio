@@ -109,7 +109,7 @@ if (typeof window !== "undefined")
   window.addEventListener("mock:tmdb", (e) => (tmdbRests = !(e as CustomEvent<boolean>).detail));
 // `?refused`: signed in to an account whose server no longer takes this device's session, as after
 // deleting the account (or changing its password) somewhere else.
-const refused = typeof location !== "undefined" && new URLSearchParams(location.search).has("refused");
+let refused = typeof location !== "undefined" && new URLSearchParams(location.search).has("refused");
 if (refused) settings.set("mock.email", "ana@example.com");
 // `?calendar=`: `partial` and `down` lose one or all of the followed series until the person asks
 // again; `twice` follows the first one under two ids, as with two metadata add-ons.
@@ -260,6 +260,10 @@ const desktopOnly = (cmd: string) => async (): Promise<never> => {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const signIn = (email: string): SyncInfo => {
   settings.set("mock.email", email);
+  if (refused) {
+    refused = false;
+    tell("sync-changed");
+  }
   if (family) {
     profiles = [
       { id: 2, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0, locked: true },
