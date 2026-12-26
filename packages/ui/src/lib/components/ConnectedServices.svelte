@@ -31,17 +31,20 @@
   const offered = $derived(new Intl.ListFormat(locale(), { type: "disjunction" }).format(services.map((s) => name(s.service))));
 
   let refreshGen = 0;
+  /** False when a newer one took its place meanwhile, or the page was left. */
   async function refresh() {
     const gen = ++refreshGen;
     const list = await api.trackersStatus().catch(() => []);
-    if (gen === refreshGen) services = list;
+    if (gen !== refreshGen) return false;
+    services = list;
+    return true;
   }
 
   // Again when the profile changes: each profile has its own connections.
   $effect(() => {
     void session.active;
     stop();
-    refresh();
+    refresh().then((fresh) => fresh && goOn());
     return () => {
       refreshGen++;
       stop();
@@ -55,6 +58,17 @@
     retrying = false;
   }
 
+  /** A code shown before the page was left, or Tutio closed, may have been typed since. */
+  function goOn() {
+    const waiting = services.find((s) => s.connecting);
+    if (waiting?.connecting && !connecting && !busy) waitFor(waiting.service, waiting.connecting);
+  }
+
+  function waitFor(service: TrackerService, code: ConnectCode) {
+    connecting = { service, code };
+    poll(service, code.interval, Date.now() + code.expiresIn * 1000, connectGen);
+  }
+
   async function connect(service: TrackerService) {
     stop();
     const gen = connectGen;
@@ -62,9 +76,7 @@
     busy = service;
     try {
       const code = await api.trackerConnect(service);
-      if (gen !== connectGen) return;
-      connecting = { service, code };
-      poll(service, code.interval, Date.now() + code.expiresIn * 1000, gen);
+      if (gen === connectGen) waitFor(service, code);
     } catch (e) {
       if (gen === connectGen) message = { service, text: errorTextOr(e, "err.bad_answer"), error: true };
     } finally {

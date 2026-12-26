@@ -223,6 +223,12 @@ type MockTracker = { user: string | null; needsReconnect: boolean; importedAt: n
 const trackers = new Map<string, MockTracker>();
 const trackerPolls = new Map<string, number>();
 const trackerKey = (service: string) => `${active}|${service}`;
+const mockCode = (service: string) => ({
+  userCode: service === "trakt" ? "5055CC52" : "ABCDE",
+  verificationUrl: service === "trakt" ? "https://trakt.tv/activate" : "https://simkl.com/pin",
+  interval: 1,
+  expiresIn: 600,
+});
 const TRACKER_USERS: Record<string, string> = { trakt: "felipe-trakt", simkl: "felipe-simkl" };
 /** The mock's stand-in for TMDB's ratings: a kids profile sees animation and family titles. */
 const forKids = (m: MetaPreview) =>
@@ -747,17 +753,13 @@ const handlers: Handlers = {
             needsReconnect: c?.needsReconnect ?? false,
             importedAt: c?.importedAt ?? null,
             leftOut: c?.leftOut ?? 0,
+            connecting: trackerPolls.has(trackerKey(service)) ? mockCode(service) : null,
           };
         }),
   tracker_connect: ({ service }) => {
     if (isKids()) throw new Error("kids_profile");
     trackerPolls.set(trackerKey(service), 0);
-    return {
-      userCode: service === "trakt" ? "5055CC52" : "ABCDE",
-      verificationUrl: service === "trakt" ? "https://trakt.tv/activate" : "https://simkl.com/pin",
-      interval: 1,
-      expiresIn: 600,
-    };
+    return mockCode(service);
   },
   tracker_poll: async ({ service }) => {
     const key = trackerKey(service);

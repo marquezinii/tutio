@@ -229,6 +229,19 @@ test("a code that came by email is typed in after Tutio opens again", async ({ p
   await expect(page.getByText("Signed in as ana@example.com")).toBeVisible();
 });
 
+// Typed on the service's site while Settings was closed (R-TRK-1).
+test("a service's code goes on waiting when Settings is opened again", async ({ page }) => {
+  await open(page);
+  await page.goto("/settings?seed#servicos");
+  const simkl = page.locator("section#servicos li", { hasText: "SIMKL" });
+  await simkl.getByRole("button", { name: "Connect" }).click();
+  await expect(simkl.getByText("ABCDE")).toBeVisible();
+  await library(page);
+  await page.goBack();
+  await expect(simkl.getByText("ABCDE")).toBeVisible();
+  await expect(simkl.getByText(/^Connected as/)).toBeVisible();
+});
+
 test.describe("Add-ons", () => {
   const addon = (name: string) => ({
     transportUrl: `https://${name.toLowerCase()}.example/manifest.json`,

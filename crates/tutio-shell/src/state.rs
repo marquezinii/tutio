@@ -66,9 +66,6 @@ pub struct AppState {
     pub tracker_sends: Arc<tokio::sync::RwLock<()>>,
     /// What the services were last told about the player (`tutio_core::trackers::Scrobbler`).
     pub scrobbler: Mutex<tutio_core::trackers::Scrobbler>,
-    /// Connections waiting for the person to type their code: the code to poll with, for the
-    /// profile that asked (a profile switch mid-way can't connect the wrong one).
-    pub connecting: Mutex<std::collections::HashMap<(i64, tutio_core::trackers::Service), String>>,
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;
@@ -200,7 +197,6 @@ impl AppState {
             trackers,
             tracker_sends: Arc::default(),
             scrobbler: Default::default(),
-            connecting: Default::default(),
             new_player,
         };
         state.offer_default_addons(app);
@@ -546,7 +542,6 @@ impl AppState {
             trackers: Arc::new(tutio_core::trackers::Trackers::new(None, None)),
             tracker_sends: Arc::default(),
             scrobbler: Default::default(),
-            connecting: Default::default(),
             new_player: Box::new(|_| anyhow::bail!("no player in tests")),
         }
     }
