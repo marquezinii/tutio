@@ -91,6 +91,7 @@ export default {
   "detail.watchEpisodeOnly": "Folge {n} ansehen",
   "detail.torrent": "Torrent",
   "detail.link": "Link",
+  "detail.opensOutside": "Öffnet sich außerhalb von Tutio",
   "detail.sources": "Quellen",
   "detail.sourcesFor": "S{s} F{e}",
   "detail.pickEpisode": "Wähle eine Folge, um zu sehen, wo du sie ansehen kannst.",

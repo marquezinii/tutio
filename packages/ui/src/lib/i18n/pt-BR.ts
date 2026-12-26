@@ -91,6 +91,7 @@ export default {
   "detail.watchEpisodeOnly": "Assistir episódio {n}",
   "detail.torrent": "Torrent",
   "detail.link": "Link",
+  "detail.opensOutside": "Abre fora do Tutio",
   "detail.sources": "Fontes",
   "detail.sourcesFor": "T{s} E{e}",
   "detail.pickEpisode": "Escolha um episódio para ver de onde assistir.",

@@ -7,6 +7,7 @@ const {
   episodeOf,
   formatTime,
   isTorrentStream,
+  listedStreams,
   placeholderLimit,
   runtimeMinutes,
   runtimeText,
@@ -23,6 +24,19 @@ describe("streamKey", () => {
   });
   test("links are keyed by address", () => {
     expect(streamKey({ url: "https://x/y" } as never)).toBe("https://x/y");
+  });
+});
+
+describe("listedStreams", () => {
+  const direct = { url: "https://x/y.mp4" };
+  const torrent = { infoHash: "abc", externalUrl: "https://site.example" };
+  const service = { externalUrl: "https://www.netflix.com/title/1" };
+  const all = [direct, torrent, service, { externalUrl: "stremio:///detail" }, { ytId: "abc", externalUrl: "https://youtu.be/abc" }, { externalUrl: "http://plain.example" }, {}];
+  test("what plays and pages of other sites are listed, what could only fail isn't", () => {
+    expect(listedStreams(all as never, false)).toEqual([direct, torrent, service]);
+  });
+  test("a kids profile isn't sent to another site", () => {
+    expect(listedStreams(all as never, true)).toEqual([direct, torrent]);
   });
 });
 

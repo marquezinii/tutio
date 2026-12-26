@@ -92,6 +92,7 @@ export const en = {
   "detail.watchEpisodeOnly": "Watch episode {n}",
   "detail.torrent": "Torrent",
   "detail.link": "Link",
+  "detail.opensOutside": "Opens outside Tutio",
   "detail.sources": "Sources",
   "detail.sourcesFor": "S{s} E{e}",
   "detail.pickEpisode": "Choose an episode to see where to watch it.",

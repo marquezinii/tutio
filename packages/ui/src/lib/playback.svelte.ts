@@ -65,6 +65,20 @@ export function isTorrentStream(s: Stream): boolean {
   return !!s.infoHash || !!s.url?.startsWith("magnet:");
 }
 
+/** Sources that are only a page of another site ("watch it on Netflix"): opened outside Tutio. */
+export function isOutsideLink(s: Stream): boolean {
+  return !s.url && !s.infoHash && !s.ytId && /^https:\/\//i.test(s.externalUrl ?? "");
+}
+
+/**
+ * The sources of an add-on's answer worth a line in the list: what the player plays, and pages of
+ * other sites, which a kids profile isn't sent to. The rest (YouTube, an odd address) would only
+ * fail. The order is the backend's `Stream::source()`.
+ */
+export function listedStreams(streams: Stream[], kids: boolean): Stream[] {
+  return streams.filter((s) => s.url || s.infoHash || (!kids && isOutsideLink(s)));
+}
+
 /** The link an episode played from, for the next episode to prefer the same release. */
 export function bingeOf(c: Pick<Candidate, "stream" | "addonUrl">): Binge {
   return {

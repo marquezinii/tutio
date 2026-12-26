@@ -40,7 +40,9 @@
   import TrailerPlayer from "#lib/components/TrailerPlayer.svelte";
   import {
     formatTime,
+    isOutsideLink,
     isTorrentStream,
+    listedStreams,
     playAuto,
     queuePlayback,
     resume,
@@ -393,7 +395,7 @@
         const { addonName: addon, addonUrl } = r;
         const entry =
           r.status === "ok"
-            ? { addon, addonUrl, streams: r.data, onlyInApp }
+            ? { addon, addonUrl, streams: listedStreams(r.data, isKids()), onlyInApp }
             : { addon, addonUrl, streams: [], error: r.message };
         groups = [...groups, entry];
       })
@@ -491,6 +493,10 @@
 
   function play(stream: Stream, addonUrl?: string, addonName?: string) {
     if (!meta) return;
+    if (isOutsideLink(stream)) {
+      api.openLink(stream.externalUrl!).catch((e) => notify(errorTextOr(e, "err.unexpected")));
+      return;
+    }
     const videoId = selected?.id ?? meta.id;
     queuePlayback({ stream, addonUrl, addonName, meta, video: selected ?? undefined, videoId });
     goto("/player");
@@ -1008,14 +1014,17 @@
                 {#each g.streams as s, i (i)}
                   {@const name = streamName(s)}
                   {@const link = webLink(s)}
+                  {@const outside = isOutsideLink(s)}
                   <div class="stream-row" class:copyable={!!link}>
                     <button class="stream" onclick={() => play(s, g.addonUrl, g.addon)}>
-                      <span class="s-icon"><Icon name={isTorrentStream(s) ? "bolt" : "tplay"} size={16} fill={!isTorrentStream(s)} /></span>
+                      <span class="s-icon">
+                        <Icon name={outside ? "external" : isTorrentStream(s) ? "bolt" : "tplay"} size={16} fill={!outside && !isTorrentStream(s)} />
+                      </span>
                       <span class="s-name">
                         <b>{name[0]}</b>
                         {#if name[1]}<span>{name.slice(1).join(" ")}</span>{/if}
                       </span>
-                      <span class="s-info">{streamInfo(s)}</span>
+                      <span class="s-info">{streamInfo(s)}{#if outside}<span class="said">{t("detail.opensOutside")}</span>{/if}</span>
                     </button>
                     {#if link}
                       <button class="icon-btn copy-link" onclick={() => copyLink(link)} aria-label={t("detail.copyLink")} title={t("detail.copyLinkHint")}>
