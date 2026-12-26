@@ -785,12 +785,17 @@ test("going back to a person's page finds it where it was left", async ({ page }
   const titles = page.getByRole("region", { name: "Movies and series" }).locator("a.card");
   const last = titles.last();
   await last.scrollIntoViewIfNeeded();
-  const left = await page.evaluate(() => scrollY);
-  expect(left).toBeGreaterThan(100);
+  // Where the page was at the click: Playwright may scroll some more to reach the card.
+  await page.evaluate(() => {
+    addEventListener("click", () => Object.assign(window, { leftAt: scrollY }), { capture: true, once: true });
+  });
   await last.click();
-  await expect(page).toHaveURL(/\/detail\//);
+  // The title's page is there: Back before that is no way back from it.
+  await expect(page.getByRole("button", { name: "Lists" })).toBeVisible();
   await page.goBack();
   await expect(last).toBeInViewport();
+  const left = await page.evaluate(() => (window as unknown as { leftAt: number }).leftAt);
+  expect(left).toBeGreaterThan(100);
   expect(await page.evaluate(() => scrollY)).toBeCloseTo(left, -1);
   // Somebody else's page is not that one.
   await page.goBack();
