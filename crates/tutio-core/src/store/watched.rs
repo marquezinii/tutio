@@ -1,9 +1,21 @@
 //! Seen marks for films, series and single episodes.
 
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::params;
 
-use super::{SeenMark, Store, now};
+use super::{EPISODIC, SeenMark, Store, now};
 use crate::error::Result;
+
+/// A series a profile marked something of, with every mark it has there.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SeenSeries {
+    pub meta_id: String,
+    /// The episodes marked as seen (and the series' own id, when it was marked whole).
+    pub marks: HashSet<String>,
+    /// The date of the newest mark: the most recent series come first.
+    pub(crate) recent: i64,
+}
 
 impl Store {
     /// Mark a video (or a whole title) as seen. A `marked_at` of 0 means now; a mark that is
@@ -67,13 +79,7 @@ impl Store {
             let mut new = Vec::new();
             for item in items {
                 if seen {
-                    let here: bool = self.conn.query_row(
-                        "SELECT EXISTS (SELECT 1 FROM watched
-                                        WHERE profile_id = ?1 AND item_id = ?2)",
-                        params![profile, item.item_id],
-                        |r| r.get(0),
-                    )?;
-                    if !here {
+                    if !self.is_seen(profile, &item.item_id)? {
                         new.push(item.clone());
                     }
                     self.mark_seen(profile, item)?;
@@ -85,6 +91,15 @@ impl Store {
         })
     }
 
+    /// Whether `profile` has a seen mark for this very film or episode.
+    pub fn is_seen(&self, profile: i64, item_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM watched WHERE profile_id = ?1 AND item_id = ?2)",
+            params![profile, item_id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Seen marks for one title (the title itself and any of its episodes).
     pub fn seen_marks_for(&self, profile: i64, meta_id: &str) -> Result<Vec<String>> {
         let mut stmt = self
@@ -92,6 +107,46 @@ impl Store {
             .prepare("SELECT item_id FROM watched WHERE profile_id = ?1 AND meta_id = ?2")?;
         let rows = stmt.query_map(params![profile, meta_id], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What the profile's marks say, by title: the films it marked, and the series it marked
+    /// something of, the most recently marked first, at most `limit` of them.
+    pub fn seen_by_title(
+        &self,
+        profile: i64,
+        limit: usize,
+    ) -> Result<(HashSet<String>, Vec<SeenSeries>)> {
+        let mut films = HashSet::new();
+        let mut series: HashMap<String, SeenSeries> = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT meta_id, meta_type, item_id, marked_at FROM watched WHERE profile_id = ?1",
+        )?;
+        let mut rows = stmt.query([profile])?;
+        while let Some(r) = rows.next()? {
+            let (meta_id, kind, item_id): (String, String, String) =
+                (r.get(0)?, r.get(1)?, r.get(2)?);
+            if item_id == meta_id && !EPISODIC.contains(&kind.as_str()) {
+                films.insert(meta_id);
+                continue;
+            }
+            let s = series
+                .entry(meta_id)
+                .or_insert_with_key(|meta_id| SeenSeries {
+                    meta_id: meta_id.clone(),
+                    ..SeenSeries::default()
+                });
+            s.marks.insert(item_id);
+            s.recent = s.recent.max(r.get(3)?);
+        }
+        let mut series: Vec<SeenSeries> = series.into_values().collect();
+        // The id breaks ties, so the cap always keeps the same ones.
+        series.sort_by(|a, b| {
+            b.recent
+                .cmp(&a.recent)
+                .then_with(|| a.meta_id.cmp(&b.meta_id))
+        });
+        series.truncate(limit);
+        Ok((films, series))
     }
 
     pub(super) fn all_seen_marks(&self, profile: i64) -> Result<Vec<SeenMark>> {
@@ -117,6 +172,34 @@ mod tests {
     use super::*;
     use crate::store::Progress;
     use crate::store::tests::{P, progress};
+
+    /// A film is seen by its own id; an episode belongs to its series, and a series marked whole
+    /// is still a series. The cap keeps the ones marked last.
+    #[test]
+    fn marks_are_grouped_by_title() {
+        let s = Store::open_in_memory().unwrap();
+        let of = |item: &str, meta: &str, kind: &str, at: i64| SeenMark {
+            meta_type: kind.into(),
+            marked_at: at,
+            meta_id: meta.into(),
+            ..mark(item)
+        };
+        for m in [
+            of("tt1", "tt1", "movie", 5),
+            of("tt2:1:1", "tt2", "series", 10),
+            of("tt2:1:2", "tt2", "series", 30),
+            of("tt3", "tt3", "series", 20),
+        ] {
+            s.mark_seen(P, &m).unwrap();
+        }
+        let (films, series) = s.seen_by_title(P, 10).unwrap();
+        assert_eq!(films, HashSet::from(["tt1".to_owned()]));
+        let ids: Vec<&str> = series.iter().map(|s| s.meta_id.as_str()).collect();
+        assert_eq!(ids, ["tt2", "tt3"]);
+        assert_eq!(series[0].marks.len(), 2);
+        assert_eq!(s.seen_by_title(P, 1).unwrap().1.len(), 1);
+        assert_eq!(s.seen_by_title(P + 1, 10).unwrap(), Default::default());
+    }
 
     /// Marking a season tells the services only about the episodes it marked: they count every
     /// one they are sent as another viewing (R-TRK-3).

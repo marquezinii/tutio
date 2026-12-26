@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candidate, Stream } from "../types";
-import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "./attempt";
+import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, reopens, samePlace, sourcesPage } from "./attempt";
 
 const stream = (over: Partial<Stream> = {}): Stream => ({ sources: [], subtitles: [], behaviorHints: { notWebReady: false }, ...over });
 const candidate = (over: Partial<Candidate> = {}): Candidate => ({ stream: stream(), addonUrl: "https://a/manifest.json", addonName: "Add-on", score: 0, resolution: 0, servers: [], ...over });
@@ -58,6 +58,27 @@ describe("pastClip", () => {
     expect(pastClip(60, 0, 59.9)).toBe(false);
     expect(pastClip(60, 0, 60)).toBe(true);
     expect(pastClip(120, 0, 60)).toBe(false);
+  });
+});
+
+describe("samePlace", () => {
+  const saved = { time: 1200, finished: false, stream: "a" };
+  it("nothing_new_to_save_until_the_film_moves", () => {
+    expect(samePlace(saved, saved)).toBe(true);
+    expect(samePlace(saved, { ...saved, time: 1200.9 })).toBe(true);
+    expect(samePlace(saved, { ...saved, time: 1201 })).toBe(false);
+    expect(samePlace(saved, { ...saved, time: 1190 })).toBe(false);
+  });
+  it("a_place_never_saved_is_saved", () => {
+    expect(samePlace(null, saved)).toBe(false);
+  });
+  it("another_source_is_worth_saving_and_none_is_not", () => {
+    expect(samePlace(saved, { ...saved, stream: "b" })).toBe(false);
+    // Still opening, or none that worked: nothing to resume with, the row keeps the one it has.
+    expect(samePlace(saved, { ...saved, stream: null })).toBe(true);
+  });
+  it("coming_to_its_end_is_saved_however_close", () => {
+    expect(samePlace(saved, { ...saved, time: 1200.2, finished: true })).toBe(false);
   });
 });
 
@@ -125,5 +146,25 @@ describe("sourcesPage", () => {
 
   it("ids_from_addons_are_escaped", () => {
     expect(sourcesPage("tv", "ch/1 hd", "a&b")).toBe("/detail/tv/ch%2F1%20hd?video=a%26b&pick=1");
+  });
+});
+
+describe("a source that breaks after playing well", () => {
+  it("is opened again once, when it had played for a while", () => {
+    expect(reopens(3 * 60_000, false)).toBe(true);
+    expect(reopens(3 * 60_000, true)).toBe(false);
+    expect(reopens(20_000, false)).toBe(false);
+    expect(reopens(null, false)).toBe(false);
+  });
+});
+
+describe("no source left", () => {
+  it("names the reason the person can do something about", () => {
+    expect(noneLeft(8, 0, false)).toBe("player.noneWorked");
+    expect(noneLeft(8, 3, false)).toBe("player.noneFit");
+  });
+  it("one failure, or the engine's, speaks for itself", () => {
+    expect(noneLeft(1, 1, false)).toBeNull();
+    expect(noneLeft(8, 0, true)).toBeNull();
   });
 });

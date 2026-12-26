@@ -77,12 +77,10 @@ impl Web {
             .await?;
         let addons = self.enabled_addons();
         let caps = self.caps();
-        let mut results = std::pin::pin!(aggregate::streams_from_all(
-            &self.client,
-            &addons,
-            &kind,
-            &id
-        ));
+        // What the title's page already gathered comes first: those aren't asked twice.
+        let (kept, left) = self.sources.gathered(&addons, &kind, &id);
+        let rest = aggregate::streams_from_all(&self.client, &left, &kind, &id);
+        let mut results = std::pin::pin!(futures::stream::iter(kept).chain(rest));
         let mut count = 0;
         while let Some(mut result) = results.next().await {
             count += 1;
@@ -117,10 +115,16 @@ impl Web {
         };
         let history = sources::history(&self.store.lock().unwrap());
         let exclude = exclude.unwrap_or_default();
-        Ok(self
-            .sources
+        self.sources
             .auto_batch(ask, &exclude, &history, |work| self.host.spawn(work))
-            .await)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Whether anything answers out there: asked when a source fails, before it is blamed.
+    pub(crate) async fn addons_answer(&self) -> bool {
+        let addons = self.enabled_addons();
+        self.client.any_answers(&addons).await
     }
 
     /// Gathers `id`'s sources ahead of time (the title whose page is open, or the next episode

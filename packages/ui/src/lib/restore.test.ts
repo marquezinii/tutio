@@ -36,7 +36,7 @@ const file = { text: async () => "{}" } as File;
 beforeEach(async () => {
   saved = { language: "en" };
   player = {};
-  report = { profiles: [{ name: "Ana", library: 0, progress: 0, watched: 0, lists: 0, listsLeftOut: 0 }], addonsAdded: 2, addonsFailed: [] };
+  report = { profiles: [{ name: "Ana", library: 0, progress: 0, watched: 0, lists: 0, listsLeftOut: 0 }], addonsAdded: 2, addonsFailed: [], addonsLocked: 0 };
   await setLocale("en");
   await loadUi();
   await loadPlayerPrefs();
@@ -55,11 +55,18 @@ it("a_restored_backup_shows_at_once_and_the_next_change_keeps_it", async () => {
 
 it("says_what_did_not_come_back", async () => {
   saved.language = "pt-BR";
-  expect(await restoreBackup(file)).toEqual({ text: "Backup restaurado: 1 perfil, 2 addons", complete: true });
+  expect(await restoreBackup(file)).toBe("Backup restaurado: 1 perfil, 2 addons");
   report.addonsFailed = ["example.com"];
   report.profiles[0].listsLeftOut = 2;
-  const { text, complete } = await restoreBackup(file);
-  expect(complete).toBe(false);
+  const text = await restoreBackup(file);
   expect(text).toContain("example.com");
   expect(text).toContain("2 listas");
+});
+
+it("says_when_the_lock_kept_the_addons_out", async () => {
+  report.addonsAdded = 0;
+  report.addonsLocked = 6;
+  expect(await restoreBackup(file)).toBe(
+    "Backup restaurado: 1 perfil, 0 addon. 6 addons ficaram de fora: só o perfil principal pode mudar os addons.",
+  );
 });

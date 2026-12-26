@@ -17,27 +17,71 @@ fn giving_up_on_tmdb_lasts_a_rest_not_the_whole_run() {
     let mut b = Breaker::default();
     assert!(b.allows(t0));
     for n in 1..GIVE_UP_AFTER {
-        assert!(!b.failed(t0), "{n}");
+        assert!(!b.failed(t0, REST), "{n}");
         assert!(b.allows(t0));
     }
-    assert!(b.failed(t0), "gives up (and says so) once");
+    assert!(b.failed(t0, REST), "gives up (and says so) once");
     assert!(!b.allows(t0));
     assert!(!b.allows(t0 + REST - Duration::from_secs(1)));
-    // A request still in flight failing meanwhile doesn't log again.
-    assert!(!b.failed(t0));
+    // A request still in flight failing meanwhile doesn't log again, nor cuts the rest short.
+    assert!(!b.failed(t0, OFFLINE_REST));
+    assert!(!b.allows(t0 + REST - Duration::from_secs(1)));
     let later = t0 + REST * 2;
     assert!(b.allows(later), "tried again after the rest");
     // One more failure right away is enough to rest again.
-    b.failed(later);
+    b.failed(later, REST);
     assert!(!b.allows(later));
     // A success forgets the failures.
     let after = later + REST * 2;
     assert!(b.allows(after));
     b.succeeded();
     for _ in 1..GIVE_UP_AFTER {
-        b.failed(after);
+        b.failed(after, REST);
     }
     assert!(b.allows(after));
+}
+
+/// A phone that opens while Wi-Fi is still connecting fails at once and is back in seconds: a
+/// kids profile isn't left with nothing for minutes. A TMDB that refuses, or that only lets
+/// requests run out of time (a network that blocks it), gets the whole rest: every screen would
+/// wait for it again and again.
+#[tokio::test]
+async fn without_internet_tmdb_rests_only_for_a_moment() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(found(serde_json::json!({})).set_delay(Duration::from_secs(20)))
+        .mount(&server)
+        .await;
+    let url = "https://api.themoviedb.org/3/x";
+    let client = reqwest::Client::new();
+    let offline = async || Error::http(url, client.get("nowhere").send().await.unwrap_err());
+    let slow = client
+        .get(server.uri())
+        .timeout(Duration::from_millis(50))
+        .send();
+    let slow = Error::http(url, slow.await.unwrap_err());
+    let rests = |failures: Vec<Error>| {
+        let service = TmdbService::new(None);
+        for e in failures {
+            service.tally::<u32>(Err(e));
+        }
+        assert!(!service.allows(), "rests at first");
+        let breaker = service.breaker.lock().unwrap();
+        let soon = Instant::now() + OFFLINE_REST;
+        !breaker.allows(soon)
+    };
+    let mut failures = Vec::new();
+    for _ in 0..GIVE_UP_AFTER {
+        failures.push(offline().await);
+    }
+    assert!(!rests(failures), "asked again in a moment");
+    for last in [slow, Error::Status(url.into(), 503)] {
+        let mut failures = vec![last];
+        for _ in 1..GIVE_UP_AFTER {
+            failures.insert(0, offline().await);
+        }
+        assert!(rests(failures), "the whole rest");
+    }
 }
 
 /// Where TMDB's id comes from without asking the network, in order: what the add-on sent, a
@@ -85,11 +129,11 @@ fn the_tmdb_id_is_found_without_the_network_when_possible() {
 fn answers_are_keyed_by_tmdb_id_and_language() {
     assert_eq!(
         answer_key("pt-BR", "movie", 603).as_deref(),
-        Some("tmdb|pt-BR|movie|603")
+        Some("tmdb2|pt-BR|movie|603")
     );
     assert_eq!(
         answer_key("de", "series", 1399).as_deref(),
-        Some("tmdb|de|tv|1399")
+        Some("tmdb2|de|tv|1399")
     );
     assert_eq!(answer_key("de", "tv", 1399), None, "live channels");
     assert_eq!(answer_key("de", "channel", 1), None);
@@ -97,7 +141,7 @@ fn answers_are_keyed_by_tmdb_id_and_language() {
 
     let s = Store::open_in_memory().unwrap();
     assert_eq!(cached_answer(&s, "pt-BR", "movie", 603), None);
-    s.cache_put("tmdb|pt-BR|movie|603", "not json").unwrap();
+    s.cache_put("tmdb2|pt-BR|movie|603", "not json").unwrap();
     assert_eq!(
         cached_answer(&s, "pt-BR", "movie", 603),
         None,
@@ -105,12 +149,129 @@ fn answers_are_keyed_by_tmdb_id_and_language() {
     );
     let answer = Localized::default();
     s.cache_put(
-        "tmdb|pt-BR|movie|603",
+        "tmdb2|pt-BR|movie|603",
         &serde_json::to_string(&answer).unwrap(),
     )
     .unwrap();
-    assert_eq!(cached_answer(&s, "pt-BR", "movie", 603), Some(answer));
+    assert_eq!(
+        cached_answer(&s, "pt-BR", "movie", 603),
+        Some((answer, true))
+    );
     assert_eq!(cached_answer(&s, "es", "movie", 603), None, "per language");
+}
+
+/// As if everything kept had been asked `secs` ago.
+fn age(store: &Mutex<Store>, secs: i64) {
+    let store = store.lock().unwrap();
+    let sql = "UPDATE cache SET fetched_at = fetched_at - ?1";
+    store.conn.execute(sql, [secs]).unwrap();
+}
+
+const DAY: i64 = 24 * 3600;
+
+/// A new release gets its title, synopsis and poster in a language days after it shows up in the
+/// catalogs: what is still missing is asked for again, soon while there is nothing at all. A
+/// missing name or logo alone is common and says nothing.
+#[test]
+fn a_title_still_without_its_translation_is_asked_again_soon() {
+    let some = || Some("x".to_owned());
+    let full = Localized {
+        name: None,
+        description: some(),
+        poster: some(),
+        logo: None,
+    };
+    let no_poster = Localized {
+        name: some(),
+        poster: None,
+        ..full.clone()
+    };
+    let no_synopsis = Localized {
+        description: None,
+        ..full.clone()
+    };
+    let only_a_logo = Localized {
+        logo: some(),
+        ..Localized::default()
+    };
+    for (answer, days) in [
+        (Localized::default(), 2),
+        (only_a_logo, 2),
+        (no_poster, 7),
+        (no_synopsis, 7),
+        (full, 30),
+    ] {
+        let store = Mutex::new(Store::open_in_memory().unwrap());
+        let json = serde_json::to_string(&answer).unwrap();
+        put(&store, "tmdb2|pt-BR|movie|603", &json);
+        let kept = || cached_answer(&store.lock().unwrap(), "pt-BR", "movie", 603);
+        age(&store, days * DAY - 60);
+        assert_eq!(kept(), Some((answer.clone(), true)), "{answer:?}");
+        age(&store, 120);
+        let old = (days < 30).then(|| (answer.clone(), false));
+        assert_eq!(kept(), old, "{answer:?}");
+    }
+}
+
+/// A title asked for again keeps what it had while TMDB can't answer: failing, resting or
+/// offline never turns it back to the add-on's language.
+#[tokio::test]
+async fn an_old_answer_serves_while_tmdb_cannot_refresh_it() {
+    let server = MockServer::start().await;
+    let answer = serde_json::json!({ "translations": { "translations": [
+        { "iso_639_1": "pt", "iso_3166_1": "BR", "data": { "title": "Matrix" } },
+    ]}});
+    Mock::given(path("/movie/603"))
+        .respond_with(found(answer))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let service = tmdb_at(&server).await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let matrix = [item("movie", "tt0133093", Some("603"))];
+    let first = service.localize(&store, &matrix, "pt-BR").await;
+    assert_eq!(first[0].as_ref().unwrap().name.as_deref(), Some("Matrix"));
+    age(&store, 8 * DAY);
+    for _ in 0..GIVE_UP_AFTER {
+        assert_eq!(service.localize(&store, &matrix, "pt-BR").await, first);
+    }
+    let asked = server.received_requests().await.unwrap().len();
+    assert_eq!(asked, 1 + GIVE_UP_AFTER as usize, "each time tried anew");
+    assert!(!service.allows());
+    assert_eq!(service.localize(&store, &matrix, "pt-BR").await, first);
+    assert_eq!(server.received_requests().await.unwrap().len(), asked);
+    // Past the month nothing of TMDB's is shown any more.
+    age(&store, 30 * DAY);
+    assert_eq!(service.localize(&store, &matrix, "pt-BR").await, [None]);
+}
+
+/// The answers of a call come together, and the cards hold their art for them: one kept too long
+/// that TMDB is slow to refresh doesn't leave them all in the add-on's language meanwhile.
+#[tokio::test]
+async fn an_old_answer_does_not_wait_for_a_slow_tmdb() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(found(serde_json::json!({})).set_delay(Duration::from_secs(20)))
+        .mount(&server)
+        .await;
+    let service = tmdb_at(&server).await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let old = Localized {
+        name: Some("Matrix".into()),
+        ..Localized::default()
+    };
+    let json = serde_json::to_string(&old).unwrap();
+    put(&store, "tmdb2|pt-BR|movie|603", &json);
+    age(&store, 8 * DAY);
+    let matrix = [item("movie", "tt0133093", Some("603"))];
+    let asked = service.localize(&store, &matrix, "pt-BR");
+    let answers = rt::timeout(OLD_ANSWER_WAIT * 3, asked).await;
+    assert_eq!(answers, Ok(vec![Some(old)]));
+    assert_eq!(server.received_requests().await.unwrap().len(), 1, "tried");
 }
 
 /// Only the service failing counts towards giving up (network, refused token, server
@@ -307,6 +468,60 @@ async fn cached_ratings_decide_in_the_app_languages_country() {
         service.kids_allowed(&store, kid, &items).await,
         Some(vec![false; 3])
     );
+}
+
+/// A network that blocks TMDB often says nothing at all, and a kids profile's list doesn't wait
+/// for its requests to run out of time: the profile is told why it is empty all the same, and
+/// TMDB is asked again in a moment. A list with something to show takes nothing from the others.
+#[tokio::test]
+async fn a_silent_tmdb_is_why_a_kids_list_is_empty() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(found(serde_json::json!({})).set_delay(Duration::from_secs(20)))
+        .mount(&server)
+        .await;
+    let (store, kid) = kid_store();
+    put(&store, "ratings|movie|1", r#"{"US":["G"]}"#);
+    let titles = |ids: std::ops::Range<u32>| -> Vec<TitleRef> {
+        ids.map(|i| item("movie", &format!("tt{i}"), Some(&i.to_string())))
+            .collect()
+    };
+    let (known, unknown) = (titles(1..10), titles(2..10));
+    let (service, other) = (tmdb_at(&server).await, tmdb_at(&server).await);
+    let (some, none) = tokio::join!(
+        service.kids_allowed(&store, kid, &known),
+        other.kids_allowed(&store, kid, &unknown),
+    );
+    assert_eq!(some.unwrap().iter().filter(|ok| **ok).count(), 1);
+    assert_eq!(service.kids_status(&store, kid).blocked, None);
+    assert_eq!(none, Some(vec![false; unknown.len()]));
+    let blocked = other.kids_status(&store, kid).blocked;
+    assert_eq!(blocked, Some(KidsBlock::Resting));
+    let soon = Instant::now() + OFFLINE_REST;
+    assert!(other.breaker.lock().unwrap().allows(soon));
+}
+
+/// Many lists ask at once as a kids home opens, and share one line: those whose turn didn't come
+/// in time say nothing about a TMDB that was answering the others.
+#[tokio::test]
+async fn a_busy_tmdb_is_not_a_silent_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(found(serde_json::json!({})).set_delay(Duration::from_millis(1500)))
+        .mount(&server)
+        .await;
+    let (store, kid) = kid_store();
+    let service = tmdb_at(&server).await;
+    let lists: Vec<Vec<TitleRef>> = (0..6)
+        .map(|list| {
+            let ids = (1..=PARALLEL).map(|i| list * 10 + i);
+            ids.map(|i| item("movie", &format!("tt{i}"), Some(&i.to_string())))
+                .collect()
+        })
+        .collect();
+    let asked = lists.iter().map(|l| service.kids_allowed(&store, kid, l));
+    futures::future::join_all(asked).await;
+    assert_eq!(service.kids_status(&store, kid).blocked, None);
 }
 
 // ---- how well known the titles of a search are ---------------------------------------------
@@ -538,13 +753,6 @@ mod cast {
             .await;
     }
 
-    /// As if everything kept had been asked `secs` ago.
-    fn age(store: &Mutex<Store>, secs: i64) {
-        let store = store.lock().unwrap();
-        let sql = "UPDATE cache SET fetched_at = fetched_at - ?1";
-        store.conn.execute(sql, [secs]).unwrap();
-    }
-
     fn names(list: &[CastMember]) -> Vec<&str> {
         list.iter().map(|m| m.name.as_str()).collect()
     }
@@ -556,8 +764,6 @@ mod cast {
             released: Some(released.into()),
         }
     }
-
-    const DAY: i64 = 24 * 3600;
 
     fn series_cast() -> serde_json::Value {
         json!({ "cast": [
@@ -820,6 +1026,35 @@ mod cast {
         put(&store, "person|7|en", &kept.to_string());
         let page = service.person(&store, 1, "Ann Actor", Some(7), &on, "en");
         assert_eq!(names(page.await.unwrap()), ["Kept 1"]);
+    }
+
+    /// A title TMDB once had no IMDb id for is asked about again. When that fails the page goes
+    /// without it, and isn't kept so.
+    #[tokio::test]
+    async fn a_page_missing_an_answer_is_not_kept() {
+        let server = MockServer::start().await;
+        let film = |id: u64, name: &str| json!({ "id": id, "media_type": "movie", "title": name, "character": "Her" });
+        let films = json!({ "cast": [film(1, "The Film"), film(2, "The New One")] });
+        let person = json!({ "id": 7, "name": "Ann Actor", "combined_credits": films });
+        answers(&server, "/person/7", person, 2).await;
+        let ids = |id: u64| format!("/movie/{id}/external_ids");
+        answers(&server, &ids(1), json!({ "imdb_id": "tt5" }), 1).await;
+        let down = Mock::given(path(ids(2)))
+            .respond_with(ResponseTemplate::new(503))
+            .mount_as_scoped(&server)
+            .await;
+        let (service, store) = (service(&server), memory());
+        put(&store, "imdbid|movie|2", "");
+        age(&store, 5 * DAY);
+        let on = item("movie", "tt5", Some("1"));
+        let page = async || {
+            let page = service.person(&store, 1, "Ann Actor", Some(7), &on, "en");
+            page.await.unwrap().credits.len()
+        };
+        assert_eq!(page().await, 1);
+        drop(down);
+        answers(&server, &ids(2), json!({ "imdb_id": "tt6" }), 1).await;
+        assert_eq!(page().await, 2);
     }
 
     /// "Nobody by that name" and "not a kind TMDB has" are answers: only failing to ask isn't.

@@ -55,7 +55,7 @@ impl Web {
     /// switches it back on: the list shows it on, so the store (and the account) must say so.
     pub(crate) async fn install_addon(&self, url: &str) -> Result<Addon, String> {
         let era = self.era.get();
-        let addon = self.client.install(url).await.map_err(err)?;
+        let addon = self.client.install_typed(url).await.map_err(err)?;
         // Signed out meanwhile: its address, maybe with a personal key, isn't for whoever uses
         // this browser next (R-SYNC-14).
         if era != self.era.get() {
@@ -191,6 +191,16 @@ impl Web {
                 }
             }
         }));
+    }
+
+    /// Reads the installed add-ons' manifests again (R-ADD-10). Signing out meanwhile keeps
+    /// nothing of theirs: only an add-on still here is touched.
+    pub(crate) async fn refresh_manifests(&self) {
+        match tutio_core::manifests::refresh(&self.client, &self.store).await {
+            Ok(true) if self.reload_addons().is_ok() => self.host.emit("addons-changed"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "could not read the add-ons' manifests again"),
+        }
     }
 
     // ---- profiles -------------------------------------------------------------------------

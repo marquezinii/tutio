@@ -33,7 +33,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{Stream, StreamSource};
-use traits::{german_dual, has_marker, has_word, is_torrent, label, playable};
+use traits::{
+    german_dual, has_marker, has_word, is_torrent, label, playable, sound_of, subtitled_only,
+};
 
 /// What picture the person prefers. Default: up to 1080p (fast to start, looks great).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -409,7 +411,7 @@ fn quality_points(q: Quality, res: u32) -> f64 {
     match (q, res) {
         (Quality::Best, 2160) => 40.0,
         (Quality::Best, 1440) => 37.0,
-        (Quality::Best, 1080) => 34.0,
+        (Quality::Best, 1080) => 32.0,
         (Quality::Best, 720) => 22.0,
         (Quality::Fhd, 1080) => 40.0,
         (Quality::Fhd, 1440) => 35.0,
@@ -549,10 +551,12 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
             }
             None => {}
         }
-        // Huge remuxes take ages to buffer over peers.
+        // Huge remuxes take ages to buffer over peers. A 4K film of 25 GB is no such thing when
+        // the sharpest picture was asked for and many share it.
+        let usual = prefs.quality == Quality::Best && t.seeders.is_some_and(|n| n >= 50);
         match t.size_gb {
             Some(gb) if gb > 40.0 => points -= 18.0,
-            Some(gb) if gb > 20.0 => points -= 8.0,
+            Some(gb) if gb > 20.0 && !usual => points -= 8.0,
             _ => {}
         }
     } else {
@@ -632,17 +636,22 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
 /// Points for the audio a label names: the person's language, two languages unsaid (a little),
 /// or a dub in a third language (against it).
 fn language_points(text: &str, prefs: &Prefs) -> f64 {
-    let marked = |markers: &[String]| markers.iter().any(|m| has_marker(text, m));
-    let foreign = marked(&prefs.foreign_markers);
-    // "Legendado PT-BR": the subtitles are in the person's language, the sound isn't.
-    if prefs.lang_markers.iter().any(|m| m == "dublado")
-        && has_word(text, "legendado")
-        && !["dublado", "dual", "nacional"]
+    // "Legendado PT-BR": the subtitles are in Portuguese, the sound is the original.
+    if subtitled_only(text) {
+        return 0.0;
+    }
+    let text = &sound_of(text);
+    // French for the same, with the flag of its subtitles.
+    if has_word(text, "vostfr")
+        && !["vff", "vf", "truefrench", "french", "multi", "dual"]
             .iter()
             .any(|m| has_word(text, m))
     {
-        return 0.0;
+        let theirs = prefs.weak_markers.iter().any(|m| m == "vostfr");
+        return if theirs { 6.0 } else { 0.0 };
     }
+    let marked = |markers: &[String]| markers.iter().any(|m| has_marker(text, m));
+    let foreign = marked(&prefs.foreign_markers);
     if marked(&prefs.lang_markers) {
         // A bare 🇵🇹 may be a Brazilian dub (as a widely used add-on writes it) or a
         // European one: a little less than a label that says which.
@@ -737,6 +746,18 @@ pub fn worth(
 /// addon that is down today can't burn every attempt. A link several addons offer is tried
 /// once, under the addon where it scores best.
 pub fn rank(found: &[Found], history: &History, prefs: &Prefs) -> Vec<Candidate> {
+    rank_left(found, history, prefs, |_| false)
+}
+
+/// [`rank`], without the links already `tried` in this sitting. They still count: each one of
+/// an addon's makes room for the others' ([`spread`]), so that one that is down can't burn every
+/// try although the player asks anew after each failure.
+pub fn rank_left(
+    found: &[Found],
+    history: &History,
+    prefs: &Prefs,
+    tried: impl Fn(&Stream) -> bool,
+) -> Vec<Candidate> {
     let fit = |s: &Stream| prefs.episode.map(|(se, ep)| traits(s).episodes.fit(se, ep));
     let mut scored: Vec<(&Found, &Stream, Parts, Vec<String>)> = found
         .iter()
@@ -790,21 +811,32 @@ pub fn rank(found: &[Found], history: &History, prefs: &Prefs) -> Vec<Candidate>
     pool.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut seen = HashSet::new();
     pool.retain(|c| seen.insert(source_key(&c.stream)));
+    // By kind: torrents left out because their engine is down say nothing of the web links.
+    let mut before: HashMap<(String, bool), u32> = HashMap::new();
+    pool.retain(|c| {
+        let gone = tried(&c.stream);
+        if gone {
+            let kind = (c.addon_url.clone(), is_torrent(&c.stream));
+            *before.entry(kind).or_default() += 1;
+        }
+        !gone
+    });
     // "Avoid torrents": every direct link first, however low its score; torrents only after.
     if prefs.torrents == TorrentPolicy::Avoid {
         let (direct, torrents): (Vec<_>, Vec<_>) =
             pool.into_iter().partition(|c| !is_torrent(&c.stream));
-        let mut out = spread(direct);
-        out.extend(spread(torrents));
+        let mut out = spread(direct, &before);
+        out.extend(spread(torrents, &before));
         return out;
     }
-    spread(pool)
+    spread(pool, &before)
 }
 
 /// Re-order a list sorted best first: each pick pays a small penalty per earlier pick from the
-/// same addon, so one addon's links don't fill every attempt. Every addon's own links stay in
+/// same addon (`before`: those of earlier lists, by addon and kind), so one addon's links don't
+/// fill every attempt. Every addon's own links stay in
 /// order, so only the head of each competes: linear in the links, not quadratic.
-fn spread(pool: Vec<Candidate>) -> Vec<Candidate> {
+fn spread(pool: Vec<Candidate>, before: &HashMap<(String, bool), u32>) -> Vec<Candidate> {
     let total = pool.len();
     let mut addons: Vec<(String, VecDeque<Candidate>)> = Vec::new();
     for c in pool {
@@ -820,7 +852,9 @@ fn spread(pool: Vec<Candidate>) -> Vec<Candidate> {
         let mut best: Option<(usize, f64)> = None;
         for (i, (_, list)) in addons.iter().enumerate() {
             if let Some(head) = list.front() {
-                let value = head.score - 10.0 * picked[i] as f64;
+                let kind = (head.addon_url.clone(), is_torrent(&head.stream));
+                let earlier = picked[i] + before.get(&kind).copied().unwrap_or(0);
+                let value = head.score - 10.0 * earlier as f64;
                 if best.is_none_or(|(_, b)| value > b) {
                     best = Some((i, value));
                 }
@@ -1013,6 +1047,54 @@ mod tests {
         assert_eq!(worth(&f, &none, &prefs, |_| false), Worth::Nothing);
         let f = found("a", 0, vec![torrent("1080p Dublado 👤 90", "h")]);
         assert_eq!(worth(&f, &none, &prefs, |_| true), Worth::Good);
+    }
+
+    /// What a label says of its subtitles is no word on its sound, for anybody.
+    #[test]
+    fn subtitles_are_no_audio() {
+        let points = |language: &str, label: &str| {
+            let prefs = Prefs::for_language(Quality::Fhd, language);
+            language_points(&label.to_lowercase(), &prefs)
+        };
+        for label in [
+            "Site · Legendado PT-BR · 1080p",
+            "Serie.S01E02.LEG.PTBR",
+            "[RD⚡] 1080p 🇬🇧 📝 🇧🇷 / 🇪🇸",
+            "1080p\nSubs / 🇧🇷 / 🇪🇸",
+            "Áudio: Inglês | Legendas: Português",
+            "Legendas: Português | Áudio: Inglês",
+        ] {
+            assert_eq!(points("pt-BR", label), 0.0, "{label}");
+            assert_eq!(points("en", label), 0.0, "{label}");
+        }
+        assert_eq!(points("it", "Show S01E05 1080p WEB-DL ENG SUB ITA"), 0.0);
+        assert_eq!(points("fr", "🇫🇷 VOSTFR 1080p"), 6.0);
+        assert_eq!(points("en", "🇫🇷 VOSTFR 1080p"), 0.0);
+        // The sound is still read beside them.
+        assert_eq!(points("pt-BR", "Áudio: Português | Legendas: Inglês"), 15.0);
+        assert_eq!(points("pt-BR", "Dublado e Legendado 1080p"), 15.0);
+        assert_eq!(points("fr", "🇫🇷 MULTi VFF + VOSTFR"), 15.0);
+        assert_eq!(points("en", "Site · Dublado · 1080p"), -30.0);
+    }
+
+    /// The sharpest picture was asked for: a healthy 4K torrent of a usual size goes first.
+    #[test]
+    fn a_healthy_4k_torrent_beats_a_web_step_down() {
+        let k4 = torrent("Movie.2023.2160p.WEB-DL.HDR 👤 500 💾 25 GB", "k4");
+        let web = http("Site 1080p WEB-DL", "https://x/web");
+        let first = |quality: Quality| {
+            let prefs = Prefs {
+                quality,
+                ..Prefs::default()
+            };
+            let list = [
+                found("a", 0, vec![web.clone()]),
+                found("b", 1, vec![k4.clone()]),
+            ];
+            rank(&list, &History::default(), &prefs)[0].stream.clone()
+        };
+        assert_eq!(first(Quality::Best).info_hash.as_deref(), Some("k4"));
+        assert!(first(Quality::Fhd).url.is_some());
     }
 
     /// An add-on that writes the episode asked for proves nothing about the other labels: sources
@@ -1710,7 +1792,10 @@ mod tests {
                 *picked.entry(c.addon_url.clone()).or_default() += 1;
                 expected.push(c.stream.url.clone());
             }
-            let got: Vec<_> = spread(pool).into_iter().map(|c| c.stream.url).collect();
+            let got: Vec<_> = spread(pool, &HashMap::new())
+                .into_iter()
+                .map(|c| c.stream.url)
+                .collect();
             assert_eq!(got, expected);
         }
     }

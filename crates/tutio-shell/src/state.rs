@@ -126,6 +126,34 @@ pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
     tutio_core::sync::cloud_config(store, built_server())
 }
 
+/// The state, once setup handed it to Tauri: `manage` comes after `init` returns, and a task
+/// `init` started would panic on `state()` before that (with panic=abort, closing the app).
+async fn managed(app: &AppHandle) -> tauri::State<'_, AppState> {
+    loop {
+        if let Some(state) = app.try_state::<AppState>() {
+            return state;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// A little after opening, reads the installed add-ons' manifests again (R-ADD-10): what one
+/// gained since then (a year, a catalog) shows at once.
+fn refresh_manifests(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(tutio_core::manifests::AFTER_START).await;
+        let state = managed(&handle).await;
+        match tutio_core::manifests::refresh(&state.client, &state.store).await {
+            Ok(true) if state.reload_addons().await.is_ok() => {
+                let _ = handle.emit("addons-changed", ());
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "could not read the add-ons' manifests again"),
+        }
+    });
+}
+
 impl AppState {
     pub fn init(app: &AppHandle, new_player: NewPlayer) -> anyhow::Result<Self> {
         let data_dir = app.path().app_data_dir()?;
@@ -176,6 +204,9 @@ impl AppState {
             new_player,
         };
         state.offer_default_addons(app);
+        if state.addons.try_read().is_ok_and(|a| !a.is_empty()) {
+            refresh_manifests(app);
+        }
         Ok(state)
     }
 
@@ -202,14 +233,7 @@ impl AppState {
         }
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            // This runs before setup hands the state to Tauri (`manage` comes after `init`
-            // returns); `state()` would panic, and with panic=abort close the app.
-            let state = loop {
-                if let Some(state) = handle.try_state::<AppState>() {
-                    break state;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            };
+            let state = managed(&handle).await;
             for url in defaults {
                 match state.install_addon(url).await {
                     Ok(_) => {
@@ -321,15 +345,16 @@ impl AppState {
             .collect()
     }
 
-    /// Re-read the addon list from the database after bulk changes.
+    /// Re-read the addon list from the database after bulk changes. Read with the list already
+    /// held: one installed while this waited for it would be missing until the next start.
     pub async fn reload_addons(&self) -> anyhow::Result<()> {
-        let fresh = self.store.lock().unwrap().addons()?;
-        *self.addons.write().await = fresh;
+        let mut addons = self.addons.write().await;
+        *addons = self.store.lock().unwrap().addons()?;
         Ok(())
     }
 
     pub async fn install_addon(&self, url: &str) -> anyhow::Result<Addon> {
-        let addon = self.client.install(url).await?;
+        let addon = self.client.install_typed(url).await?;
         {
             let st = self.store.lock().unwrap();
             st.upsert_addon(&addon)?;
@@ -560,6 +585,30 @@ mod tests {
             .unwrap()
             .block_on(state.stop_engine());
         assert!(state.active_torrent.lock().unwrap().is_none());
+    }
+
+    /// The add-on list read again while another add-on is being installed (what the installed
+    /// ones gained, R-ADD-10, and a sync do that by themselves) doesn't lose the new one.
+    #[test]
+    fn the_addons_read_again_include_one_installed_meanwhile() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        runtime.unwrap().block_on(async {
+            let in_use = state.addons.read().await;
+            let installing = async {
+                let addon = tutio_core::Addon {
+                    transport_url: "https://a.example/manifest.json".into(),
+                    manifest: serde_json::from_str(r#"{"id": "a", "name": "A"}"#).unwrap(),
+                    enabled: true,
+                };
+                state.store.lock().unwrap().upsert_addon(&addon).unwrap();
+                drop(in_use);
+            };
+            // Read again first: it waits for the list, still in use, while the other installs.
+            let (read, ()) = tokio::join!(biased; state.reload_addons(), installing);
+            read.unwrap();
+            assert_eq!(state.addons.read().await.len(), 1);
+        });
     }
 
     /// One player, ever: a second caller while the first builds waits for it and gets the

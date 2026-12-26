@@ -5,7 +5,7 @@
 // Back works.
 import { AVATARS, Account, AccountError, LANG_FIELD, MAX_PROFILES, PROFILE_COLOR } from "./account.mjs";
 import { button, card, field, h, input, say, select, setting, statusLine, toggle } from "./dom.mjs";
-import { STRINGS, pickLang } from "./strings.mjs";
+import { STRINGS, appLanguage, pickLang } from "./strings.mjs";
 import { deviceOf, historyCsv, watchHistory } from "./view.mjs";
 
 const lang = pickLang(location.search, navigator.languages);
@@ -829,7 +829,7 @@ function newProfileForm(cancel) {
       extra: setting("new-kids", S.kidsNew, S.kidsHint, kids),
       save: async ({ name, avatar }) => {
         const spoken = main?.prefs[LANG_FIELD];
-        const uid = await account.createProfile({ name, avatar, kids: kids.checked, lang: typeof spoken === "string" ? spoken : lang });
+        const uid = await account.createProfile({ name, avatar, kids: kids.checked, lang: appLanguage(spoken, lang, navigator.languages) });
         await go(profileHref(uid), tr("profileCreated", { name: name.trim() }));
       },
     },
@@ -1063,7 +1063,7 @@ function locksSection(p) {
   const kids = button(p.kids ? S.kidsOff : S.kidsOn, { id: "set-kids", kind: "small", attrs: { "aria-pressed": String(p.kids) } });
   kids.addEventListener("click", async () => {
     const spoken = house.profiles.find((x) => x.main)?.prefs[LANG_FIELD];
-    const done = await busy(kids, line, () => account.setKids(p.uid, !p.kids, typeof spoken === "string" ? spoken : lang));
+    const done = await busy(kids, line, () => account.setKids(p.uid, !p.kids, appLanguage(spoken, lang, navigator.languages)));
     if (done) dashboard(tr(p.kids ? "kidsRemoved" : "kidsSaved", { name: p.name }));
   });
   return card(

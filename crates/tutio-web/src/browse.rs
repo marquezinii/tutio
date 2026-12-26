@@ -18,7 +18,7 @@ use tutio_core::{Addon, rt};
 
 use crate::{Web, arg, err};
 
-/// How long a catalog page is fresh: a slightly old list does no harm.
+/// How long a catalog page is fresh.
 const CATALOG_MAX_AGE: i64 = 15 * 60;
 /// How long a title page is fresh.
 const META_MAX_AGE: i64 = 6 * 3600;
@@ -42,13 +42,13 @@ fn title_ref(m: &MetaPreview) -> TitleRef {
 
 impl Web {
     /// Serves the last good answer at once and refreshes it in the background when it is older
-    /// than `max_age` seconds; fetches before answering only when nothing is cached yet. With a
-    /// `wait`, an old copy is served only once the refresh took longer than that.
+    /// than `max_age` seconds; fetches before answering only when nothing is cached yet. `wait`
+    /// says, from its age in seconds, how long an old copy lets the refresh go first.
     pub(crate) async fn cached<T, F>(
         self: &Rc<Self>,
         key: String,
         max_age: i64,
-        wait: Duration,
+        wait: fn(i64) -> Duration,
         fetch: F,
     ) -> Result<T, String>
     where
@@ -74,6 +74,7 @@ impl Web {
                     }
                     let _ = tx.send(fresh);
                 }));
+                let wait = wait(age);
                 if !wait.is_zero()
                     && let Ok(Ok(fresh)) = rt::timeout(wait, rx).await
                 {
@@ -124,7 +125,7 @@ impl Web {
                 .map_err(err)
         };
         let list: Vec<MetaPreview> = self
-            .cached(key, CATALOG_MAX_AGE, Duration::ZERO, fetch)
+            .cached(key, CATALOG_MAX_AGE, aggregate::catalog_wait, fetch)
             .await?;
         let sent = list.len();
         // A kids profile sees only what is rated for children (R-PROF-10).
@@ -148,7 +149,7 @@ impl Web {
                 .await
                 .map_err(err)
         };
-        self.cached(key, META_MAX_AGE, META_WAIT, fetch).await
+        self.cached(key, META_MAX_AGE, |_| META_WAIT, fetch).await
     }
 
     /// Every add-on that searches, the most relevant first, and the title that stands out

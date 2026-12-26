@@ -14,7 +14,7 @@ const ask = async (cmd, args) => {
   return r.text();
 };
 export default async () => {};
-export const start = () => ask("start", "{}");
+export const start = (tell) => ((self.tell = tell), ask("start", "{}"));
 export const call = ask;
 `;
 
@@ -99,6 +99,7 @@ export async function webVersion(context: BrowserContext, films: Record<string, 
       catalog: [{ id: MOVIE.id, type: MOVIE.type, name: MOVIE.name }],
       catalog_page: { items: [{ id: MOVIE.id, type: MOVIE.type, name: MOVIE.name }], sent: 1 },
       auto_sources: ({ exclude }: { exclude: string[] }) => Object.keys(films).filter((f) => !exclude.includes(`${FILMS}/${f}`)).map(source),
+      addons_answer: true,
       web_sound: { voiceDb: 0, restDb: 0, rest: null, surround: null },
     },
   };
@@ -144,6 +145,10 @@ export async function webVersion(context: BrowserContext, films: Record<string, 
   });
   return core;
 }
+
+/** The core tells the page something changed, as it does for what it did by itself. */
+export const tell = (page: Page, event: string) =>
+  page.workers()[0].evaluate((name) => (self as unknown as { tell: (name: string, payload: string) => void }).tell(name, "null"), event);
 
 /** Opens a title's page and presses Watch. */
 export async function watch(page: Page, title: { id: string; type: string; name: string } = MOVIE) {

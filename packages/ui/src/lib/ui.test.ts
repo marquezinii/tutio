@@ -75,6 +75,22 @@ describe("ui prefs", () => {
   });
 });
 
+describe("hide what I've seen", () => {
+  it("is_off_unless_it_was_switched_on", async () => {
+    const read = async (saved: string | null) => {
+      vi.resetModules();
+      setting.mockReset().mockResolvedValue(saved);
+      const fresh = await import("./ui.svelte");
+      await fresh.loadUi();
+      return fresh.ui.hideSeen;
+    };
+    expect(await read(null)).toBe(false);
+    expect(await read(JSON.stringify({ hideSeen: "yes" }))).toBe(false);
+    expect(await read(JSON.stringify({ hideSeen: 1 }))).toBe(false);
+    expect(await read(JSON.stringify({ hideSeen: true }))).toBe(true);
+  });
+});
+
 describe("ui prefs that can't be read", () => {
   // Nothing is saved over a copy that couldn't be read: the switch goes back and the page
   // hears that nothing was saved.

@@ -378,6 +378,10 @@ const MIGRATIONS: &[&str] = &[
         '$.subScale', '$.subColor', '$.subStyle', '$.subPos', '$.subBold', '$.autoNext')
     WHERE key = 'player' AND json_valid(value);
 "#,
+    // v23: the start drops old cached answers without reading the whole cache.
+    r#"
+    CREATE INDEX cache_fetched ON cache(fetched_at);
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).
