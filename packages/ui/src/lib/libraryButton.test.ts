@@ -204,6 +204,79 @@ describe("the title page's library button", () => {
   });
 });
 
+// An add-on lists a title as `tmdb:1` and its page answers with the IMDb id: saved from the hero
+// it is kept under the first, saved from its page under the second.
+describe("a title with two ids", () => {
+  async function opened(saved: string[]) {
+    const b = button();
+    b.open("tt1", "tmdb:1");
+    reads[0].resolve(saved.map(item));
+    await flush();
+    return b;
+  }
+
+  it("is_in_the_library_under_either", async () => {
+    expect((await opened(["tmdb:1", "x"])).saved).toBe(true);
+  });
+
+  it("is_removed_from_where_it_was_saved_and_added_under_the_answered_id", async () => {
+    const b = await opened(["tmdb:1"]);
+    const off = b.toggle(title("tt1"));
+    expect(b.saved).toBe(false);
+    saves[0].resolve();
+    await off;
+    expect(remove.mock.calls).toEqual([["tmdb:1"]]);
+    const on = b.toggle(title("tt1"));
+    expect(add).toHaveBeenCalledWith(title("tt1"));
+    saves[1].resolve();
+    await on;
+    void b.toggle(title("tt1"));
+    expect(remove).toHaveBeenLastCalledWith("tt1");
+  });
+
+  it("saved_twice_goes_away_with_one_press", async () => {
+    const b = await opened(["tmdb:1", "tt1"]);
+    const click = b.toggle(title("tt1"));
+    saves[0].resolve();
+    await flush();
+    saves[1].resolve();
+    await click;
+    expect(remove.mock.calls.flat().sort()).toEqual(["tmdb:1", "tt1"]);
+    expect(b.saved).toBe(false);
+  });
+
+  it("a_removal_that_fails_halfway_leaves_what_is_left", async () => {
+    const b = await opened(["tmdb:1", "tt1"]);
+    const click = b.toggle(title("tt1"));
+    saves[0].resolve();
+    await flush();
+    saves[1].reject(new Error("disk full"));
+    await expect(click).rejects.toThrow("disk full");
+    expect(b.saved).toBe(true);
+    const removed = remove.mock.calls[0][0];
+    void b.toggle(title("tt1"));
+    expect(remove).toHaveBeenCalledTimes(3);
+    expect(remove).not.toHaveBeenLastCalledWith(removed);
+  });
+
+  it("another_device_changing_either_is_followed", async () => {
+    const b = await opened([]);
+    expect(b.saved).toBe(false);
+    b.refresh();
+    reads[1].resolve([item("tmdb:1")]);
+    await flush();
+    expect(b.saved).toBe(true);
+  });
+
+  it("the_next_title_forgets_the_other_id", async () => {
+    const b = await opened(["tmdb:1"]);
+    b.open("tt2");
+    reads[1].resolve([item("tmdb:1")]);
+    await flush();
+    expect(b.saved).toBe(false);
+  });
+});
+
 // The home hero moves to another title every few seconds: it reads the library once and
 // answers each slide from what it knows, following its own clicks and sync.
 describe("a button that remembers the library (the hero)", () => {

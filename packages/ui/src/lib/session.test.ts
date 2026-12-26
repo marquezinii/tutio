@@ -216,6 +216,41 @@ it("asking_who_is_watching_forgets_the_choice", () => {
   expect(session.next).toBe("/addons");
 });
 
+// Titles whose rating didn't come in time are missing from a kids profile's lists "that time"
+// (R-PROF-10): kept as long as everybody's, they would stay missing.
+it("a kids profile's lists are asked for again soon, everybody else's are kept", async () => {
+  const { cached, listMs } = await import("./cache");
+  const QUARTER = 15 * 60_000;
+  const list = vi.fn(async () => ["what is known so far"]);
+  const read = () => cached("row", listMs(QUARTER), list);
+  vi.useFakeTimers();
+  try {
+    const both = [profile(1, null), { ...profile(2, null), kids: true }];
+    profiles.mockResolvedValue({ profiles: both, active: 2 });
+    await loadProfiles();
+    await read();
+    await read();
+    expect(list).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    await read();
+    expect(list).toHaveBeenCalledTimes(2);
+
+    switchProfileApi.mockResolvedValue(undefined);
+    await switchProfile(1);
+    await read();
+    vi.advanceTimersByTime(QUARTER - 1);
+    await read();
+    expect(list).toHaveBeenCalledTimes(3);
+    // The mark can also come with a sync.
+    both[0] = profile(3, null);
+    profiles.mockResolvedValue({ profiles: both, active: 2 });
+    await loadProfiles();
+    expect(listMs(QUARTER)).toBeLessThanOrEqual(60_000);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe("viewer identity", () => {
   it("distinguishes a reused row and kids filtering but keeps a renamed profile", async () => {
     const { viewer, viewerStorageKey } = await import("./session.svelte");

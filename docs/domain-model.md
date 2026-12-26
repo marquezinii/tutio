@@ -29,7 +29,8 @@ erDiagram
 
 Without an account, the device is the household: the same entities, nothing leaves it.
 "Continue watching" is not stored: it is a query over progress and seen marks
-(`core/store/progress.rs` `continue_watching`).
+(`core/store/progress.rs` `continue_watching`). Neither is "this series was seen whole": it is
+worked out from the seen marks and the title pages the device keeps (`core/seen.rs`, R-LIB-11).
 
 ## Identity
 
@@ -70,9 +71,9 @@ client could break. `core` = `crates/tutio-core/src`.
 | A person's preferences are read from the person alone and leave with the profile; a field this version doesn't know is kept | R-SET-6 | `core/store/prefs.rs` `PROFILE_FIELDS`, `player_prefs`, `save_profile_prefs` | The account's page keeps the same list (`account-page.test.mjs`); the server's `tutio_profile_cascade` deletes the row |
 | Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
 | A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |
-| Only time really played enters the viewing log: at most what the clock allows since that profile's last save here, at most 30 minutes a save, on the person's local day | R-LIB-11 | `core/viewing.rs` `Played` (`believable`, `spread`); `core/store/viewing.rs` `log_viewing`, `save_playback` | What the player counts (`ui/lib/player/played.ts`: no pause, no stall, no jump) |
-| A device writes only its own rows of the viewing log; erasing (all, or one title) reaches every device, also what it hasn't sent; a profile and an account take theirs along | R-LIB-11 | `core/store/viewing.rs` `pack_viewing`, `forget_viewing` (a deletion among the seen marks, of `viewing\|<title id>` or `viewing\|*`), `settle_viewing`, `erase_viewing`, `hand_over_viewing`; `core/store/household.rs` `page_setting_refusal` | The account's page does the same (`site/app/src/account.mjs` `forgetViewing`; `account-page.test.mjs` reads the core's own sample row) |
-| The viewing log keeps the current year and the one before, in at most 60 rows an account | R-LIB-11 | `core/store/viewing.rs` `prune_viewing`, `first_day_kept`; `core/viewing.rs` `MAX_ROWS`, `MAX_ROW_CHARS` | The server's caps (100 settings, 8,000 characters each) |
+| Only time really played enters the viewing log: at most what the clock allows since that profile's last save here, at most 30 minutes a save, on the person's local day | R-LIB-14 | `core/viewing.rs` `Played` (`believable`, `spread`); `core/store/viewing.rs` `log_viewing`, `save_playback` | What the player counts (`ui/lib/player/played.ts`: no pause, no stall, no jump) |
+| A device writes only its own rows of the viewing log; erasing (all, or one title) reaches every device, also what it hasn't sent; a profile and an account take theirs along | R-LIB-14 | `core/store/viewing.rs` `pack_viewing`, `forget_viewing` (a deletion among the seen marks, of `viewing\|<title id>` or `viewing\|*`), `settle_viewing`, `erase_viewing`, `hand_over_viewing`, `count_restored_once` (a backup put back before joining); `core/store/household.rs` `page_setting_refusal` | The account's page does the same (`site/app/src/account.mjs` `forgetViewing`; `account-page.test.mjs` reads the core's own sample row) |
+| The viewing log keeps the current year and the one before, in at most 60 rows an account | R-LIB-14 | `core/store/viewing.rs` `prune_viewing`, `first_day_kept`; `core/viewing.rs` `MAX_ROWS`, `MAX_ROW_CHARS` | The server's caps (100 settings, 8,000 characters each) |
 | The newest row wins, as a whole | R-SYNC-3 | `core/sync/apply.rs`; `core/store/mod.rs` `stamp` | The server's triggers |
 | Sources never leave the device | R-PLAY-6 | `core/sync/outbox.rs` and `sync/wire.rs` (no source column on the wire); `core/store/progress.rs` `all_progress` (backups write it empty) | — |
 | A backup carries no sign-in, no local profile ids, no main profile | R-SET-3 | `core/keys.rs` `travels_in_backup` (export and restore) | — |
@@ -164,7 +165,8 @@ These exist only to move data between devices; people never see them.
 - **In the cloud**: a profile the server already has (`profiles.in_cloud`); a device past the
   account's cap holds the rest back instead of losing them.
 - **Safety copy**: the backup Tutio writes by itself before signing out with changes that didn't
-  reach the account (`before-sign-out-<time>.json`).
+  reach the account (`before-sign-out-<time>.json`, in the app's own folder: a last resort no
+  screen promises, since on Android nobody can pick a file from there).
 - **Sign-in code**: GoTrue's email OTP (`/auth/v1/otp` with `create_user: false`, then
   `/auth/v1/verify` with `type: "email"`), sent with the `magic_link` template. It is a way into
   an existing **Account**, never a new identity: the device that uses it gets an ordinary session
@@ -172,7 +174,7 @@ These exist only to move data between devices; people never see them.
 
 ## The viewing log, and what it is for
 
-How long each profile watched each title, day by day (R-LIB-11). It exists for the
+How long each profile watched each title, day by day (R-LIB-14). It exists for the
 **retrospective of 2027, planned for December 2027**: nothing can tell a year that wasn't
 recorded. There is no screen, command or text about it, on purpose, and nothing in the interface
 may announce one before then (the maintainer's decision, 2026-12-24: no retrospective of 2026, no
@@ -191,7 +193,9 @@ monthly version).
   finished, top titles, the longest day and the blocks of the day, over all the person's devices.
 - **Known limits**: an app from before it carries the account's rows without reading them and
   records nothing. Two devices playing at once both count. A household past the 60 rows (several
-  heavy viewers over two years) keeps the oldest days only on the device that recorded them.
+  heavy viewers over two years, or somebody who signs in and out of the browser dozens of times:
+  each time is a new device) keeps what doesn't fit only on the device that recorded it. A title's
+  day restored from a backup and then watched some more here no longer counts as restored.
 
 ## Known gaps
 

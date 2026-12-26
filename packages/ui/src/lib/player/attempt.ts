@@ -34,6 +34,28 @@ export function pastClip(limit: number, duration: number, playedSecs: number | n
   return true;
 }
 
+/** How long a source has to have played for a drop to be worth opening it again (see `reopens`). */
+const PROVEN_MS = 2 * 60_000;
+
+/**
+ * Whether a source that ended early or broke is opened again, once, before another takes its
+ * place: it played well for a while, so the connection dropped, not the source. `shownMs`: how long
+ * ago its picture came, null when it never did. `before`: it was opened again already.
+ */
+export function reopens(shownMs: number | null, before: boolean): boolean {
+  return !before && shownMs !== null && shownMs >= PROVEN_MS;
+}
+
+/**
+ * What the error screen says once no source is left, as a text's key; null leaves the last
+ * failure's own words. `noRoom`: how many of the `tried` didn't fit on this device.
+ */
+export function noneLeft(tried: number, noRoom: number, engineDown: boolean): "player.noneWorked" | "player.noneFit" | null {
+  // Without the torrent engine, its reason says more than "none of n worked".
+  if (tried < 2 || engineDown) return null;
+  return noRoom ? "player.noneFit" : "player.noneWorked";
+}
+
 /**
  * Whether the place saved before is still worth more than where the film is: a source that only
  * plays from its start began at `from` seconds instead of at `savedAt`, and saving would write
@@ -44,6 +66,24 @@ export function keepsSavedPlace(savedAt: number | undefined, from: number | null
   if (savedAt === undefined || now >= savedAt) return false;
   const start = from ?? now;
   return savedAt - start > 60 && now - start < 120;
+}
+
+/** Where the film was at a save: `finished` (R-LIB-3), and the key of the source playing, if one was. */
+export interface SavedPlace {
+  time: number;
+  finished: boolean;
+  stream: string | null;
+}
+
+/**
+ * Whether the film is still where it was last `saved` from here (null: not saved yet). Saving it
+ * again would only date the old place as new, over a later one another device saved meanwhile: a
+ * film left paused here and watched further on the phone, then closed here.
+ */
+export function samePlace(saved: SavedPlace | null, now: SavedPlace): boolean {
+  if (!saved || saved.finished !== now.finished || Math.abs(now.time - saved.time) >= 1) return false;
+  // Another source is worth remembering for the next time; none has nothing to add.
+  return now.stream === null || now.stream === saved.stream;
 }
 
 /**

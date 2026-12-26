@@ -25,8 +25,8 @@
   <img src="docs/screenshots/home.png" alt="Tutio home screen" width="900" />
 </p>
 
-> **Alpha.** Tutio is young and moving fast. It already plays, resumes and syncs, but expect
-> rough edges. Bug reports are very welcome in [Issues](https://github.com/marquezinii/tutio/issues).
+> **Beta.** Tutio is ready for every day and still moving fast: something may go wrong now and
+> then. Bug reports are very welcome in [Issues](https://github.com/marquezinii/tutio/issues).
 
 ## Download
 
@@ -100,7 +100,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 ## How the automatic mode decides
 
 For every title, Tutio queries all your enabled add-ons in parallel and waits a moment for the
-slow ones (12 seconds at most; later answers still join the next try). Each source gets a score:
+slow ones (12 seconds at most once there is something to play; later answers still join the next try). Each source gets a score:
 
 - **Picture**: the resolution you asked for wins; CAM/telesync rips are pushed to the bottom.
 - **Health**: direct sources start fast; torrents earn points for seeders and lose them when dead or huge.
@@ -117,8 +117,8 @@ broken add-on can't burn every try.
 
 | Status | Milestone |
 |:-:|---|
-| ✅ | **Windows alpha**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
-| ✅ | **Android phones alpha**: the same app, Media3 video, updates itself without a store |
+| ✅ | **Windows beta**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
+| ✅ | **Android phones beta**: the same app, Media3 video, updates itself without a store |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), same app and features |
 | 📺 | **TVs**: Android TV and Google TV (including Chromecast with Google TV), then Samsung (Tizen) and LG (webOS). Remote-first interface |
 | 👪 | **Family sharing across accounts**: let relatives with their own accounts inherit your add-ons |
@@ -151,7 +151,7 @@ open movies from the Blender Foundation (CC-BY).
   directly (never through tutio.online), and the connection stays on that device only.
 - The app has no analytics, no ads and no third-party trackers. The update check is counted
   per day and platform, nothing else (no IP, no device). Names, posters and trailers in your
-  language, and the cast, come from TMDB, which gets the title's code and the language (and, like any
+  language, the cast and the saga a movie is part of come from TMDB, which gets the title's code and the language (and, like any
   website, your device's request); you can turn that off. Each profile's taste, for the suggestions in
   Discover, is worked out on the device and never sent: TMDB gets the codes of a few titles it liked,
   and genres and people to look for, under the same switch. (The website, tutio.online, counts visits with Cloudflare Web Analytics, which sets

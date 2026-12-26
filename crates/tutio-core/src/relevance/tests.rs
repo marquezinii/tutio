@@ -144,6 +144,270 @@ fn nothing_is_a_typo_when_something_matches_as_typed() {
     assert_eq!(fits, [Fit::Same, Fit::Typing]);
 }
 
+/// Films of one add-on's row (id, name, year, popularity), as they stand out for `typed` with and
+/// without TMDB's word.
+fn stands_out(typed: &str, films: &[(&str, &str, &str, f64)]) -> (Vec<String>, Vec<String>) {
+    let rows = || {
+        let titles = films.iter().map(|(id, n, y, _)| title("movie", id, n, y));
+        vec![row("a", "movie", Some(titles.collect()))]
+    };
+    let list: Vec<(&str, &str, f64, &[&str])> = films
+        .iter()
+        .map(|(id, _, _, fame)| ("movie", *id, *fame, &[][..]))
+        .collect();
+    let top = |known: &Known| {
+        let (top, _) = arrange(typed, rows(), known);
+        top.into_iter().map(|m| m.id).collect()
+    };
+    (top(&known(&list)), top(&Known::new()))
+}
+
+/// A sequel typed by its number is that film, however its name writes the number, and never the
+/// first one ("dune2" is a slip away from "dune").
+#[test]
+fn a_sequel_typed_by_its_number_is_the_sequel() {
+    const GODFATHER: &[(&str, &str, &str, f64)] = &[
+        ("one", "The Godfather", "1972", 51.8),
+        ("two", "The Godfather Part II", "1974", 26.8),
+        ("three", "The Godfather Part III", "1990", 16.2),
+    ];
+    const DUNE: &[(&str, &str, &str, f64)] = &[
+        ("one", "Dune", "2021", 116.4),
+        ("two", "Dune: Part Two", "2024", 128.9),
+        ("three", "Dune: Part Three", "2026", 358.4),
+    ];
+    const FROZEN: &[(&str, &str, &str, f64)] = &[
+        ("one", "Frozen", "2013", 22.7),
+        ("other", "Frozen", "2010", 4.9),
+        ("two", "Frozen II", "2019", 14.8),
+    ];
+    const ROCKY: &[(&str, &str, &str, f64)] = &[
+        ("one", "Rocky", "1976", 18.5),
+        ("three", "Rocky III", "1982", 8.9),
+        ("four", "Rocky IV", "1985", 9.6),
+        ("two", "Rocky II", "1979", 8.4),
+    ];
+    const KILL_BILL: &[(&str, &str, &str, f64)] = &[
+        ("one", "Kill Bill: Vol. 1", "2003", 30.0),
+        ("two", "Kill Bill: Vol. 2", "2004", 22.0),
+    ];
+    const JOHN_WICK: &[(&str, &str, &str, f64)] = &[
+        ("one", "John Wick", "2014", 40.0),
+        ("four", "John Wick: Chapter 4", "2023", 35.0),
+    ];
+    const IMPOSSIBLE: &[(&str, &str, &str, f64)] = &[
+        ("one", "Mission: Impossible", "1996", 12.5),
+        ("two", "Mission: Impossible II", "2000", 10.4),
+    ];
+    // Little known by TMDB's count: its name has to do.
+    const JURASSIC: &[(&str, &str, &str, f64)] = &[
+        ("one", "Jurassic Park", "1993", 12.2),
+        ("three", "Jurassic Park III", "2001", 0.6),
+    ];
+    for (typed, films, expected) in [
+        ("the godfather 2", GODFATHER, "two"),
+        ("godfather 3", GODFATHER, "three"),
+        ("dune 2", DUNE, "two"),
+        ("dune parte 2", DUNE, "two"),
+        ("dune part ii", DUNE, "two"),
+        ("frozen 2", FROZEN, "two"),
+        ("rocky 2", ROCKY, "two"),
+        ("rocky 4", ROCKY, "four"),
+        ("kill bill 2", KILL_BILL, "two"),
+        ("john wick 4", JOHN_WICK, "four"),
+        ("mission impossible 2", IMPOSSIBLE, "two"),
+        ("jurassic park 3", JURASSIC, "three"),
+        ("jurassic park iii", JURASSIC, "three"),
+        // By its own name, as before.
+        ("rocky", ROCKY, "one"),
+        ("rocky iv", ROCKY, "four"),
+        ("dune", DUNE, "one"),
+        // Half typed: a roman numeral or the start of a word.
+        ("dune part t", DUNE, "two"),
+    ] {
+        let (with, without) = stands_out(typed, films);
+        assert_eq!(with, [expected], "{typed}, with TMDB");
+        // Without it a title far down its row never stands out, but the wrong film doesn't either.
+        assert!(
+            without.is_empty() || without == [expected],
+            "{typed}, without TMDB: {without:?}"
+        );
+    }
+    // Nobody has a second one: the first is still the best guess.
+    let (with, _) = stands_out("squid game 2", &[("one", "Squid Game", "2021", 90.0)]);
+    assert_eq!(with, ["one"]);
+}
+
+/// Films of one add-on's row as TMDB also names them (id, name, popularity, other names): what
+/// stands out for `typed`.
+fn stands_out_by_any_name(typed: &str, films: &[(&str, &str, f64, &[&str])]) -> Vec<String> {
+    let titles = films.iter().map(|f| title("movie", f.0, f.1, "2000"));
+    let rows = vec![row("a", "movie", Some(titles.collect()))];
+    let names: Vec<_> = films.iter().map(|f| ("movie", f.0, f.2, f.3)).collect();
+    let (top, _) = arrange(typed, rows, &known(&names));
+    top.into_iter().map(|m| m.id).collect()
+}
+
+/// Neither when the sequel has a subtitle of its own ("Terminator 2: Judgment Day"), nor when it
+/// is typed in the person's language, whose names only TMDB knows.
+#[test]
+fn a_sequel_with_a_subtitle_is_found_by_its_number_too() {
+    const TERMINATOR: &[(&str, &str, f64, &[&str])] = &[
+        ("one", "The Terminator", 60.0, &["O Exterminador do Futuro"]),
+        (
+            "genisys",
+            "Terminator Genisys",
+            30.0,
+            &["O Exterminador do Futuro: Gênesis"],
+        ),
+        (
+            "two",
+            "Terminator 2: Judgment Day",
+            50.0,
+            &["O Exterminador do Futuro 2: O Julgamento Final"],
+        ),
+    ];
+    const FURIOUS: &[(&str, &str, f64, &[&str])] = &[
+        (
+            "one",
+            "The Fast and the Furious",
+            45.0,
+            &["Velozes e Furiosos"],
+        ),
+        (
+            "three",
+            "The Fast and the Furious: Tokyo Drift",
+            30.0,
+            &["Velozes e Furiosos: Desafio em Tóquio"],
+        ),
+        (
+            "five",
+            "Fast Five",
+            35.0,
+            &["Velozes & Furiosos 5: Operação Rio"],
+        ),
+    ];
+    const STAR_WARS: &[(&str, &str, f64, &[&str])] = &[
+        (
+            "four",
+            "Star Wars: Episode IV - A New Hope",
+            60.0,
+            &["Guerra nas Estrelas"],
+        ),
+        (
+            "three",
+            "Star Wars: Episode III - Revenge of the Sith",
+            40.0,
+            &[],
+        ),
+        ("first", "Star Wars", 50.0, &[]),
+    ];
+    for (typed, films, expected) in [
+        ("terminator 2", TERMINATOR, "two"),
+        ("terminator ii", TERMINATOR, "two"),
+        ("exterminador do futuro 2", TERMINATOR, "two"),
+        ("velozes e furiosos 5", FURIOUS, "five"),
+        ("star wars 3", STAR_WARS, "three"),
+        ("star wars iii", STAR_WARS, "three"),
+        ("star wars episode 3", STAR_WARS, "three"),
+        ("star wars episode iii", STAR_WARS, "three"),
+        ("star wars episodio 3", STAR_WARS, "three"),
+        ("star wars 4", STAR_WARS, "four"),
+    ] {
+        assert_eq!(stands_out_by_any_name(typed, films), [expected], "{typed}");
+    }
+    // The year of the film that was meant is no sequel.
+    let dune = &[
+        ("new", "Dune", 90.0, &[][..]),
+        ("two", "Dune: Part Two", 95.0, &[][..]),
+    ];
+    assert_eq!(stands_out_by_any_name("dune 2021", dune), ["new"]);
+}
+
+/// Ten written "X" is not a one still being typed.
+#[test]
+fn a_number_is_typed_whole() {
+    let films = &[
+        ("one", "Saw", 40.0, &["Jogos Mortais"][..]),
+        ("ten", "Saw X", 45.0, &["Jogos Mortais X"][..]),
+    ];
+    assert_eq!(stands_out_by_any_name("saw 10", films), ["ten"]);
+    assert!(stands_out_by_any_name("saw 1", films).is_empty());
+    assert_eq!(stands_out_by_any_name("jogos mortais 1", films), ["one"]);
+}
+
+/// What the second spelling makes of a name, and what it leaves alone.
+#[test]
+fn a_number_is_spelled_one_way() {
+    let respelled = |name: &str| Name::new(name).respelled().words.join(" ");
+    for (name, spelled) in [
+        ("Gladiator II", "gladiator 2"),
+        ("Kill Bill: Vol. 2", "kill bill 2"),
+        ("John Wick: Chapter 4", "john wick 4"),
+        ("O Poderoso Chefão: Parte II", "o poderoso chefao 2"),
+        ("Duna: Parte Dois", "duna 2"),
+        ("Dune, deuxième partie", "dune deuxieme partie"),
+        ("Dead Reckoning Part One", "dead reckoning 1"),
+        ("Star Wars: Episódio III", "star wars 3"),
+        // A number word alone is a word, and the first word is the name's own.
+        ("Ocean's Eight", "oceans eight"),
+        ("V for Vendetta", "v for vendetta"),
+        ("X-Men", "x men"),
+        ("I, Robot", "i robot"),
+        ("Part of Me", "part of me"),
+    ] {
+        assert_eq!(respelled(name), spelled);
+    }
+    let second =
+        |typed: &str, name: &str| (Name::new(name).respelled()).fit(&Name::new(typed).respelled());
+    // The name itself still counts: half of a word can look like a number.
+    assert_eq!(second("american v", "American Vandal"), Fit::Unlike);
+    assert_eq!(fit("american v", "American Vandal"), Fit::Typing);
+    // A subtitle that is only a number opens nothing.
+    assert!(second("2", "Dune: Part Two") < Fit::Opens);
+}
+
+/// "&" is the "and" of whatever language is typed.
+#[test]
+fn an_ampersand_is_an_and_in_every_language() {
+    const FILMS: &[(&str, &str, &str, f64)] = &[
+        ("robin", "Batman & Robin", "1997", 9.6),
+        ("forever", "Batman Forever", "1995", 12.0),
+        ("rick", "Rick and Morty", "2013", 60.0),
+        ("lilo", "Lilo & Stitch", "2025", 30.0),
+    ];
+    for (typed, expected) in [
+        ("batman e robin", "robin"),
+        ("batman y robin", "robin"),
+        ("batman et robin", "robin"),
+        ("batman und robin", "robin"),
+        ("batman & robin", "robin"),
+        ("rick e morty", "rick"),
+        ("rick & morty", "rick"),
+        ("lilo e stitch", "lilo"),
+    ] {
+        let of = |id: &str| *FILMS.iter().find(|f| f.0 == id).unwrap();
+        let films = [of(expected), of("forever")];
+        let expected = vec![expected.to_owned()];
+        assert_eq!(
+            stands_out(typed, &films),
+            (expected.clone(), expected),
+            "{typed}"
+        );
+    }
+    // Only between two words: this one is a letter of a name.
+    assert_eq!(fit("et", "E.T. the Extra-Terrestrial"), Fit::Opens);
+    assert_eq!(fit("and just like that", "E Just Like That"), Fit::Unlike);
+}
+
+/// Letters written joined are typed apart.
+#[test]
+fn joined_letters_are_typed_apart() {
+    assert_eq!(fit("aeon flux", "Æon Flux"), Fit::Same);
+    assert_eq!(fit("coeur", "Cœur"), Fit::Same);
+    assert_eq!(fit("grosse", "Große"), Fit::Same);
+}
+
 /// The same title from two add-ons is one top result, as the first add-on (in the person's
 /// order) sends it; each keeps its row, and both rows come before the rest.
 #[test]

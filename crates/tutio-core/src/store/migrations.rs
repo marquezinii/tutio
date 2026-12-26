@@ -378,7 +378,11 @@ const MIGRATIONS: &[&str] = &[
         '$.subScale', '$.subColor', '$.subStyle', '$.subPos', '$.subBold', '$.autoNext')
     WHERE key = 'player' AND json_valid(value);
 "#,
-    // The viewing log (`store/viewing.rs`, R-LIB-11): the seconds each profile really watched
+    // v23: the start drops old cached answers without reading the whole cache.
+    r#"
+    CREATE INDEX cache_fetched ON cache(fetched_at);
+"#,
+    // v24: the viewing log (`store/viewing.rs`, R-LIB-14): the seconds each profile really watched
     // of each title, by day (counted from 1970-01-01, where the person was) and block of three
     // hours, and how many of its videos reached the end; `began_at` and `last_at` are when the
     // row was made and last added to. `dirty`: not yet in this device's rows of the account's

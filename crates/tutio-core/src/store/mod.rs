@@ -22,6 +22,7 @@ mod trackers;
 mod viewing;
 mod watched;
 
+pub(crate) use addons::marks_one_of;
 pub use followed::{EPISODIC, FollowedSeries};
 pub use household::{MAX_PROFILE_NAME, PROFILE_COLOR, profile_name, same_profile_name};
 pub(crate) use household::{PER_PROFILE_TABLES, PROFILE_ORDER};
@@ -42,6 +43,7 @@ pub use trackers::{
     IMPORT_HEADROOM, Imported, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount,
 };
 pub use viewing::ViewingStatus;
+pub use watched::SeenSeries;
 
 use rusqlite::{Connection, OptionalExtension, params};
 

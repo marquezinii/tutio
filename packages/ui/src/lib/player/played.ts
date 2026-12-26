@@ -9,7 +9,7 @@ const SLIP = 1.5;
 
 /**
  * How long the person has really been watching: the clock's time while the picture moves, without
- * pauses, stalls or what a jump skipped, and at 2x half of what the film did (R-LIB-11). It is
+ * pauses, stalls or what a jump skipped, and at 2x half of what the film did (R-LIB-14). It is
  * told every position the player reports, so it needs no timer of its own.
  */
 export class PlayedTime {

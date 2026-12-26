@@ -56,7 +56,7 @@ impl Web {
     /// switches it back on: the list shows it on, so the store (and the account) must say so.
     pub(crate) async fn install_addon(&self, url: &str) -> Result<Addon, String> {
         let era = self.era.get();
-        let addon = self.client.install(url).await.map_err(err)?;
+        let addon = self.client.install_typed(url).await.map_err(err)?;
         // Signed out meanwhile: its address, maybe with a personal key, isn't for whoever uses
         // this browser next (R-SYNC-14).
         if era != self.era.get() {
@@ -194,6 +194,16 @@ impl Web {
         }));
     }
 
+    /// Reads the installed add-ons' manifests again (R-ADD-10). Signing out meanwhile keeps
+    /// nothing of theirs: only an add-on still here is touched.
+    pub(crate) async fn refresh_manifests(&self) {
+        match tutio_core::manifests::refresh(&self.client, &self.store).await {
+            Ok(true) if self.reload_addons().is_ok() => self.host.emit("addons-changed"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "could not read the add-ons' manifests again"),
+        }
+    }
+
     // ---- profiles -------------------------------------------------------------------------
 
     pub(crate) fn profiles_list(&self) -> Result<ProfilesState, String> {
@@ -279,7 +289,7 @@ impl Web {
     /// win over newer ones from other devices. `profile` is the uid of the profile the video was
     /// opened in: the position is that profile's even when another one is in use by now, and
     /// nobody's when it is gone (`Store::viewer`). `played` is the time watched since the last
-    /// save, for the viewing log (R-LIB-11).
+    /// save, for the viewing log (R-LIB-14).
     pub(crate) fn progress_save(
         &self,
         progress: Progress,
@@ -293,15 +303,13 @@ impl Web {
         let active = self.profile();
         let st = self.store.lock().unwrap();
         match st.viewer(profile, active).map_err(err)? {
-            Some(p) => st
-                .save_playback(p, &progress, played.as_ref())
-                .map_err(err),
+            Some(p) => st.save_playback(p, &progress, played.as_ref()).map_err(err),
             None => Ok(()),
         }
     }
 
     /// Time watched where there is no position to save: a live channel, a video of unknown
-    /// length (R-LIB-11). `profile` as in [`Self::progress_save`].
+    /// length (R-LIB-14). `profile` as in [`Self::progress_save`].
     pub(crate) fn viewing_add(
         &self,
         title: &ViewedTitle,

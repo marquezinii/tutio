@@ -4,7 +4,7 @@ import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { forgetViewerStorage } from "./pageStorage";
-import { cacheClear, cached } from "./cache";
+import { cacheClear, cached, listMs } from "./cache";
 import { readHomePrefs, readPlayerPrefs } from "./saved";
 import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
 import type {
@@ -109,6 +109,8 @@ export const api = {
 
   watchedFor: (metaId: string) => invoke("watched_for", { metaId }),
   setWatched: (items: SeenMark[], seen: boolean) => invoke("watched_set", { items, seen }),
+  /** The ids of the films and whole series the profile has seen (lib/seenTitles.svelte.ts). */
+  seenTitles: () => invoke("seen_titles"),
   removeProgress: (metaId: string) => invoke("progress_remove", { metaId }),
 
   setting: (key: SettingKey) => invoke("setting_get", { key }),
@@ -190,8 +192,10 @@ export const api = {
 
   board: () => invoke("board"),
   discoverCatalogs: () => invoke("discover_catalogs"),
+  /** Kept here only long enough for one screen's requests to share an answer. The database keeps
+   * the lists: its last copy comes at once, maybe old, and the fresh one is there by the next look. */
   catalog: (c: CatalogRef, genre?: string) =>
-    cached(JSON.stringify(["cat", c.transportUrl, c.type, c.id, genre ?? ""]), 15 * MIN, () =>
+    cached(JSON.stringify(["cat", c.transportUrl, c.type, c.id, genre ?? ""]), listMs(2 * MIN), () =>
       invoke("catalog", {
         transportUrl: c.transportUrl,
         kind: c.type,
@@ -223,6 +227,8 @@ export const api = {
    */
   autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null) =>
     invoke("auto_sources", { kind: type, id, exclude, binge }),
+  /** Whether anything answers out there; a check that can't be made says yes (nobody waits on it). */
+  addonsAnswer: () => invoke("addons_answer").catch(() => true),
   /** Gather `id`'s links ahead of time (the title whose page is open, or the next episode during
    * the credits): a play meanwhile joins in. */
   prefetchSources: (type: string, id: string) =>
@@ -250,6 +256,8 @@ export const api = {
    */
   person: (name: string, title: LocalizeItem, locale: string, personId: number | null = null) =>
     invoke("person", { name, personId, title, locale }),
+  /** The saga a film is part of, named in `locale` (TMDB): null when there is none to show. */
+  saga: (title: LocalizeItem, locale: string) => invoke("saga", { title, locale }),
   /** The "For you" page: from this device at once, or (`refresh`) asking for new titles. */
   forYou: (refresh: boolean) => invoke("for_you", { refresh }),
   tasteStarters: () => invoke("taste_starters"),
@@ -263,12 +271,12 @@ export const api = {
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),
   /** `profile`: the uid of whoever is watching, for a save that may come after a switch. */
-  saveProgress: (progress: Progress, playback: Playback | null = null, profile: string | null = null, played: Played | null = null) =>
-    invoke("progress_save", { progress, playback, profile, played }),
+  saveProgress: (progress: Progress, playback: Playback | null = null, profile: string | null = null, played: Played | null = null, unmoved: boolean | null = null) =>
+    invoke("progress_save", { progress, playback, profile, played, unmoved }),
   /** Time watched with no place to save (a live channel). `profile` as in `saveProgress`. */
   addViewing: (m: MetaPreview, played: Played, profile: string | null = null) =>
     invoke("viewing_add", { title: { metaId: m.id, metaType: m.type, name: m.name }, played, profile }),
-  /** The time the profile in use has watched (R-LIB-11): whether it is kept, and there is any. */
+  /** The time the profile in use has watched (R-LIB-14): whether it is kept, and there is any. */
   viewingStatus: () => invoke("viewing_status"),
   setViewing: (on: boolean) => invoke("viewing_set", { on }),
   eraseViewing: () => invoke("viewing_erase"),

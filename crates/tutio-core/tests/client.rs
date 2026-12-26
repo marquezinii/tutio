@@ -312,3 +312,42 @@ async fn a_slow_catalog_gives_up_after_its_limit() {
         "{text}"
     );
 }
+
+// An add-on asleep on free hosting costs a search its whole limit once, not at every letter; one
+// that answers again gets its time back, and so does one asked for the same words again.
+#[tokio::test]
+async fn a_catalog_that_hung_holds_back_only_the_first_search() {
+    use std::time::{Duration, Instant};
+    const LIMIT: Duration = Duration::from_secs(2);
+    let s = server().await;
+    let answers = |words: &str, delay: u64, times: u64| {
+        let answer = ResponseTemplate::new(200)
+            .set_body_raw(r#"{"metas":[]}"#, "application/json")
+            .set_delay(Duration::from_secs(delay));
+        Mock::given(method("GET"))
+            .and(path(format!("/catalog/movie/top/search={words}.json")))
+            .respond_with(answer)
+            .up_to_n_times(times)
+    };
+    let client = AddonClient::default();
+    let addon = client.install(&s.uri()).await.unwrap();
+    let ask = async |words: &str| {
+        let started = Instant::now();
+        let extra = [("search", words)];
+        let answer = client.catalog_within(&addon, "movie", "top", &extra, LIMIT);
+        (answer.await.is_ok(), started.elapsed())
+    };
+    // Slower than a catalog that hung is given, but within the limit.
+    const SLOW: u64 = 1;
+    answers("da", 9, 1).mount(&s).await;
+    answers("dar", 9, 1).mount(&s).await;
+    answers("dark", SLOW, 2).mount(&s).await;
+    let (ok, took) = ask("da").await;
+    assert!(!ok && took >= LIMIT, "{took:?}");
+    let (ok, took) = ask("dar").await;
+    assert!(!ok && took < LIMIT * 3 / 4, "the next letter: {took:?}");
+    assert!(!ask("dark").await.0, "and the one after it");
+    assert!(ask("dark").await.0, "Try again waits all of it");
+    answers("darkn", SLOW, 1).mount(&s).await;
+    assert!(ask("darkn").await.0, "awake: with all of its time again");
+}

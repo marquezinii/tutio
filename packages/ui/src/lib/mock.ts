@@ -3,7 +3,9 @@
 // and reviewed with real artwork. Never bundled in production builds.
 import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
+import { seriesEpisodes, upcoming } from "./episodes";
 import { mockForYou } from "./mockForYou";
+import { mockSaga } from "./mockSaga";
 import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
 import type {
   Addon,
@@ -19,6 +21,7 @@ import type {
   Progress,
   SyncInfo,
   TitleCast,
+  Video,
 } from "./types";
 
 const base = (u: string) => u.replace(/\/manifest\.json$/, "");
@@ -93,8 +96,14 @@ const fresh = typeof location !== "undefined" && new URLSearchParams(location.se
 const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
 // `?notrakt`: a build without Trakt's client id, as the public ones are until Trakt approves Tutio.
 const noTrakt = typeof location !== "undefined" && new URLSearchParams(location.search).has("notrakt");
-// `?kidsblocked`: TMDB can't tell the ratings now, so a kids profile is shown nothing.
-const kidsBlocked = typeof location !== "undefined" && new URLSearchParams(location.search).has("kidsblocked");
+// `?kidsblocked`: TMDB can't tell the ratings now, so a kids profile is shown nothing; with
+// `=late` that starts at the first list a kids profile asks for. `mock:tmdb` (detail: whether it
+// answers) changes it.
+const kidsFlag = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("kidsblocked");
+let tmdbRests = kidsFlag === "";
+let restsLater = kidsFlag === "late";
+if (typeof window !== "undefined")
+  window.addEventListener("mock:tmdb", (e) => (tmdbRests = !(e as CustomEvent<boolean>).detail));
 // `?refused`: signed in to an account whose server no longer takes this device's session, as after
 // deleting the account (or changing its password) somewhere else.
 const refused = typeof location !== "undefined" && new URLSearchParams(location.search).has("refused");
@@ -117,6 +126,11 @@ let profiles: Profile[] = fresh
       { id: 5, uid: "e", name: "Bia", color: "#9B8CD4", avatar: null, position: 4, kids: true },
     ];
 let active = 1;
+// `?seen=tt1000,tt2001`: titles the first profile has already seen.
+if (typeof location !== "undefined")
+  for (const id of new URLSearchParams(location.search).get("seen")?.split(",") ?? []) if (id) watched.add(id);
+/** The episodes of the series opened so far: the backend's saved title pages. */
+const pages = new Map<string, Video[]>();
 let wrongPins = 0;
 let pinPausedUntil = 0;
 
@@ -172,9 +186,13 @@ export function mockListen(event: string, cb: (e: { event: string; id: number; p
 }
 if (typeof window !== "undefined")
   window.addEventListener("mock:sync-changed", (e) => changeProfiles((e as CustomEvent<Partial<Profile>[] | null>).detail ?? []));
-/** Fields of profiles as the account's page or another device left them. */
-export function changeProfiles(changed: Partial<Profile>[]) {
-  profiles = profiles.map((p) => ({ ...p, ...changed.find((c) => c.id === p.id) }));
+/** Fields of profiles, or their language, as the account's page or another device left them. */
+export function changeProfiles(changed: (Partial<Profile> & { lang?: string })[]) {
+  profiles = profiles.map((p) => {
+    const { lang, ...fields } = changed.find((c) => c.id === p.id) ?? {};
+    if (lang) layOver(prefsKey(p.id), { lang });
+    return { ...p, ...fields };
+  });
 }
 // `mock:family-lock` (detail: on or off): the lock was switched on the account's page.
 if (typeof window !== "undefined")
@@ -183,7 +201,7 @@ export function lockFamily(on: boolean) {
   settings.set("account.addons_locked", on ? "1" : "0");
   tell("sync-changed");
 }
-const blockedNow = () => (kidsBlocked && isKids() ? "resting" as const : null);
+const blockedNow = () => (tmdbRests && isKids() ? "resting" as const : null);
 
 // Trakt and SIMKL as the backend keeps them (crates/tutio-core/src/trackers), per profile: a
 // connection asks for its code to be "typed" by polling twice (the first poll is pending).
@@ -193,7 +211,10 @@ const trackerPolls = new Map<string, number>();
 const trackerKey = (service: string) => `${active}|${service}`;
 const TRACKER_USERS: Record<string, string> = { trakt: "felipe-trakt", simkl: "felipe-simkl" };
 /** The mock's stand-in for TMDB's ratings: a kids profile sees animation and family titles. */
-const forKids = (m: MetaPreview) => !isKids() || (m.genres ?? []).some((g) => g === "Animation" || g === "Family");
+const forKids = (m: MetaPreview) =>
+  !isKids() || (!tmdbRests && (m.genres ?? []).some((g) => g === "Animation" || g === "Family"));
+/** A profile's saved titles, which are kept without genres: a kids profile's are its own picks. */
+const saved = (items: Iterable<LibraryItem> = []) => (blockedNow() ? [] : [...items]);
 
 function board(list: Addon[]): CatalogRef[] {
   return list.flatMap((a) =>
@@ -241,7 +262,7 @@ const checkCode = (code: string) => {
 };
 const imported = async (): Promise<ImportReport> => {
   await wait(900);
-  return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86, lists: 0, listsLeftOut: 0 }], addonsAdded: 7, addonsFailed: ["exemplo.com"] };
+  return { profiles: [{ name: "Felipe", library: 0, progress: 15, watched: 86, lists: 0, listsLeftOut: 0 }], addonsAdded: 7, addonsFailed: ["exemplo.com"], addonsLocked: 0 };
 };
 
 // Backups, in the file format of the backend (crates/tutio-core/src/store/model.rs `Backup`).
@@ -278,7 +299,7 @@ function restoreBackup(json: string): ImportReport {
   }
   if (file.format !== "tutio-backup") throw new Error("backup_wrong_format");
   for (const [k, v] of Object.entries(file.settings ?? {})) settings.set(k, String(v));
-  const report: ImportReport = { profiles: [], addonsAdded: 0, addonsFailed: [] };
+  const report: ImportReport = { profiles: [], addonsAdded: 0, addonsFailed: [], addonsLocked: 0 };
   for (const p of file.profiles) {
     const same = profiles.find((x) => x.name.toLowerCase() === p.name.trim().toLowerCase());
     if (!same && profiles.length >= MAX_PROFILES) continue;
@@ -351,6 +372,7 @@ const handlers: Handlers = {
     ),
   cache_clear: () => 0,
   catalog: async ({ transportUrl, kind, id, skip, genre }) => {
+    if (restsLater && isKids()) [restsLater, tmdbRests] = [false, true];
     const parts = [genre ? `genre=${encodeURIComponent(genre)}` : "", skip ? `skip=${skip}` : ""].filter(Boolean);
     const extra = parts.length ? `/${parts.join("&")}` : "";
     const r = await get<{ metas: MetaPreview[] }>(`${base(transportUrl)}/catalog/${kind}/${id}${extra}.json`);
@@ -372,16 +394,19 @@ const handlers: Handlers = {
       episode: Number(v.episode ?? v.number) || null,
       season: Number(v.season) || 0,
     }));
+    if (kind !== "movie") pages.set(id, videos as unknown as Video[]);
     const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
     const trailers = (Array.isArray(m.trailerStreams) ? m.trailerStreams : []) as Record<string, unknown>[];
     const trailerStreams = trailers.map((x) => ({ ytId: (x.ytId as string) ?? null, title: (x.title as string) ?? null, sources: [], subtitles: [], behaviorHints: { notWebReady: false } }));
     return { ...normalize(m as unknown as MetaPreview), cast: list(m.cast), director: list(m.director), videos, trailerStreams };
   },
-  localize: ({ items, locale }) => items.map((i) => MOCK_L10N[`${locale}|${i.kind}|${i.id}`] ?? {}),
+  localize: ({ items, locale }) =>
+    items.map((i) => (tmdbRests ? null : (MOCK_L10N[`${locale}|${i.kind}|${i.id}`] ?? {}))),
   localize_available: () => true,
   // No TMDB token in the preview: the add-on's own trailers.
   trailers: () => null,
   title_cast: ({ title, episode }) => mockCast(title, episode),
+  saga: ({ title, locale }) => mockSaga(title, locale, watched, forKids),
   ...taste,
   // A stand-in person: the preview's filmography is Cinemeta's most popular titles.
   person: async ({ name }) => {
@@ -430,6 +455,7 @@ const handlers: Handlers = {
         servers: [],
       }))
       .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`))),
+  addons_answer: () => true,
   prefetch_sources: () => 0,
   calendar: ({ retry }) => {
     const followed = mockFollowed();
@@ -450,19 +476,22 @@ const handlers: Handlers = {
     const q = encodeURIComponent(query);
     const rows = await Promise.all(
       (["movie", "series"] as const).map(async (type) => {
-        const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top/search=${q}.json`).catch(() => ({ metas: [] }));
+        const r = await get<{ metas: MetaPreview[] }>(`${base(CINEMETA)}/catalog/${type}/top/search=${q}.json`).catch(() => null);
         return {
           catalog: { transportUrl: CINEMETA, addonName: "Cinemeta", type, id: "top", name: "Busca" },
-          result: { addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize).filter(forKids) },
+          result: r
+            ? { addonName: "Cinemeta", status: "ok" as const, data: r.metas.map(normalize).filter(forKids) }
+            : { addonName: "Cinemeta", status: "err" as const, message: "request_failed" },
         };
       }),
     );
     const plain = (s: string) => s.toLowerCase().replace(/^(the|an?) /, "").replace(/[^\p{L}\p{N}]/gu, "");
     const typed = plain(query);
-    const called = rows.flatMap((r) => r.result.data.filter((m) => plain(m.name) === typed).slice(0, 1));
-    const opens = rows.flatMap((r) => r.result.data.filter((m) => plain(m.name).startsWith(typed)).slice(0, 1));
+    const found = (r: (typeof rows)[number]) => (r.result.status === "ok" ? r.result.data : []);
+    const called = rows.flatMap((r) => found(r).filter((m) => plain(m.name) === typed).slice(0, 1));
+    const opens = rows.flatMap((r) => found(r).filter((m) => plain(m.name).startsWith(typed)).slice(0, 1));
     const top = called.length ? called : opens.slice(0, 1);
-    const holds = (r: (typeof rows)[number]) => Number(r.result.data.some((m) => m.id === top[0]?.id));
+    const holds = (r: (typeof rows)[number]) => Number(found(r).some((m) => m.id === top[0]?.id));
     return { top, rows: rows.sort((a, b) => holds(b) - holds(a)) };
   },
   profiles_list: () => ({ profiles, active }),
@@ -509,7 +538,8 @@ const handlers: Handlers = {
   },
   continue_watching: () => [...progress.values()],
   progress_get: ({ videoId }) => progress.get(videoId) ?? null,
-  progress_save: ({ progress: p, profile, played }) => {
+  progress_save: ({ progress: p, profile, played, unmoved }) => {
+    if (unmoved) return;
     const owner = profile ? profiles.find((x) => x.uid === profile)?.id : active;
     if (owner !== undefined) ownOf(owner).progress.set(p.videoId, p);
     view(profile, p.metaId, played?.secs);
@@ -523,7 +553,7 @@ const handlers: Handlers = {
   progress_remove: ({ metaId }) => {
     for (const [k, v] of progress) if (v.metaId === metaId) progress.delete(k);
   },
-  library_list: () => [...library.values()],
+  library_list: () => saved(library.values()),
   library_add: ({ metaId, metaType, name, poster }) => {
     library.set(metaId, { metaId, metaType, name, poster, addedAt: Date.now() });
   },
@@ -549,7 +579,7 @@ const handlers: Handlers = {
   list_delete: ({ uid }) => {
     lists = lists.filter((x) => x.uid !== uid);
   },
-  list_items: ({ uid }) => [...(lists.find((x) => x.uid === uid)?.items.values() ?? [])].reverse(),
+  list_items: ({ uid }) => saved(lists.find((x) => x.uid === uid)?.items.values()).reverse(),
   lists_with: ({ metaId }) => lists.filter((l) => l.items.has(metaId)).map((l) => l.uid),
   list_add: ({ uid, metaId, metaType, name, poster }) => {
     const l = lists.find((x) => x.uid === uid);
@@ -565,6 +595,15 @@ const handlers: Handlers = {
       if (seen) watched.add(it.itemId);
       else watched.delete(it.itemId);
     }
+  },
+  // The backend's rule, short (crates/tutio-core/src/seen.rs): a film by its mark, a series by the
+  // episodes out, once its page was opened.
+  seen_titles: () => {
+    const whole = [...pages].filter(([, videos]) => {
+      const out = seriesEpisodes(videos).filter((v) => !upcoming(v));
+      return out.length > 0 && out.every((v) => watched.has(v.id));
+    });
+    return [...[...watched].filter((id) => !id.includes(":")), ...whole.map(([id]) => id)];
   },
   setting_get: ({ key }) => settings.get(key) ?? null,
   setting_set: ({ key, value }) => {
@@ -669,25 +708,28 @@ const handlers: Handlers = {
       expiresIn: 600,
     };
   },
-  tracker_poll: ({ service }) => {
+  tracker_poll: async ({ service }) => {
     const key = trackerKey(service);
     const polls = trackerPolls.get(key);
     if (polls === undefined) return "expired";
     trackerPolls.set(key, polls + 1);
     if (polls === 0) throw new Error("network_offline");
     if (polls === 1) return "pending";
+    await wait(500);
     trackerPolls.delete(key);
-    trackers.set(key, { user: TRACKER_USERS[service] ?? null, needsReconnect: false, importedAt: Math.floor(Date.now() / 1000), leftOut: 0 });
+    trackers.set(key, { user: TRACKER_USERS[service] ?? null, needsReconnect: false, importedAt: null, leftOut: 0 });
     return "connected";
   },
   tracker_cancel: ({ service }) => {
     trackerPolls.delete(trackerKey(service));
   },
-  tracker_import: ({ service }) => {
+  tracker_import: async ({ service }) => {
     const c = trackers.get(trackerKey(service));
     if (!c) throw new Error("tracker_not_connected");
+    await wait(2000);
     c.importedAt = Math.floor(Date.now() / 1000);
     c.leftOut = fullHistory ? 4210 : 0;
+    tell("sync-changed");
     return { watched: 12, progress: 2, leftOut: c.leftOut };
   },
   tracker_disconnect: ({ service }) => {

@@ -33,8 +33,8 @@ impl Session {
     }
 }
 
-/// What one sync moved: pulled rows that changed something here (add-on rows aren't counted)
-/// and rows sent to the account.
+/// What one sync moved: pulled rows that changed something here (an add-on to install counts
+/// once it is, in `Cycle::installed`) and rows sent to the account.
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncReport {
@@ -47,6 +47,8 @@ pub struct SyncReport {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AddonChanges {
     pub install: Vec<String>,
+    /// Add-ons removed, switched or moved here by the pull.
+    pub changed: usize,
 }
 
 // ---- wire rows -------------------------------------------------------------------
@@ -378,7 +380,7 @@ mod tests {
             serde_json::to_value(&setting).unwrap(),
             json!({"key":"account.owner","value":"u","updated_at":1,"deleted":false})
         );
-        // An empty part of the viewing log gives its place back (R-LIB-11).
+        // An empty part of the viewing log gives its place back (R-LIB-14).
         let unused = SettingRow {
             key: crate::keys::viewing_row("0a1b2c3d", 2027, 1),
             value: String::new(),
