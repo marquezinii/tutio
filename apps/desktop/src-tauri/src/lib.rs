@@ -1,6 +1,7 @@
 //! Tutio for Windows (and later macOS/Linux): libmpv for video, silent signed self-updates.
 //! Everything else the app does lives in `crates/tutio-shell` and `packages/ui`.
 
+mod asleep;
 mod discord;
 mod download;
 mod installs;
@@ -49,7 +50,7 @@ pub fn run() {
                 links::addon_links_set,
                 links::addon_link_take
             ]),
-            on_start: |_| {},
+            on_start: asleep::watch,
             open_window: place::open_window,
             in_foreground: tutio_shell::always_in_foreground,
         },
