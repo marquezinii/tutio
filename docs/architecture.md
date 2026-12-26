@@ -84,6 +84,7 @@ flowchart TB
 | Both apps build the same interface under the same content security policy | `both_apps_share_build_and_csp` |
 | Every command of the interface is answered in a browser in exactly one place: the worker (`tutio-web` `COMMANDS`), the page itself, or listed as not available there | `packages/ui/src/lib/web.test.ts` |
 | The browser build stays within N-11 (2 MB brotli to start) and `tutio-web` lints for wasm32 | CI's `web` job (`apps/web/build.mjs` fails over the limit) |
+| The browser build that goes live opens, answers from its core and finds its database again after a reload | `packages/ui/e2e-web/build.spec.ts` over `apps/web/dist` (CI's `web` job, before it keeps the files) |
 | The service worker keeps a version whole or not at all (each file checked against the build's hash), and the next one waits until the page lets it in | `packages/ui/e2e/pwa.spec.ts` (the real `sw.js` in Chromium), `packages/ui/src/lib/pwa.test.ts`, `scripts/web-build.test.mjs` |
 | app.tutio.online answers each address with one CSP: the app's at `/`, the strict one on the account page | `scripts/account-page.test.mjs` |
 | Command names match between the UI and every `generate_handler!` | `packages/ui/src/lib/commands.test.ts`, run by CI's `ui` job also when those Rust files change (`ui_filter_covers_command_lists`) |
