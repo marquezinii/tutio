@@ -51,6 +51,7 @@ use tutio_shell::{BoxFuture, clock};
 use crate::download;
 use crate::installs::{self, LastInstall, Launch};
 use crate::pace::{self, Pace, Turn};
+use crate::place;
 
 /// The first look comes this soon after launch: a question of a few KB, once the window is up.
 const FIRST_CHECK: Duration = Duration::from_secs(2);
@@ -570,6 +571,8 @@ fn launch(app: &AppHandle) {
 /// Checks the package again (the file could have changed on disk since) and starts the
 /// installer. On Windows this ends the process.
 fn install(app: &AppHandle, package: &Package, restart: bool) -> anyhow::Result<()> {
+    // The process ends in there, and "Restart and update" leaves the window open until then.
+    place::keep(app);
     let bytes = std::fs::read(&package.file).context("update_missing")?;
     if let Ok(dir) = updates_dir(app) {
         installs::note_attempt(&dir, &package.update.version, clock::now(), !restart);

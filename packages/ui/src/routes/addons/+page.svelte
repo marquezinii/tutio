@@ -2,6 +2,7 @@
   import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
   import { setupPage } from "#lib/addonSetup.ts";
   import { api, listen } from "#lib/api.ts";
+  import { addonLink } from "#lib/addonLink.svelte.ts";
   import { CINEMETA } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
   import { typeLabel } from "#lib/playback.svelte.ts";
@@ -56,6 +57,17 @@
     await load();
   }
 
+  // An "Install" button on the web filled the address in (R-ADD-2). Any page can: who asks is
+  // said while it is still that address, and only the person's own press installs it.
+  let linked = $state<string | null>(null);
+  $effect(() => {
+    if (!addonLink.asked) return;
+    url = linked = addonLink.asked;
+    error = null;
+    addonLink.asked = null;
+  });
+  const askedFrom = $derived(linked && url === linked ? new URL(linked).host : null);
+
   let tried = $state("");
   // The add-on just refused isn't set up yet: the page where that is done (R-ADD-11).
   const toSetUp = $derived(error?.includes("addon_needs_setup") ? setupPage(tried) : null);
@@ -66,9 +78,11 @@
     if (!url.trim()) return;
     busy = true;
     error = null;
+    const installing = url;
     try {
-      await add(url);
-      url = "";
+      await add(installing);
+      // Another link may have come meanwhile.
+      if (url === installing) url = "";
       await load();
     } catch (err) {
       error = String(err);
@@ -134,6 +148,7 @@
   {#if !editable && access}
     <p class="locked"><Icon name="check" size={16} />{t("addons.lockedBy", { main: access.mainName })}</p>
   {:else}
+  {#if askedFrom}<p class="asked" role="status">{t("addons.fromLink", { host: askedFrom })}</p>{/if}
   <form onsubmit={install}>
     <label for="addon-url">{t("addons.urlLabel")}</label>
     <small id="addon-url-hint" class="muted">{t("addons.urlHint")}</small>
@@ -308,6 +323,13 @@
   .icon-btn.armed {
     background: rgba(240, 122, 122, 0.2);
     color: var(--danger);
+  }
+  .asked {
+    padding: 14px 16px;
+    border-radius: var(--radius-m);
+    background: var(--ink-2);
+    margin: 0 0 20px;
+    overflow-wrap: anywhere;
   }
   .lead {
     margin: -12px 0 24px;

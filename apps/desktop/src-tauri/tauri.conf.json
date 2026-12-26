@@ -13,6 +13,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "label": "main",
         "title": "Tutio",
         "width": 1360,
@@ -20,11 +21,13 @@
         "minWidth": 960,
         "minHeight": 600,
         "center": true,
+        "preventOverflow": { "width": 48, "height": 48 },
         "decorations": false,
         "transparent": false,
         "shadow": true,
         "backgroundColor": "#0D1019",
-        "visible": true
+        "visible": true,
+        "browserAcceleratorKeys": false
       }
     ],
     "security": {

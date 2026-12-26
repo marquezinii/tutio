@@ -19,6 +19,10 @@
 ;    Tutio when done. The app clears it at its next start: nothing is deleted here.
 ;
 ; `--after-update` tells that Tutio the installer is ending: it opens, whatever its notes say.
+;
+; And as Tutio is uninstalled (never in an update, which may run the old uninstaller):
+; 4. stremio:// links, if the person had Windows open them with Tutio, go back to the program
+;    that had them, or to none: what the switch in Settings does (src/links.rs).
 
 !include LogicLib.nsh
 
@@ -95,5 +99,22 @@
     nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "--after-update"
     Pop $R1 ; its result
     Pop $R1
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    Push $R0
+    ReadRegStr $R0 HKCU "Software\Classes\stremio\shell\open\command" ""
+    ${If} $R0 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+      ReadRegStr $R0 HKCU "Software\Classes\stremio\shell\open\command" "TutioBefore"
+      ${If} $R0 == ""
+        DeleteRegKey HKCU "Software\Classes\stremio"
+      ${Else}
+        WriteRegExpandStr HKCU "Software\Classes\stremio\shell\open\command" "" $R0
+        DeleteRegValue HKCU "Software\Classes\stremio\shell\open\command" "TutioBefore"
+      ${EndIf}
+    ${EndIf}
+    Pop $R0
   ${EndIf}
 !macroend

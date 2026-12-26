@@ -18,6 +18,8 @@
     close: "M6 6l12 12M18 6 6 18",
     minimize: "M6 12h12",
     maximize: "M6 6h12v12H6z",
+    // The same window over the one it goes back to, as Windows draws it.
+    restore: "M5 9h10v10H5zM9 9V5h10v10h-4",
     plus: "M12 5v14M5 12h14",
     minus: "M5 12h14",
     // Picture-in-picture: a screen with a small window in its corner.

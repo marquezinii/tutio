@@ -6,7 +6,9 @@
   import { accountPage } from "#lib/accountPage.ts";
   import { api, inTauri, inWeb } from "#lib/api.ts";
   import { layout } from "#lib/layout.svelte.ts";
+  import { watchMaximized } from "#lib/maximized.ts";
   import { inSection } from "#lib/nav.ts";
+  import { isDesktopApp } from "#lib/platform.ts";
   import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "#lib/session.svelte.ts";
   import { menuKey } from "#lib/a11y.ts";
   import Avatar from "./Avatar.svelte";
@@ -20,6 +22,10 @@
   let { solid = false, bare = false }: { solid?: boolean; bare?: boolean } = $props();
   // Outside the desktop shell (browser preview) the window controls do nothing.
   const win = inTauri ? getCurrentWindow() : null;
+  let maximized = $state(false);
+  $effect(() => {
+    if (win && isDesktopApp) return watchMaximized(win, (now) => (maximized = now));
+  });
 
   // A kids profile has no add-ons to manage (R-PROF-10).
   const nav = $derived([
@@ -77,7 +83,8 @@
   const isActive = (href: string) => inSection(page.url.pathname, href);
 </script>
 
-<!-- Bare, it stays usable under Welcome and "who's watching?": the window has no other frame. -->
+<!-- The window has no other frame: under a dialog its buttons and the bar they sit on (the drag
+     area) stay usable, and bare, under Welcome and "who's watching?", all of it does. -->
 <header class="bar" class:solid class:bare class:mobile={layout.mobile} class:web={inWeb} data-tauri-drag-region data-modal-keep={bare || undefined}>
   {#if !bare && layout.mobile}
     <!-- Phone: brand and profile; search and the sections live in the bottom bar. -->
@@ -91,7 +98,12 @@
       <img src="/brand/mark-dark-bg.png" alt="" width="26" height="26" />
       <span>Tutio</span>
     </a>
-    <nav aria-label={t("nav.main")} data-tauri-drag-region>
+    <!-- Narrow, the links scroll (below): the one Tab reaches comes into view whole. -->
+    <nav
+      aria-label={t("nav.main")}
+      data-tauri-drag-region
+      onfocusin={(e) => (e.target as Element).scrollIntoView({ inline: "nearest", block: "nearest" })}
+    >
       {#each nav as item (item.href)}
         <a href={item.href} class:active={isActive(item.href)} aria-current={isActive(item.href) ? "page" : undefined}>
           {item.label()}
@@ -181,9 +193,11 @@
   {/if}
   <!-- A browser tab has its own: no window to minimise or close. -->
   {#if !layout.mobile && !inWeb}
-  <div class="controls">
+  <div class="controls" data-modal-keep>
     <button aria-label={t("win.minimize")} onclick={() => win?.minimize()}><Icon name="minimize" size={16} /></button>
-    <button aria-label={t("win.maximize")} onclick={() => win?.toggleMaximize()}><Icon name="maximize" size={13} /></button>
+    <button aria-label={maximized ? t("win.restore") : t("win.maximize")} onclick={() => win?.toggleMaximize()}>
+      <Icon name={maximized ? "restore" : "maximize"} size={maximized ? 15 : 13} />
+    </button>
     <button class="close" aria-label={t("win.close")} onclick={() => win?.close()}><Icon name="close" size={16} /></button>
   </div>
   {/if}
@@ -422,6 +436,19 @@
     }
     .brand span {
       display: none;
+    }
+  }
+  /* The Windows app enlarged in a small window (lib/windowInput.ts): the links scroll in what is
+     left, and everything else keeps its size. The window's buttons never go past the edge. */
+  @media (max-width: 860px) {
+    .bar > :not(.spacer, nav),
+    nav a {
+      flex-shrink: 0;
+    }
+    nav {
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
     }
   }
   @media (prefers-reduced-transparency: reduce) {
