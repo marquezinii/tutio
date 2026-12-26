@@ -486,26 +486,6 @@
   .toast {
     bottom: 10px;
   }
-  .toast.acts {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 6px 4px 20px;
-    width: max-content;
-  }
-  .toast button {
-    flex: 0 0 auto;
-    height: 44px;
-    padding: 0 16px;
-    border-radius: 999px;
-    font-weight: 750;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-  .toast button:focus-visible {
-    outline-color: var(--ink);
-    outline-offset: -4px;
-  }
 
   /* Phones: one card at a time, the next one showing its edge. */
   :global(html.mobile) .tonight {

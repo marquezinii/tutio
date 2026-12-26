@@ -843,6 +843,7 @@ export default {
   "settings.tmdbNotice": "Este producto usa la API de TMDB, pero TMDB no lo respalda ni lo certifica.",
   "library.saveFailed": "No se pudo actualizar tu biblioteca. Inténtalo de nuevo en un momento.",
   "library.readFailed": "No se pudieron leer estos títulos.",
+  "home.removed": "{title} salió de Seguir viendo",
   "home.removeFailed": "No se pudo quitar de Seguir viendo. Inténtalo de nuevo en un momento.",
   "settings.notSaved": "No se pudo guardar ese cambio. Inténtalo de nuevo en un momento.",
   "settings.languageFailed": "No se pudo cambiar el idioma. Inténtalo de nuevo en un momento.",

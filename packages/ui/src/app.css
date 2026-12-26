@@ -288,6 +288,27 @@ textarea.field {
 html.mobile .toast {
   bottom: calc(var(--bottomnav-h) + 16px);
 }
+/* With a way back ("Undo"). */
+.toast.acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 20px;
+  width: max-content;
+}
+.toast button {
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.toast button:focus-visible {
+  outline-color: var(--ink);
+  outline-offset: -4px;
+}
 @keyframes toast {
   from {
     opacity: 0;

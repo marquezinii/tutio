@@ -18,6 +18,9 @@
   let reported = false;
   /** How often an emptied kids home looks whether TMDB may be asked again (it reads a clock). */
   const KIDS_CHECK_MS = 15_000;
+  const TOAST_MS = 3000;
+  /** With something to undo, there is that to decide too (as in For you). */
+  const UNDO_MS = 8000;
 </script>
 
 <script lang="ts">
@@ -38,12 +41,13 @@
   import Shelf from "#lib/components/Shelf.svelte";
   import TonightRow from "#lib/components/TonightRow.svelte";
   import { layout } from "#lib/layout.svelte.ts";
+  import { localized } from "#lib/localize.svelte.ts";
   import { nuvioHere } from "#lib/platform.ts";
   import { dismissHint as dismissInstall, hint as installHint, install, pwa } from "#lib/pwa.svelte.ts";
   import { nothingPlays } from "#lib/sources.ts";
   import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "#lib/types.ts";
   import { ui } from "#lib/ui.svelte.ts";
-  import { isKids } from "#lib/session.svelte.ts";
+  import { activeProfile, isKids } from "#lib/session.svelte.ts";
 
   const { back, keep } = openView();
   /** The highlights as they were left, without what was seen since (R-LIB-12). */
@@ -198,21 +202,39 @@
     api.setSetting("sources_hint_dismissed", "1").catch(() => {});
   }
 
-  // A short message over the page (a one-tap action that didn't work).
-  let toast = $state<string | null>(null);
+  // A short message over the page: a one-tap action that didn't work, or that can be undone.
+  let toast = $state<{ text: string; undo?: () => void } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
-  function notify(text: string) {
-    toast = text;
+  function notify(text: string, undo?: () => void) {
+    toast = { text, undo };
+    holdToast(false);
+  }
+  /** Under the pointer or with the focus in it, it waits: "Undo" must not run away. */
+  function holdToast(hold: boolean) {
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = null), 3000);
+    if (!hold) toastTimer = setTimeout(() => (toast = null), toast?.undo ? UNDO_MS : TOAST_MS);
   }
   $effect(() => () => clearTimeout(toastTimer));
 
   async function removeResume(p: Progress) {
+    const who = activeProfile()?.uid ?? null;
     try {
       await api.removeProgress(p.metaId);
     } catch {
       notify(t("home.removeFailed"));
+      return;
+    }
+    const title = localized({ type: p.metaType, id: p.metaId })?.name ?? p.name;
+    notify(t("home.removed", { title }), () => putBack(p, who));
+    await load();
+  }
+  /** The card again, where it was in its film or episode, for whoever took it away. */
+  async function putBack(p: Progress, who: string | null) {
+    toast = null;
+    try {
+      await api.saveProgress(p, null, who);
+    } catch {
+      notify(t("forYou.saveFailed"), () => putBack(p, who));
       return;
     }
     await load();
@@ -341,7 +363,20 @@
     {/each}
   </div>
 {/if}
-{#if toast}<div class="toast" role="status">{toast}</div>{/if}
+{#if toast}
+  <div
+    class="toast"
+    class:acts={toast.undo}
+    role="group"
+    onpointerenter={() => holdToast(true)}
+    onpointerleave={() => holdToast(false)}
+    onfocusin={() => holdToast(true)}
+    onfocusout={() => holdToast(false)}
+  >
+    <span role="status">{toast.text}</span>
+    {#if toast.undo}<button onclick={toast.undo}>{t("forYou.undo")}</button>{/if}
+  </div>
+{/if}
 
 <style>
   .all-hidden {

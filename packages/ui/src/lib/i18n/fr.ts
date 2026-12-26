@@ -845,6 +845,7 @@ export default {
   "settings.tmdbNotice": "Ce produit utilise l'API TMDB, mais n'est ni approuvé ni certifié par TMDB.",
   "library.saveFailed": "Impossible de mettre à jour votre bibliothèque. Réessayez dans un instant.",
   "library.readFailed": "Impossible de lire ces titres.",
+  "home.removed": "{title} a été retiré de Continuer à regarder",
   "home.removeFailed": "Impossible de retirer ce titre de Continuer à regarder. Réessayez dans un instant.",
   "settings.notSaved": "Impossible d’enregistrer ce changement. Réessayez dans un instant.",
   "settings.languageFailed": "Impossible de changer de langue. Réessayez dans un instant.",
