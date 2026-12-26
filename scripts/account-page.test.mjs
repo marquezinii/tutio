@@ -811,6 +811,41 @@ test("a new password is checked first, then set after the current one signs in a
   assert.equal(passwordProblem("a".repeat(73)), "password_too_long");
 });
 
+test("a code emailed just now stands in for a forgotten password, and nothing else does", async () => {
+  let n = 0;
+  const by = (amr) => ({ ...tokenAnswer("user-1", "ana@example.com", ++n), access_token: jwt({ session_id: `s${n}`, amr }) });
+  let otp = [{ method: "otp", timestamp: 1 }];
+  const { acc, server, clock } = account({
+    "POST /auth/v1/token?grant_type=password": (c) => (c.body.password === "old-password" ? by([{ method: "password", timestamp: 1 }]) : new Response('{"error_code":"invalid_credentials"}', { status: 400 })),
+    "POST /auth/v1/verify": () => by(otp),
+    "POST /auth/v1/logout": () => undefined,
+    "PUT /auth/v1/user": () => ({}),
+  });
+  const puts = () => server.calls.filter((c) => c.method === "PUT").length;
+  // Signed in by password, however recently: the current one is typed all the same.
+  await acc.signIn("ana@example.com", "old-password");
+  assert.ok(!acc.needsReauth() && !acc.confirmedByCode());
+  await rejects(acc.changePassword("", "a brand new one"), "invalid_credentials");
+  assert.equal(puts(), 0);
+  await acc.reauthWithCode("12345678");
+  assert.ok(acc.confirmedByCode());
+  await rejects(acc.changePassword("", "short"), "weak_password");
+  await acc.changePassword("", "a brand new one");
+  assert.deepEqual([puts(), server.calls.at(-1).body], [1, { password: "a brand new one" }]);
+  // Five minutes later the code is as old as any confirmation.
+  clock.now += REAUTH_AFTER_SECS + 1;
+  assert.ok(!acc.confirmedByCode());
+  await rejects(acc.changePassword("", "yet another one"), "invalid_credentials");
+  // A token that doesn't say how, or says it in another way, is no code.
+  for (otp of [undefined, "otp", ["otp"], [null], [{ method: "password" }]]) {
+    await acc.signInWithCode("ana@example.com", "12345678");
+    assert.ok(!acc.confirmedByCode(), JSON.stringify(otp));
+  }
+  await acc.signOut();
+  assert.ok(!acc.confirmedByCode());
+  assert.equal(puts(), 1);
+});
+
 test("deleting the account takes the email typed back, then forgets the session", async () => {
   const { acc, server, storage } = account({
     "POST /auth/v1/token?grant_type=password": () => tokenAnswer("user-1", "Ana@Example.com"),

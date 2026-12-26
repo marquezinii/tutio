@@ -122,8 +122,8 @@ function heading(text, narrow = false) {
   document.getElementById("main").classList.toggle("narrow", narrow);
 }
 
-/** `text` with its `{link}` as a link: to Tutio in the browser, on this same host, unless told. */
-function withLink(text, link = { href: "/", text: S.appLink }) {
+/** `text` with its `{link}` as a link. */
+function withLink(text, link) {
   const [before, after = ""] = text.split("{link}");
   return [before, h("a", link), after];
 }
@@ -161,7 +161,7 @@ function signInScreen(message = "", mode = "password", email = "") {
   if (message) say(line, message, true);
   const emailInput = input({ type: "email", autocomplete: "username", required: true, value: email });
   heading(S.signInTitle, true);
-  const card = h("section", { className: "card" }, h("p", { className: "lead" }, withLink(S.signInLead)));
+  const card = h("section", { className: "card" }, h("p", { className: "lead" }, withLink(S.signInLead, { href: "/", text: S.appLink })));
 
   if (mode === "password") {
     const pass = input({ type: "password", autocomplete: "current-password", required: true });
@@ -183,7 +183,7 @@ function signInScreen(message = "", mode = "password", email = "") {
     card.append(
       form,
       h("p", { className: "links" }, h("button", { type: "button", className: "link", text: S.codeInstead, onclick: () => signInScreen("", "code", emailInput.value) })),
-      h("p", { className: "muted small" }, withLink(S.forgot)),
+      h("p", { className: "muted small", text: S.forgot }),
     );
   } else {
     const send = h("button", { className: "btn primary", type: "submit", text: S.sendCode });
@@ -235,8 +235,11 @@ function signInScreen(message = "", mode = "password", email = "") {
   emailInput.value ? card.querySelector("input:not([type=email])")?.focus() : emailInput.focus();
 }
 
-/** Asks for the password (or an emailed code) again, then runs `again`. */
-function reauth(again) {
+/**
+ * Asks for the password (or an emailed code) again, then runs `again`. `forgot`: the password is
+ * what they don't know, so the code goes out at once.
+ */
+function reauth(again, forgot = false) {
   return new Promise((resolve) => {
     const line = statusLine();
     const pass = input({ type: "password", autocomplete: "current-password", required: true });
@@ -246,7 +249,7 @@ function reauth(again) {
       "dialog",
       { className: "reauth", attrs: { "aria-labelledby": "reauth-title" } },
       h("h2", { id: "reauth-title", text: S.reauthTitle }),
-      h("p", { className: "lead", text: S.reauthLead }),
+      h("p", { className: "lead", text: forgot ? S.reauthForgot : S.reauthLead }),
     );
     const form = h(
       "form",
@@ -267,24 +270,23 @@ function reauth(again) {
       h("div", { className: "row" }, ok, cancel),
     );
     let codeMode = false;
-    const codeLink = h("button", {
-      type: "button",
-      className: "link",
-      text: S.reauthCode,
-      onclick: async () => {
-        const sent = await busy(codeLink, line, async () => {
-          await account.requestCode(account.session?.email ?? "");
-          return true;
-        });
-        if (!sent) return;
-        codeMode = true;
-        form.querySelector("label").textContent = S.code;
-        Object.assign(pass, { type: "text", inputMode: "numeric", autocomplete: "one-time-code", value: "" });
-        say(line, tr("codeSent", { email: account.session?.email ?? "" }));
-        codeLink.hidden = true;
-        pass.focus();
-      },
-    });
+    const askCode = () => {
+      codeMode = true;
+      form.querySelector("label").textContent = S.code;
+      Object.assign(pass, { type: "text", inputMode: "numeric", autocomplete: "one-time-code", value: "" });
+    };
+    const sendCode = async () => {
+      const sent = await busy(codeLink, line, async () => {
+        await account.requestCode(account.session?.email ?? "");
+        return true;
+      });
+      if (!sent) return;
+      askCode();
+      say(line, tr("codeSent", { email: account.session?.email ?? "" }));
+      codeLink.hidden = true;
+      pass.focus();
+    };
+    const codeLink = h("button", { type: "button", className: "link", text: forgot ? S.sendAgain : S.reauthCode, onclick: sendCode });
     dialog.append(form, h("p", { className: "links" }, codeLink));
     let result;
     // Escape closes it too: whatever ends it, the page goes on without the change.
@@ -295,6 +297,9 @@ function reauth(again) {
     document.body.append(dialog);
     dialog.showModal();
     pass.focus();
+    if (!forgot) return;
+    askCode();
+    void sendCode();
   });
 }
 
@@ -545,8 +550,8 @@ function securityPage() {
   return [card(null, S.securityLead, emailRow(), passwordRow()), deleteSection()];
 }
 
-/** A setting changed in a form that opens under it. */
-function formRow(id, title, text, forms, line) {
+/** A setting changed in a form that opens under it, after `ready` has seen to its fields. */
+function formRow(id, title, text, forms, line, ready = () => {}) {
   const open = button(S.change, {
     id,
     kind: "small",
@@ -554,10 +559,11 @@ function formRow(id, title, text, forms, line) {
     onclick: () => openForm(true),
   });
   function openForm(on) {
+    if (on) ready();
     for (const f of forms) f.hidden = !on || f !== forms[0];
     open.setAttribute("aria-expanded", String(on));
     open.hidden = on;
-    (on ? forms[0].querySelector("input") : open).focus();
+    (on ? forms[0].querySelector("input:enabled") : open).focus();
   }
   const row = h("div", { className: "block" }, h("div", { className: "setting" }, h("div", { className: "what" }, ...text), open), ...forms, line);
   return { row, close: () => openForm(false) };
@@ -633,12 +639,27 @@ function passwordRow() {
   const current = input({ type: "password", autocomplete: "current-password", required: true });
   const next = input({ type: "password", autocomplete: "new-password", minLength: 8, required: true });
   const save = h("button", { className: "btn primary", type: "submit", text: S.savePassword });
+  const forgot = h("button", { type: "button", className: "link", text: S.forgotCurrent, onclick: () => reauth(askCurrent, true) });
+  const known = h("div", {}, passwordField("pw-current", S.currentPassword, current), h("p", { className: "links" }, forgot));
+  const byCode = h("p", { className: "muted small", text: S.passwordByCode });
+  /** The current password is asked for, unless a code emailed just now stands in for it. */
+  function askCurrent() {
+    say(line, "");
+    known.hidden = current.disabled = account.confirmedByCode();
+    byCode.hidden = !known.hidden;
+    (known.hidden ? next : current).focus();
+  }
   const form = h(
     "form",
     {
       hidden: true,
       onsubmit: async (e) => {
         e.preventDefault();
+        // The code's five minutes went by with the form open.
+        if (known.hidden && !account.confirmedByCode()) {
+          askCurrent();
+          return say(line, S.reauthLead, true);
+        }
         const done = await busy(save, line, async () => {
           await account.changePassword(current.value, next.value);
           return true;
@@ -649,12 +670,13 @@ function passwordRow() {
         say(line, S.passwordSaved);
       },
     },
-    passwordField("pw-current", S.currentPassword, current),
+    known,
+    byCode,
     passwordField("pw-new", S.newPassword, next),
     h("small", { className: "muted", text: S.newPasswordHint }),
     h("div", { className: "row" }, save, button(S.cancel, { onclick: () => close() })),
   );
-  const { row, close } = formRow("change-password", S.changePassword, what(S.password, S.passwordHint), [form], line);
+  const { row, close } = formRow("change-password", S.changePassword, what(S.password, S.passwordHint), [form], line, askCurrent);
   return row;
 }
 

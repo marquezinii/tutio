@@ -99,8 +99,9 @@ async function serveSync(page: Page, server: Server, answers: (url: URL, method:
     if (url.pathname === "/auth/v1/token") return json(session("password"));
     if (url.pathname === "/auth/v1/user" || url.pathname === "/auth/v1/logout") return json({});
     if (url.pathname === "/auth/v1/verify") {
-      const { email, token } = sent as { email: string; token: string };
+      const { email, token, type } = sent as { email: string; token: string; type: string };
       if (token !== "12345678") return json({ error_code: "otp_expired", msg: "Token has expired or is invalid" }, 403);
+      if (type === "email") return json(session("otp"));
       if (email === server.email) return json({ msg: "Confirmation accepted. Please proceed to confirm the other email" });
       server.email = email;
       return json(session("otp"));
@@ -434,6 +435,42 @@ test("the email changes once both addresses answer with their code", async ({ pa
   await page.getByRole("button", { name: "Confirm the change" }).click();
   await expect(page.getByText("Done: you now sign in with ana@new.example.")).toBeVisible();
   await expect(page.getByText("Signed in as ana@new.example")).toBeVisible();
+});
+
+test("whoever forgot the password sets another with a code from the email", async ({ page }) => {
+  const server = household();
+  await page.clock.install();
+  await servePage(page);
+  await serveSync(page, server);
+  await signIn(page, "#security");
+  await page.getByRole("button", { name: "Change password" }).click();
+  const current = page.getByLabel("Current password");
+  await expect(current).toBeFocused();
+  const dialog = page.getByRole("dialog");
+  const getCode = async () => {
+    await page.getByRole("button", { name: "Forgot it? Get a code by email" }).click();
+    await expect(dialog.getByText("a code is on its way")).toBeVisible();
+    await dialog.getByLabel("Code from the email").fill("1234 5678");
+    await dialog.getByRole("button", { name: "Confirm" }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await getCode();
+  await expect(current).toBeHidden();
+  await expect(page.getByText("so the current password isn't needed")).toBeVisible();
+  const next = page.getByLabel("New password");
+  await expect(next).toBeFocused();
+  await next.fill("a brand new one");
+  // Left there for longer than a code counts: asked again, and nothing was changed.
+  await page.clock.fastForward("06:00");
+  await page.getByRole("button", { name: "Save new password" }).click();
+  await expect(page.getByText("You signed in more than 5 minutes ago.")).toBeVisible();
+  await expect(current).toBeFocused();
+  expect(server.asked).not.toContain("PUT user");
+  await getCode();
+  await expect(next).toHaveValue("a brand new one");
+  await page.getByRole("button", { name: "Save new password" }).click();
+  await expect(page.getByText("Password changed.")).toBeVisible();
+  expect(server.asked.filter((a) => a.startsWith("PUT") || a.includes("password"))).toEqual(["POST token?grant_type=password", "PUT user"]);
 });
 
 test("a profile is made, renamed and deleted here", async ({ page }) => {

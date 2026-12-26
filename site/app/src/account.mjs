@@ -292,6 +292,15 @@ export class Account {
     return !s || this.now() - s.authAt > REAUTH_AFTER_SECS;
   }
 
+  /**
+   * True when what opened this session in the last five minutes was an emailed code: the server
+   * says so in the token (`amr`), and one that doesn't tell counts as a password.
+   */
+  confirmedByCode() {
+    const { amr } = tokenClaims(this.session?.accessToken);
+    return !this.needsReauth() && Array.isArray(amr) && amr.some((by) => by?.method === "otp");
+  }
+
   async request(path, { method = "GET", token, body, prefer } = {}) {
     const headers = { apikey: this.key };
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -889,11 +898,15 @@ export class Account {
     return true;
   }
 
-  /** A new password, after the current one is typed again (and checked by signing in with it). */
+  /**
+   * A new password, after the current one is typed again (and checked by signing in with it). For
+   * whoever forgot it, a code emailed just now stands in: reading that inbox is all a password
+   * reset asks for too.
+   */
   async changePassword(current, next) {
     const problem = passwordProblem(next);
     if (problem) throw new AccountError(problem);
-    const s = await this.reauth(current);
+    const s = this.confirmedByCode() ? await this.fresh() : await this.reauth(current);
     const res = await this.request("auth/v1/user", { method: "PUT", token: s.accessToken, body: { password: next } });
     await this.read(res);
   }
