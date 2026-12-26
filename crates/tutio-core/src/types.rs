@@ -477,6 +477,16 @@ impl Stream {
             StreamSource::Unsupported
         }
     }
+
+    /// The file's name, or else what the add-on calls the source: either may tell a local dub
+    /// apart ([`crate::subtitles::dubbed_hint`]).
+    pub fn label(&self) -> Option<String> {
+        self.behavior_hints.filename.clone().or_else(|| {
+            let said = [self.name.as_deref(), self.title.as_deref()];
+            let said: Vec<&str> = said.into_iter().flatten().collect();
+            (!said.is_empty()).then(|| said.join(" "))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

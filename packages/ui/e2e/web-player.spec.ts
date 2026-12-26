@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { EPISODES, FILMS, pause, playSeries, position, source, toCredits, upNext, watch, webVersion, type Film } from "./web";
 
 // The web version's own player (src/lib/webPlayer.ts), from the player screen: what a `<video>`
@@ -43,6 +43,32 @@ test("the subtitle chosen is the only one on, whatever the browser would pick", 
   expect(await page.evaluate(() => [...document.querySelector("video")!.textTracks].map((t) => t.mode))).toEqual(["disabled", "disabled", "showing"]);
 });
 
+// An iPhone's full screen is the system's, with a subtitle menu of its own that only says so by
+// switching the tracks.
+test("a subtitle turned off in the system's own player stays off as others arrive", async ({ page, context }) => {
+  const core = await webVersion(context, { "a.wav": {} });
+  const vtt = "WEBVTT\n\n00:00.000 --> 05:00.000\nHello\n";
+  const film = source("a.wav");
+  core.answers.auto_sources = [{ ...film, stream: { ...film.stream, subtitles: [{ url: `${FILMS}/a.srt`, lang: "eng" }] } }];
+  let answer!: () => void;
+  const late = new Promise<void>((resolve) => (answer = resolve));
+  core.answers.web_subtitles = async ({ videoId }: { videoId: string | null }) =>
+    videoId ? (await late, [{ lang: "eng", title: "Add-on", select: true, vtt }]) : [{ lang: "eng", title: "Own", select: true, vtt }];
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  const modes = () => page.evaluate(() => [...document.querySelector("video")!.textTracks].map((t) => t.mode));
+  await expect.poll(modes).toEqual(["showing"]);
+  // For a second after a new track, a change is the browser's own.
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => void (document.querySelector("video")!.textTracks[0].mode = "disabled"));
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  await expect(page.getByRole("menuitemradio", { name: /^Off$/ })).toHaveAttribute("aria-checked", "true");
+  answer();
+  await expect.poll(async () => (await modes()).length).toBe(2);
+  await page.waitForTimeout(300);
+  expect(await modes()).toEqual(["disabled", "disabled"]);
+});
+
 test("a subtitle delay holds for a subtitle chosen after it", async ({ page, context }) => {
   const core = await webVersion(context, { "a.wav": {} });
   const vtt = "WEBVTT\n\n00:10.000 --> 00:12.000\nHello\n";
@@ -59,6 +85,59 @@ test("a subtitle delay holds for a subtitle chosen after it", async ({ page, con
   await page.getByRole("button", { name: "Audio & subtitles" }).click();
   await page.getByRole("menuitemradio", { name: /Spanish/ }).click();
   await expect.poll(starts).toEqual([null, 10.5]);
+});
+
+/** From where to where the subtitle's (red) letters can be read, in pixels up from the window's
+ * bottom. Behind the controls they are too dark. */
+async function letters(page: Page): Promise<[number, number]> {
+  const shot = (await page.screenshot()).toString("base64");
+  return page.evaluate(async (shot) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(shot), (c) => c.charCodeAt(0))]));
+    const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+    canvas.drawImage(image, 0, 0);
+    const { data, width, height } = canvas.getImageData(0, 0, image.width, image.height);
+    const rows = [...Array(height).keys()].filter((y) => {
+      for (let i = y * width * 4; i < (y + 1) * width * 4; i += 4) if (data[i] > 100 && data[i + 1] < 40 && data[i + 2] < 40) return true;
+      return false;
+    });
+    return [height - rows[rows.length - 1] - 1, height - rows[0]];
+  }, shot);
+}
+
+test("a subtitle is as tall as in the apps, and clear of the controls while they are up", async ({ page, context }) => {
+  const core = await webVersion(context, { "a.wav": {} });
+  core.answers.player_prefs_get = { subColor: "#FF0000" };
+  // The first is long enough to take more lines on a narrow screen; the second goes at the top.
+  const vtt = "WEBVTT\n\n00:00.000 --> 05:00.000\nHHHHHHHHH HHHHHHHHH HHHHHHHHH\nHHHHHHHHH\n\n05:00.000 --> 10:00.000 line:0\nH\n";
+  core.answers.web_subtitles = [{ lang: "eng", title: "One", select: true, vtt }];
+  const controls = page.locator(".ui.visible .bottom .seekbar");
+  const up = async () => page.viewportSize()!.height - ((await controls.boundingBox())?.y ?? 0);
+  const lowest = async () => (await letters(page))[0];
+
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  await page.keyboard.press("k");
+  for (const size of [{ width: 1920, height: 1080 }, { width: 390, height: 780 }, { width: 900, height: 450 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(lowest, { message: `${size.width}x${size.height}` }).toBeGreaterThan(await up());
+  }
+  // The controls go: back to the bottom. And up again with them.
+  await page.keyboard.press("k");
+  await expect(controls).toHaveCount(0);
+  await expect.poll(lowest).toBeLessThan(450 * 0.05);
+  await page.keyboard.press("k");
+  await expect.poll(lowest).toBeGreaterThan(await up());
+
+  // A capital at 5.3% of the window's smaller side, as mpv and Android draw it.
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.keyboard.press("6");
+  await page.keyboard.press("k");
+  await expect(controls).toHaveCount(0);
+  await expect.poll(lowest).toBeGreaterThan(1000);
+  const [low, high] = await letters(page);
+  expect((high - low) / 1080).toBeGreaterThan(0.03);
+  expect((high - low) / 1080).toBeLessThan(0.05);
 });
 
 test("without internet the film says so, and goes on from there once there is", async ({ page, context }) => {
@@ -114,27 +193,114 @@ test("the system's own controls know the episode and work on it", async ({ page,
   await expect.poll(shown).toEqual([undefined, undefined]);
 });
 
-// An HLS source whose address doesn't end in .m3u8 (a link through an add-on's own server).
-test("a playlist whose address doesn't say so plays", async ({ page, context }) => {
-  const segment = readFileSync(new URL("./fixtures/tone.mpegts", import.meta.url));
-  const list = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n${`#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\n${FILMS}/segment\n`.repeat(30)}#EXT-X-ENDLIST\n`;
-  const core = await webVersion(context, {
-    "play/abc": { cors: true, whole: true, body: list, type: "text/plain" },
-    segment: { cors: true, whole: true, body: segment, type: "video/mp2t" },
-  });
-  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("play/abc")]);
-  // A browser with no HLS of its own (Firefox, an older Chrome): the `<video>` makes nothing of
-  // the list, as here, where only the page's own request gets it.
-  await page.addInitScript(() => {
+/** Two minutes of a tone, as an HLS playlist and the only piece it is made of. */
+const segment = readFileSync(new URL("./fixtures/tone.mpegts", import.meta.url));
+const list = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n${`#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\n${FILMS}/segment\n`.repeat(30)}#EXT-X-ENDLIST\n`;
+const hls = (path: string, body = list): Record<string, Film> => ({
+  [path]: { cors: true, whole: true, body, type: "application/vnd.apple.mpegurl" },
+  segment: { cors: true, whole: true, body: segment, type: "video/mp2t" },
+});
+
+/** What this browser says of HLS: "" as Firefox and an older Chrome do, "maybe" as a newer one. */
+const saysOfHls = (page: Page, answer: "" | "maybe") =>
+  page.addInitScript((answer) => {
     const can = HTMLMediaElement.prototype.canPlayType;
     HTMLMediaElement.prototype.canPlayType = function (type) {
-      return /mpegurl/i.test(type) ? "" : can.call(this, type);
+      return /mpegurl/i.test(type) ? answer : can.call(this, type);
     };
-  });
-  await context.route(`${FILMS}/play/abc`, (route) =>
+  }, answer);
+
+/** The `<video>` makes nothing of the list at `path`; the page's own request gets it. */
+const onlyForThePage = (context: BrowserContext, path: string) =>
+  context.route(`${FILMS}/${path}`, (route) =>
     route.request().resourceType() === "media" ? route.fulfill({ contentType: "text/plain", body: "" }) : route.fallback(),
   );
+
+// An HLS source whose address doesn't end in .m3u8 (a link through an add-on's own server).
+test("a playlist whose address doesn't say so plays", async ({ page, context }) => {
+  const core = await webVersion(context, hls("play/abc"));
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("play/abc")]);
+  await saysOfHls(page, "");
+  await onlyForThePage(context, "play/abc");
   await watch(page);
   await expect(pause(page)).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => position(page)).toBeGreaterThan(0.3);
+});
+
+test("a playlist the browser says it plays, and doesn't, plays", async ({ page, context }) => {
+  const core = await webVersion(context, hls("film.m3u8"));
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
+  await saysOfHls(page, "maybe");
+  await onlyForThePage(context, "film.m3u8");
+  await watch(page);
+  await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => position(page)).toBeGreaterThan(0.3);
+});
+
+// The browser's own HLS was tried already: a quality that is gone leaves the others to hls.js.
+test("a playlist only hls.js plays gets past a quality that is gone", async ({ page, context }) => {
+  const quality = (name: string, bits: number) => `#EXT-X-STREAM-INF:BANDWIDTH=${bits},CODECS="mp4a.40.2"\n${FILMS}/${name}.m3u8\n`;
+  const core = await webVersion(context, { ...hls("film.m3u8", `#EXTM3U\n${quality("gone", 200000)}${quality("sound", 100000)}`), ...hls("sound.m3u8") });
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
+  await saysOfHls(page, "maybe");
+  await onlyForThePage(context, "film.m3u8");
+  await watch(page);
+  await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => position(page)).toBeGreaterThan(0.3);
+});
+
+test("a playlist that is dead is given up, each way tried once", async ({ page, context }) => {
+  const core = await webVersion(context, {});
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
+  await saysOfHls(page, "maybe");
+  let asked = 0;
+  page.on("request", (r) => void (r.url() === `${FILMS}/film.m3u8` && asked++));
+  await watch(page);
+  await expect(page.getByRole("alert")).toBeVisible({ timeout: 10_000 });
+  expect(asked).toBe(2);
+});
+
+test("a playlist's own subtitles are off until chosen, and one is on at a time", async ({ page, context }) => {
+  const track = (name: string, lang: string, on: string) =>
+    `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="${name}",LANGUAGE="${lang}",DEFAULT=${on},AUTOSELECT=${on},URI="${FILMS}/${lang}.m3u8"\n`;
+  const master = `#EXTM3U\n${track("English", "en", "YES")}${track("Deutsch", "de", "NO")}#EXT-X-STREAM-INF:BANDWIDTH=100000,CODECS="mp4a.40.2",SUBTITLES="s"\n${FILMS}/sound.m3u8\n`;
+  const lines = `#EXTM3U\n#EXT-X-TARGETDURATION:120\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-DISCONTINUITY\n#EXTINF:120.0,\n${FILMS}/lines.vtt\n#EXT-X-ENDLIST\n`;
+  const vtt = "WEBVTT\n\n00:00.000 --> 01:50.000\nHello\n";
+  const core = await webVersion(context, {
+    ...hls("film.m3u8", master),
+    ...hls("sound.m3u8"),
+    ...hls("en.m3u8", lines),
+    ...hls("de.m3u8", lines),
+    "lines.vtt": { cors: true, whole: true, body: vtt, type: "text/vtt" },
+  });
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
+  // The add-ons' subtitle comes well after the playlist's own.
+  let answer!: () => void;
+  const late = new Promise<void>((resolve) => (answer = resolve));
+  core.answers.web_subtitles = async () => (await late, [{ lang: "spa", title: "Add-on", select: false, vtt }]);
+  await saysOfHls(page, "");
+  await watch(page);
+  await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+  const on = () => page.evaluate(() => [...document.querySelector("video")!.textTracks].filter((t) => t.mode === "showing").map((t) => t.label));
+  const pick = async (name: RegExp) => {
+    await page.getByRole("button", { name: "Audio & subtitles" }).click();
+    await page.getByRole("menuitemradio", { name }).click();
+  };
+  await page.waitForTimeout(500);
+  expect(await on()).toEqual([]);
+  await pick(/German/);
+  await expect.poll(on).toEqual(["Deutsch"]);
+  await expect.poll(() => page.evaluate(() => [...document.querySelector("video")!.textTracks].find((t) => t.mode === "showing")?.cues?.[0]?.startTime)).toBe(0);
+  await page.keyboard.press("x");
+  await expect.poll(() => page.evaluate(() => [...document.querySelector("video")!.textTracks].find((t) => t.mode === "showing")?.cues?.[0]?.startTime)).toBe(0.1);
+  answer();
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")!.textTracks.length)).toBe(3);
+  await page.waitForTimeout(500);
+  expect(await on()).toEqual(["Deutsch"]);
+  await pick(/Spanish/);
+  await expect.poll(on).toEqual(["Add-on"]);
+  await pick(/English/);
+  await expect.poll(on).toEqual(["English"]);
+  await pick(/^Off$/);
+  await expect.poll(on).toEqual([]);
 });
