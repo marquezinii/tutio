@@ -134,6 +134,14 @@ class RulesTest {
   }
 
   @Test
+  fun a_picture_that_cant_be_decoded_is_a_source_that_fails() {
+    assertTrue(MediaRules.soundOverBlack(hasVideo = true, decodable = false))
+    assertFalse(MediaRules.soundOverBlack(hasVideo = true, decodable = true))
+    // A radio.
+    assertFalse(MediaRules.soundOverBlack(hasVideo = false, decodable = false))
+  }
+
+  @Test
   fun play_needs_a_film_on_screen() {
     assertTrue(MediaRules.plays(asked = true, onScreen = true, videoOpen = true))
     assertFalse(MediaRules.plays(asked = false, onScreen = true, videoOpen = true))

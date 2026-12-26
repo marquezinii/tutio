@@ -387,7 +387,17 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
       endFile("error", "${error.errorCodeName}: ${error.message ?: ""}".trim())
     }
 
-    override fun onTracksChanged(tracks: Tracks) = showTracks(tracks)
+    override fun onTracksChanged(tracks: Tracks) {
+      val video = C.TRACK_TYPE_VIDEO
+      if (MediaRules.soundOverBlack(tracks.containsType(video), tracks.isTypeSupported(video, true))) {
+        // Stopped first: an end told while the page is still opening the source goes unheard, and
+        // its position moving on would then count as a picture.
+        player?.stop()
+        endFile("error", "format_unsupported")
+        return
+      }
+      showTracks(tracks)
+    }
 
     override fun onPlaybackParametersChanged(params: androidx.media3.common.PlaybackParameters) =
       property("speed", params.speed.toDouble())
