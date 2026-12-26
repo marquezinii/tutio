@@ -87,7 +87,9 @@ export function downloadSize(dir) {
  * The page the browser opens, from the interface's own (`html`, shared with the apps): it may be
  * zoomed (the apps lock that; a web page must not), it has a name, colours and icons for a
  * browser's tab, search and home screen, and it shows Tutio's mark while the program downloads
- * (`#boot`, taken out by the interface's +layout.svelte when it has something to show). No
+ * (`#boot`, taken out by the interface's +layout.svelte when it has something to show). Where the
+ * interface never starts (a script that didn't come, a browser too old for it), nothing would take
+ * it out: after 30 s, later than the interface's own "taking long" notice, it offers a reload. No
  * script here: the CSP only allows the ones SvelteKit writes.
  */
 export function webPage(html) {
@@ -114,14 +116,17 @@ const HEAD = `<title>Tutio</title>
       #boot i { display: block; width: 120px; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(245, 245, 245, 0.12); }
       #boot i::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 2px; background: #f5f5f5; animation: boot 1.4s ease-in-out infinite; }
       #boot p { max-width: 32ch; margin: 0; padding: 0 24px; text-align: center; }
+      #boot a { position: absolute; top: calc(50% + 72px); left: 50%; transform: translateX(-50%); width: max-content; max-width: 100%; padding: 12px 20px; color: inherit; text-decoration: underline; visibility: hidden; animation: boot-late 0s 30s forwards; }
       @keyframes boot { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+      @keyframes boot-late { to { visibility: visible; } }
       @media (prefers-reduced-motion: reduce) { #boot i::after { width: 100%; animation: none; opacity: 0.5; } }
     </style>`;
 
 const BOOT = `    <div id="boot" role="status" aria-label="Tutio">
       <img src="/brand/mark-dark-bg.png" alt="" width="72" height="72" />
       <i></i>
-      <noscript><style>#boot i { display: none; }</style><p>Tutio needs JavaScript to run in the browser.</p></noscript>
+      <a href="">Taking too long? Reload the page.</a>
+      <noscript><style>#boot i, #boot a { display: none; }</style><p>Tutio needs JavaScript to run in the browser.</p></noscript>
     </div>`;
 
 /** Windows finds pnpm (a .cmd) only through a shell, which takes one command line. */

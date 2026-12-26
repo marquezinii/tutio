@@ -40,6 +40,11 @@ test("the browser's page can be zoomed, opens with the mark and keeps SvelteKit'
   assert.match(page, /<body>\s*<div id="boot"/);
   assert.ok(page.includes("%sveltekit.head%") && page.includes("%sveltekit.body%"));
   assert.doesNotMatch(page, /<script/, "an inline script here would have to join the CSP");
+  // Its scripts may never come, and then nothing else says so: a reload of the same address, out of
+  // sight (and of the tab order) until long after the interface would have taken the mark away.
+  assert.match(page, /<a href="">Taking too long\? Reload the page\.<\/a>/);
+  assert.match(page, /#boot a \{[^}]*visibility: hidden; animation: boot-late 0s 30s forwards;/);
+  assert.match(page, /@keyframes boot-late \{ to \{ visibility: visible; \} \}/);
   // The apps keep theirs: nothing of this reaches app.html.
   assert.match(app, /user-scalable=no/);
   assert.throws(() => webPage("<html></html>"), /app\.html changed/);
