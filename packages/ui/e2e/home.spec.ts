@@ -95,6 +95,23 @@ for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 700 }]) 
   });
 }
 
+test("a row's arrows bring whole posters in line with its title, both ways", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 700 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openHome(page, { films: 60 });
+  const films = await scrollToRow(page, "Popular movies");
+  await films.locator(".track").hover();
+  const margin = (await films.locator("a.card").first().boundingBox())!.x;
+  /** Whose poster is at the margin. */
+  const first = () => films.locator("a.card").evaluateAll((all, x) => all.findIndex((c) => Math.abs(c.getBoundingClientRect().left - x) < 2), margin);
+  const stops: number[] = [];
+  for (const way of ["Next", "Next", "Previous", "Previous"]) {
+    await films.locator(".track").getByRole("button", { name: way }).click();
+    stops.push(await first());
+  }
+  expect(stops).toEqual([7, 14, 7, 0]);
+});
+
 // Channels and videos come with wide pictures: their rows are lower than the others.
 test("a row of wide pictures keeps its place at its own height", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 400 });
