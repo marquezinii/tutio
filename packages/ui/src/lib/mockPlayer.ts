@@ -113,10 +113,12 @@ function started() {
   clock = setInterval(tick, 1000);
 }
 
-/** The source stops sending, or sends again: like the engines, it is said once, as it changes. */
+/** The source stops sending, or sends again: like the engines, it is said once, as it changes. The
+ * last bit of film shown is told after that: Android's position is read twice a second. */
 function mockWait(on: boolean) {
   dry = on;
   prop("paused-for-cache", on);
+  if (on) prop("time-pos", (state.time += 0.4));
 }
 
 /** The link playing drops, as a dead stream would. */

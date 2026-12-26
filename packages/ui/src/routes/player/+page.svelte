@@ -720,8 +720,10 @@
             if (typeof e.value !== "number") break;
             // The picture usually arrives as playbackRestart; a moving position also counts
             // (Android sends no playbackRestart for audio-only streams). A position that
-            // doesn't move is only where a resume asked to start, maybe on a stalled link.
-            if (lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
+            // doesn't move is only where a resume asked to start, maybe on a stalled link. After
+            // the picture it says nothing new: Android reads the position twice a second, and the
+            // last one comes once a wait has begun.
+            if (!gotPicture && lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
             if (e.value !== lastPos) stalled.moved();
             lastPos = e.value;
             time = e.value;
