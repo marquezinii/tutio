@@ -172,16 +172,38 @@ impl Store {
     }
 
     /// Store a new order. URLs not listed keep their relative order after the listed ones.
+    ///
+    /// The places already given are handed out again, so moving one add-on up changes (dates,
+    /// and sends) that one and the one it passed, never the whole list: an add-on nobody
+    /// touched here, dated now, would win over its removal or its switch on another device.
     pub fn reorder_addons(&mut self, ordered: &[String]) -> Result<()> {
         let tx = self.conn.transaction()?;
-        tx.execute("UPDATE addons SET position = position + 100000", [])?;
-        for (i, url) in ordered.iter().enumerate() {
-            tx.execute(
-                "UPDATE addons SET position = ?2,
-                   updated_at = MAX(CAST(strftime('%s','now') AS INTEGER), updated_at + 1), dirty = 1
-                 WHERE transport_url = ?1",
-                params![url, i as i64],
-            )?;
+        let here: Vec<(String, i64)> = tx
+            .prepare("SELECT transport_url, position FROM addons ORDER BY position, transport_url")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let place = |url: &str| ordered.iter().position(|o| o == url);
+        let mut order: Vec<&(String, i64)> = here.iter().collect();
+        // Stable: the ones not listed stay as they were among themselves.
+        order.sort_by_key(|(url, _)| place(url).unwrap_or(usize::MAX));
+        let mut last: Option<(i64, &str)> = None;
+        for ((_, free), (url, was)) in here.iter().zip(order) {
+            // After the one before it; two at one position go by address (see `addons`).
+            let position = match last {
+                Some((at, before)) if *free <= at => {
+                    at.saturating_add(i64::from(url.as_str() <= before))
+                }
+                _ => *free,
+            };
+            last = Some((position, url));
+            if position != *was {
+                tx.execute(
+                    "UPDATE addons SET position = ?2,
+                       updated_at = MAX(CAST(strftime('%s','now') AS INTEGER), updated_at + 1), dirty = 1
+                     WHERE transport_url = ?1",
+                    params![url, position],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())
@@ -354,6 +376,78 @@ mod tests {
             got,
             [("c".into(), true), ("a".into(), true), ("b".into(), false)]
         );
+    }
+
+    /// Each add-on's address, and whether it has a change to send, after everything was sent.
+    fn changed(s: &Store) -> Vec<(String, bool)> {
+        s.conn
+            .prepare("SELECT transport_url, dirty FROM addons ORDER BY position, transport_url")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// A move is a change to the two add-ons that swapped places. Dated with them, the rest of
+    /// the list would undo what another device did to it meanwhile (R-SYNC-3).
+    #[test]
+    fn moving_an_addon_changes_only_the_two_that_swapped() {
+        let mut s = Store::open_in_memory().unwrap();
+        let url = |id: &str| format!("https://{id}/manifest.json");
+        for id in ["a", "b", "gone", "c", "d", "e"] {
+            s.upsert_addon(&addon(&url(id), id)).unwrap();
+        }
+        // The places left have a hole, and two share one (added on two devices).
+        s.remove_addon(&url("gone")).unwrap();
+        s.conn
+            .execute_batch(
+                "UPDATE addons SET position = 4 WHERE transport_url LIKE '%//d/%';
+                 UPDATE addons SET position = 4 WHERE transport_url LIKE '%//e/%';
+                 UPDATE addons SET dirty = 0, updated_at = 100;",
+            )
+            .unwrap();
+        s.reorder_addons(&["a", "c", "b", "d", "e"].map(url))
+            .unwrap();
+        let sent = |ids: [(&str, bool); 5]| ids.map(|(id, dirty)| (url(id), dirty)).to_vec();
+        assert_eq!(
+            changed(&s),
+            sent([
+                ("a", false),
+                ("c", true),
+                ("b", true),
+                ("d", false),
+                ("e", false)
+            ])
+        );
+        let dated: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM addons WHERE updated_at > 100",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(dated, 2);
+        // The two at one place can change places too.
+        s.conn.execute("UPDATE addons SET dirty = 0", []).unwrap();
+        s.reorder_addons(&["a", "c", "b", "e", "d"].map(url))
+            .unwrap();
+        assert_eq!(
+            changed(&s),
+            sent([
+                ("a", false),
+                ("c", false),
+                ("b", false),
+                ("e", false),
+                ("d", true)
+            ])
+        );
+        // The order it already has: nothing to send.
+        s.conn.execute("UPDATE addons SET dirty = 0", []).unwrap();
+        s.reorder_addons(&["a", "c", "b", "e", "d"].map(url))
+            .unwrap();
+        assert!(changed(&s).iter().all(|(_, dirty)| !dirty));
     }
 
     #[test]

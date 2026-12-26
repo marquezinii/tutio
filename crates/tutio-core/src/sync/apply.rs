@@ -742,6 +742,55 @@ mod tests {
         assert!(changes.install.is_empty());
     }
 
+    /// A device that was offline moves one add-on. What another device did before that to the
+    /// ones it didn't touch still wins: a removal, a switch (R-SYNC-3).
+    #[test]
+    fn moving_an_addon_undoes_nothing_done_elsewhere() {
+        let mut phone = Store::open_in_memory().unwrap();
+        let url = |id: &str| format!("https://{id}.example/manifest.json");
+        for id in ["x", "y", "w", "z"] {
+            phone
+                .upsert_addon(&crate::Addon {
+                    transport_url: url(id),
+                    manifest: serde_json::from_value(serde_json::json!({"id": id, "name": id}))
+                        .unwrap(),
+                    enabled: true,
+                })
+                .unwrap();
+        }
+        phone
+            .conn
+            .execute("UPDATE addons SET dirty = 0, updated_at = 100", [])
+            .unwrap();
+        phone
+            .reorder_addons(&["x", "y", "z", "w"].map(url))
+            .unwrap();
+        let row = |id: &str, position, enabled, deleted| AddonRow {
+            transport_url: url(id),
+            position,
+            enabled,
+            updated_at: 200,
+            deleted,
+        };
+        phone
+            .apply_addons(&[row("x", 0, true, true), row("y", 1, false, false)])
+            .unwrap();
+        let here: Vec<(String, bool)> = phone
+            .addons()
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.manifest.id, a.enabled))
+            .collect();
+        assert_eq!(
+            here,
+            [("y".into(), false), ("z".into(), true), ("w".into(), true)]
+        );
+        let out = phone.outbox().unwrap().addons;
+        let mut sent: Vec<&str> = out.iter().map(|r| r.transport_url.as_str()).collect();
+        sent.sort_unstable();
+        assert_eq!(sent, [url("w"), url("z")]);
+    }
+
     #[test]
     fn two_devices_converge_with_last_writer_wins() {
         let a = Store::open_in_memory().unwrap();
