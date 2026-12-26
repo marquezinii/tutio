@@ -752,7 +752,7 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
 
   /** Play or pause from outside the page: the small window, a headset, a media key. */
   private fun buttonPlays(on: Boolean) {
-    if (MediaRules.buttonActs(on, started)) setPlaying(on)
+    if (MediaRules.buttonActs(on, started, opening)) setPlaying(on)
   }
 
   /** Every seek, whoever asks: the page, the small window, a headset. */

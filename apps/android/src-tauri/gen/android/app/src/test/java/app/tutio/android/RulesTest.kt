@@ -142,11 +142,17 @@ class RulesTest {
 
   @Test
   fun a_headset_cannot_pause_a_film_before_its_picture() {
-    assertTrue(MediaRules.buttonActs(play = false, started = true))
-    assertTrue(MediaRules.buttonActs(play = true, started = true))
+    assertTrue(MediaRules.buttonActs(play = false, started = true, opening = false))
+    assertTrue(MediaRules.buttonActs(play = true, started = true, opening = false))
     // Paused while it loads, no picture ever comes and the source takes the blame.
-    assertFalse(MediaRules.buttonActs(play = false, started = false))
-    assertTrue(MediaRules.buttonActs(play = true, started = false))
+    assertFalse(MediaRules.buttonActs(play = false, started = false, opening = false))
+    assertTrue(MediaRules.buttonActs(play = true, started = false, opening = false))
+  }
+
+  @Test
+  fun a_headset_cannot_bring_the_last_episode_back_while_the_next_is_found() {
+    assertFalse(MediaRules.buttonActs(play = true, started = true, opening = true))
+    assertFalse(MediaRules.buttonActs(play = false, started = true, opening = true))
   }
 
   @Test

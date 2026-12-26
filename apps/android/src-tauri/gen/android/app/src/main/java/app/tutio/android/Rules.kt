@@ -85,8 +85,10 @@ internal object MediaRules {
   fun hasSession(onScreen: Boolean, videoOpen: Boolean) = onScreen && videoOpen
 
   /** Whether a play or pause pressed outside the page counts. A film paused before its picture
-   * [started] never shows one, and its source takes the blame: the page's button waits too. */
-  fun buttonActs(play: Boolean, started: Boolean) = play || started
+   * [started] never shows one, and its source takes the blame: the page's button waits too. And
+   * while the page is [opening] the next episode, the film still here is the last one, paused:
+   * play would bring it back under the search. */
+  fun buttonActs(play: Boolean, started: Boolean, opening: Boolean) = !opening && (play || started)
 
   /** The screen stays on while a film plays (or loads to play) and while the page is still
    * [opening] one, with nothing on screen yet or the last episode paused; not on a paused film. */
