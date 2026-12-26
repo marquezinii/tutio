@@ -48,6 +48,23 @@ fn unix_now() -> i64 {
         .as_secs() as i64
 }
 
+/// The server's front door answers instead of it: the form says to try again, since nothing else
+/// will, and the sync cycle that it goes on by itself. Neither ends the session.
+#[tokio::test]
+async fn a_page_instead_of_an_answer_is_no_verdict_on_the_sign_in() {
+    let s = MockServer::start().await;
+    Mock::given(path("/auth/v1/token"))
+        .respond_with(ResponseTemplate::new(502).set_body_string("<html>Bad gateway</html>"))
+        .mount(&s)
+        .await;
+    let form = cloud(&s).sign_in(&http(), "a@b.c", "secret123").await;
+    let cycle = cloud(&s).refresh(&http(), &session()).await;
+    let (form, cycle) = (form.unwrap_err(), cycle.unwrap_err());
+    assert!(!form.is_auth_failure() && !cycle.is_auth_failure());
+    assert_eq!(code(form), "sync_auth_failed");
+    assert_eq!(code(cycle), "sync_failed");
+}
+
 #[tokio::test]
 async fn signing_in_trades_the_password_for_a_session() {
     let s = MockServer::start().await;
