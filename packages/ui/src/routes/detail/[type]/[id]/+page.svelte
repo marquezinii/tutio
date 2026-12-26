@@ -611,6 +611,10 @@
   <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
 {/snippet}
 
+<!-- What the page is now, heard and not seen: it is there before the title is, and stays when the
+     title takes the place of the frame that waits for it. -->
+<p class="said" role="status">{error ? t("detail.failedTitle") : meta && !holdTitle ? shownName : t("common.loading")}</p>
+
 {#if error}
   <div class="page state">
     <h1>{t("detail.failedTitle")}</h1>
@@ -625,7 +629,7 @@
     <div class="art skeleton"></div>
     <div class="shade"></div>
     {@render backButton()}
-    <div class="copy waiting-copy" role="status" aria-label={t("common.loading")}>
+    <div class="copy waiting-copy">
       <div class="l1"></div>
       <div class="l2"></div>
       <div class="l3"></div>
@@ -922,6 +926,15 @@
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
+  }
+  .said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   /* --- loading: the same frame as the page, so nothing jumps when the title arrives --- */
