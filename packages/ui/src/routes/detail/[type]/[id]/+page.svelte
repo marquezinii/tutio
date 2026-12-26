@@ -1025,6 +1025,7 @@
   }
   h1 {
     text-wrap: balance;
+    overflow-wrap: break-word;
     font-size: clamp(40px, 4.8vw, 72px);
     text-shadow: 0 4px 28px rgba(0, 0, 0, 0.5);
   }
@@ -1500,6 +1501,8 @@
     font-variant-numeric: tabular-nums;
   }
   .ep-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-weight: 650;
     font-size: 15px;
   }
@@ -1578,7 +1581,8 @@
   .stream {
     width: 100%;
     display: grid;
-    grid-template-columns: 30px minmax(90px, auto) 1fr;
+    /* A long name leaves the other half to what tells the sources apart. */
+    grid-template-columns: 30px fit-content(45%) 1fr;
     align-items: center;
     gap: 14px;
     padding: 12px 16px 12px 12px;
@@ -1661,7 +1665,15 @@
     background: var(--snow);
     color: var(--ink);
   }
+  /* Release names have no spaces to break at ("The.Film.2024.2160p.WEB-DL.DDP5.1…"). */
+  .s-name,
+  .s-info {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .s-name {
+    /* Short names: what is beside them lines up. */
+    min-width: 90px;
     display: flex;
     flex-direction: column;
     line-height: 1.3;
@@ -1735,6 +1747,9 @@
   }
   :global(html.mobile) .back {
     top: calc(var(--topbar-h) + 4px);
+  }
+  :global(html.mobile) h1 {
+    font-size: clamp(34px, 10vw, 40px);
   }
   :global(html.mobile) h1.drawn {
     --logo-w: 74vw;
