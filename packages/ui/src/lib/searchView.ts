@@ -20,14 +20,18 @@ export interface Answer {
   state: "found" | "empty" | "failed" | "nobody";
   top: MetaPreview[];
   rows: ResultRow[];
+  /** Asked but never answered, beside others that did: one catalog of each add-on. */
+  failed: CatalogRef[];
 }
 
 /** The backend's answer (null: the search itself failed) as the page keeps it. */
 export function toAnswer(query: string, results: SearchResults | null): Answer {
-  if (!results) return { query, state: "failed", top: [], rows: [] };
+  if (!results) return { query, state: "failed", top: [], rows: [], failed: [] };
   const seen = new Map<string, number>();
   const rows: ResultRow[] = [];
+  const failed = new Map<string, CatalogRef>();
   for (const { catalog, result } of results.rows) {
+    if (result.status !== "ok") failed.set(catalog.transportUrl, catalog);
     if (result.status !== "ok" || result.data.length === 0) continue;
     // An add-on may list the same catalog twice.
     const key = rowKey(catalog);
@@ -36,7 +40,8 @@ export function toAnswer(query: string, results: SearchResults | null): Answer {
     rows.push({ key: `${key}|${n}`, catalog, items: result.data });
   }
   const state = results.rows.length === 0 ? "nobody" : outcome(results.rows.map((r) => r.result));
-  return { query, state, top: results.top, rows };
+  // With no answer at all, the state says it.
+  return { query, state, top: results.top, rows, failed: state === "failed" ? [] : [...failed.values()] };
 }
 
 /** The kinds of title in the rows, always in the same order: the choices don't trade places

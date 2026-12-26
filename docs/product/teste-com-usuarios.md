@@ -20,7 +20,7 @@ Data de início da rodada: _____ · Data das perguntas (início + 14 dias): ____
 > mesmos add-ons do Stremio. A ideia: você configura uma vez e a família só aperta Assistir; ele
 > escolhe a fonte sozinho e troca quando uma falha.
 >
-> Ainda é uma versão de teste (alfa). Topa usar por duas semanas no lugar do que você usa hoje e
+> Ainda é uma versão beta. Topa usar por duas semanas no lugar do que você usa hoje e
 > me contar o que achou? Leva 10 minutos para instalar.
 >
 > Baixe em **tutio.online**. Dois avisos que vão aparecer e são normais:

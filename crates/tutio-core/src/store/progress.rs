@@ -126,7 +126,9 @@ impl Store {
 
     /// Forget the position of finished videos that also have a seen mark (their cloud copy
     /// goes too): they never show in "continue watching" again, and progress would otherwise
-    /// only grow. Returns how many were dropped.
+    /// only grow. Not one finished within a day: its player may still be open, and saving it
+    /// anew would date it after the next episode, waiting in "continue watching" since the
+    /// credits. Returns how many were dropped.
     pub fn prune_finished_progress(&self) -> Result<usize> {
         let done: Vec<(i64, String)> = {
             let mut stmt = self.conn.prepare(
@@ -137,10 +139,13 @@ impl Store {
                    -- The title's newest position stays: it is what keeps an older,
                    -- unfinished episode out of continue watching.
                    AND p.updated_at < (SELECT MAX(q.updated_at) FROM progress q
-                                       WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)",
+                                       WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)
+                   AND p.updated_at < ?2",
             )?;
-            stmt.query_map([FINISHED_AT], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<Result<_, _>>()?
+            stmt.query_map(params![FINISHED_AT, now() - 24 * 3600], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?
         };
         // One transaction: all of them or none, and one disk sync instead of one per row.
         let tx = self.conn.unchecked_transaction()?;
@@ -518,6 +523,24 @@ mod tests {
                 .iter()
                 .any(|l| l.starts_with("SEARCH t USING INDEX progress_meta")),
             "{steps:#?}"
+        );
+    }
+
+    /// A sync during the credits forgets finished episodes, but not the one still open in the
+    /// player: saved once more as the app closes, it would come back as the title's newest and
+    /// take the next episode's place (R-LIB-5).
+    #[test]
+    fn a_sync_in_the_credits_keeps_the_next_episode_waiting() {
+        let s = Store::open_in_memory().unwrap();
+        let at = |video: &str, position: f64| progress(video, "tt9", position);
+        s.save_progress(P, &at("tt9:1:1", 95.0)).unwrap();
+        s.save_progress(P, &at("tt9:1:2", 0.0)).unwrap();
+        s.prune_finished_progress().unwrap();
+        s.save_progress(P, &at("tt9:1:1", 97.0)).unwrap();
+        let waiting = s.continue_watching(P, 10).unwrap();
+        assert_eq!(
+            waiting.first().map(|p| p.video_id.as_str()),
+            Some("tt9:1:2")
         );
     }
 

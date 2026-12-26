@@ -372,6 +372,9 @@ pub enum Scrobble {
     Start,
     Pause,
     Stop,
+    /// Left long after it was paused past [`SCROBBLE_AT`]: seen when it was paused (Unix seconds).
+    /// The services would date a stop now.
+    SeenAt(i64),
 }
 
 impl Scrobble {
@@ -379,7 +382,7 @@ impl Scrobble {
         match self {
             Self::Start => "start",
             Self::Pause => "pause",
-            Self::Stop => "stop",
+            Self::Stop | Self::SeenAt(_) => "stop",
         }
     }
 }
@@ -390,13 +393,59 @@ impl Scrobble {
 /// queuing the next episode at 0) and a second stop of a video already finished say nothing.
 #[derive(Debug, Default)]
 pub struct Scrobbler {
-    /// The video the services were last told about, for which profile, and what they were told.
-    current: Option<(i64, String, Scrobble)>,
+    current: Option<Told>,
     /// The last video stopped past [`SCROBBLE_AT`]: the services have it as watched.
     finished: Option<(i64, String)>,
 }
 
+/// What the services were last told: about which video, for which profile, where it was (a
+/// fraction of it) and when (Unix seconds).
+#[derive(Debug)]
+struct Told {
+    profile: i64,
+    video_id: String,
+    what: Scrobble,
+    fraction: f64,
+    at: i64,
+}
+
+/// A pause older than this (seconds) is what a film left where it was paused is dated by: well
+/// within what an import still takes for this app's own stop (`SAME_STOP_AFTER`).
+const PAUSED_LONG: i64 = 300;
+
 impl Scrobbler {
+    /// [`Self::step`] for a film that is where it was last saved. Left while paused, it has a
+    /// place the services know, dated by the pause: a stop would date it now, and the next import
+    /// would bring it back over what was watched on another device since. From [`SCROBBLE_AT`] on
+    /// it still counts as watched, but back then.
+    pub fn step_unmoved(
+        &mut self,
+        profile: i64,
+        video_id: &str,
+        fraction: f64,
+        playback: Playback,
+    ) -> Option<Scrobble> {
+        let paused_at = self
+            .current
+            .as_ref()
+            .filter(|t| t.profile == profile && t.video_id == video_id)
+            .filter(|t| t.what == Scrobble::Pause)
+            .map(|t| t.at);
+        let what = self.step(profile, video_id, fraction, playback)?;
+        match paused_at {
+            Some(at) if what == Scrobble::Stop => {
+                if fraction < SCROBBLE_AT {
+                    None
+                } else if now() - at > PAUSED_LONG {
+                    Some(Scrobble::SeenAt(at))
+                } else {
+                    Some(what)
+                }
+            }
+            _ => Some(what),
+        }
+    }
+
     pub fn step(
         &mut self,
         profile: i64,
@@ -407,14 +456,20 @@ impl Scrobbler {
         if !fraction.is_finite() || fraction <= 0.0 {
             return None;
         }
-        let same = |c: &Option<(i64, String, Scrobble)>| {
-            c.as_ref()
-                .filter(|(p, v, _)| *p == profile && v == video_id)
-                .map(|(_, _, s)| *s)
-        };
-        let told = same(&self.current);
+        let last = self
+            .current
+            .as_ref()
+            .filter(|t| t.profile == profile && t.video_id == video_id);
+        let told = last.map(|t| t.what);
+        let elsewhere = last.is_some_and(|t| t.fraction != fraction);
         let mut tell = |s: Option<Scrobble>| {
-            self.current = s.map(|s| (profile, video_id.to_owned(), s));
+            self.current = s.map(|what| Told {
+                profile,
+                video_id: video_id.to_owned(),
+                what,
+                fraction,
+                at: now(),
+            });
         };
         match playback {
             Playback::Playing => {
@@ -429,7 +484,9 @@ impl Scrobbler {
                 Some(Scrobble::Start)
             }
             Playback::Paused => {
-                if told != Some(Scrobble::Start) {
+                // Moved while paused: that place too, as leaving it there says nothing more.
+                let moved = told == Some(Scrobble::Pause) && elsewhere;
+                if told != Some(Scrobble::Start) && !moved {
                     return None;
                 }
                 tell(Some(Scrobble::Pause));
@@ -877,6 +934,16 @@ impl Trackers {
         let Some(target) = Target::parse(video_id, meta_type) else {
             return;
         };
+        if let Scrobble::SeenAt(at) = what {
+            let mark = SeenMark {
+                item_id: video_id.to_owned(),
+                meta_id: String::new(),
+                meta_type: meta_type.to_owned(),
+                name: String::new(),
+                marked_at: at,
+            };
+            return self.mark_seen(store, profile, &[mark]).await;
+        }
         let services = self.connected(store, profile).unwrap_or_default();
         let watched = what == Scrobble::Stop && fraction >= SCROBBLE_AT;
         if watched && let Ok(s) = lock(store) {
@@ -926,8 +993,8 @@ impl Trackers {
         }
     }
 
-    /// Queue `marks` (seen by hand) for every service `profile` connected, then send what is
-    /// due. Marks of titles the services can't know are skipped (C-5).
+    /// Queue `marks` (seen by hand, or [`Scrobble::SeenAt`]) for every service `profile`
+    /// connected, then send what is due. Marks of titles the services can't know are skipped (C-5).
     pub async fn mark_seen(&self, store: &Mutex<Store>, profile: i64, marks: &[SeenMark]) {
         let services = self.connected(store, profile).unwrap_or_default();
         if services.is_empty() {

@@ -98,7 +98,8 @@ flowchart TB
   `page_setting_refusal`); subtitles are `subtitles.rs`; merging imported people and reading a
   backup are `import.rs`; a reconfigured add-on replacing its old copy is
   `Store::retire_older_copies`; TMDB as the apps ask it (the gate, the breaker, the cache keys,
-  localized titles, trailers, the cast, people and the kids filter) is `tmdb_service.rs`; what a
+  localized titles, trailers, the cast, people and the kids filter) is `tmdb_service.rs`; the order of
+  a saga's films and which one comes next is `saga.rs` (pure); what a
   search shows first is `relevance.rs` (pure: no network, no database), and `search.rs` gathers what it
   needs; what a profile likes and what to suggest is `taste/` (pure as well), and `for_you.rs`
   gathers for it ([descobrir.md](descobrir.md)); a device's side

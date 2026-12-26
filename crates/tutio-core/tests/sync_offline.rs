@@ -524,3 +524,69 @@ async fn a_full_server_is_told_apart_from_a_full_account() {
     let refused = out.push_error.expect("refused").to_string();
     assert!(refused.contains("sync_server_full"), "{refused}");
 }
+
+/// Every answer waited for before the push is time the place a film was left at stays on a
+/// phone that is about to freeze the app. The profiles come alone: the connection they open is
+/// the one the other tables share, and a session refused costs one request.
+#[tokio::test]
+async fn the_other_tables_are_read_together_after_the_profiles() {
+    use std::time::{Duration, Instant};
+    use wiremock::matchers::method;
+    const ROUND_TRIP: Duration = Duration::from_secs(1);
+    let server = MockServer::start().await;
+    let asked: Arc<Mutex<Vec<(String, Instant)>>> = Default::default();
+    let log = asked.clone();
+    Mock::given(method("GET"))
+        .respond_with(move |req: &Request| {
+            let table = req.url.path().trim_start_matches("/rest/v1/").to_owned();
+            log.lock().unwrap().push((table, Instant::now()));
+            ResponseTemplate::new(200)
+                .set_body_json(json!([]))
+                .set_delay(ROUND_TRIP)
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    sync_once(&http, &cloud_at(&server), &session(), &store)
+        .await
+        .unwrap();
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 8, "{asked:?}");
+    assert_eq!(asked[0].0, "profiles");
+    let rest: Vec<Instant> = asked[1..].iter().map(|(_, at)| *at).collect();
+    let (first, last) = (*rest.iter().min().unwrap(), *rest.iter().max().unwrap());
+    assert!(first - asked[0].1 >= ROUND_TRIP, "{asked:?}");
+    assert!(last - first < ROUND_TRIP, "{asked:?}");
+}
+
+/// A batch of 500 rows on a slow uplink takes longer than an answer is worth waiting for: cut
+/// off, the same batch would be sent again on every sync and never arrive.
+#[tokio::test]
+async fn a_push_may_take_longer_than_the_other_requests() {
+    use std::time::Duration;
+    use wiremock::matchers::method;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(201).set_delay(Duration::from_millis(1500)))
+        .mount(&server)
+        .await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .build()
+        .unwrap();
+    let out = sync_once(&http, &cloud_at(&server), &session(), &store)
+        .await
+        .unwrap();
+    assert!(out.push_error.is_none(), "{:?}", out.push_error);
+    assert!(out.report.pushed > 0);
+}
