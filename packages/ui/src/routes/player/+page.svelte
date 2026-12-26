@@ -37,7 +37,7 @@
   import { focusIn, menuKey } from "#lib/a11y.ts";
   import { isAndroid } from "#lib/platform.ts";
   import { touchPlayer } from "#lib/layout.svelte.ts";
-  import { net } from "#lib/net.svelte.ts";
+  import { net, onBack } from "#lib/net.svelte.ts";
   import { showToSystem } from "#lib/webMedia.ts";
   import { webFullscreenVideo, webVideoGoesFull } from "#lib/webPlayer.ts";
   import Icon from "#lib/components/Icon.svelte";
@@ -286,6 +286,7 @@
     if (fallback && !exiting && !ending) failed(t("player.stalled"));
   });
   $effect(() => stalled.hold("offline", !net.online));
+  onBack(mindTorrent);
   /** The source being tried is over with, one way or another: neither clock may speak of it. */
   function stopClocks() {
     disarm();
@@ -329,6 +330,20 @@
       peerlessSince = null;
       away = true;
     } else if (deadline) watchdog = setTimeout(() => failed(t("player.timeout")), deadline);
+  }
+
+  /**
+   * The torrent stops after a while off screen (the film is paused there) and goes on when the
+   * person, or the network, is back: the peers lost meanwhile are looked for at once.
+   */
+  function mindTorrent() {
+    if (current && isTorrent(current)) (offScreen() ? api.torrentRest() : api.torrentResume()).catch(() => {});
+  }
+
+  /** The app left the screen or is back on it (the small window counts as on it). */
+  function onSight() {
+    runClock();
+    mindTorrent();
   }
 
   // Why the last link failed: shown when it was the only one ("Finding the best source…"
@@ -456,6 +471,8 @@
       await api.play(c.stream, startAt, request.meta.type, request.videoId);
       if (mine !== attempt || exiting) return;
       attemptLive = true;
+      // Opened after the app was left: this one has to stop too.
+      if (offScreen()) mindTorrent();
       api.playerSet("speed", speed).catch(() => {});
       // mpv keeps both delays from one file to the next, like the speed.
       api.playerSet("sub-delay", 0).catch(() => {});
@@ -831,8 +848,10 @@
             if (typeof e.value !== "number") break;
             // The picture usually arrives as playbackRestart; a moving position also counts
             // (Android sends no playbackRestart for audio-only streams). A position that
-            // doesn't move is only where a resume asked to start, maybe on a stalled link.
-            if (lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
+            // doesn't move is only where a resume asked to start, maybe on a stalled link. After
+            // the picture it says nothing new: Android reads the position twice a second, and the
+            // last one comes once a wait has begun.
+            if (!gotPicture && lastPos !== null && e.value > lastPos && e.value - lastPos < 5) showVideo();
             if (e.value !== lastPos) stalled.moved();
             lastPos = e.value;
             time = e.value;
@@ -900,7 +919,7 @@
             if (pip) menu = null;
             else poke();
             // Closing the small window can leave the page hidden with nothing else to say it.
-            runClock();
+            onSight();
             break;
           case "pip-available":
             pipAvailable = engine.pipAvailable = e.value === true;
@@ -1537,7 +1556,7 @@
       const until = performance.now() + 100;
       while (performance.now() < until);
     };
-    if (isAndroid) document.addEventListener("visibilitychange", runClock);
+    if (isAndroid) document.addEventListener("visibilitychange", onSight);
     if (inWeb) {
       document.addEventListener("visibilitychange", hiding);
       addEventListener("pagehide", closing);
@@ -1635,7 +1654,7 @@
         if (fullscreen) setFull(false).catch(() => {});
       }
       exiting = true;
-      document.removeEventListener("visibilitychange", runClock);
+      document.removeEventListener("visibilitychange", onSight);
       document.removeEventListener("visibilitychange", hiding);
       removeEventListener("pagehide", closing);
       removeEventListener("pagehide", lastMoment);
@@ -1773,6 +1792,11 @@
           {#if request}
             <button class="link" onclick={otherSource}>{t("player.otherSource")}</button>
           {/if}
+        </div>
+      {:else if status === "buffering" && !net.online}
+        <div class="notice over">
+          <span class="spinner" aria-hidden="true"></span>
+          <p role="status">{t("net.offlineWait")}</p>
         </div>
       {:else if status === "buffering"}
         <span class="spinner" role="status" aria-label={message}></span>

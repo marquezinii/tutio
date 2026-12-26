@@ -47,6 +47,8 @@ const LOCAL: Local = {
   discord_available: () => false,
   discord_presence: () => {},
   torrent_stats: () => null,
+  torrent_rest: () => {},
+  torrent_resume: () => {},
   // The video plays in the page itself (webPlayer.ts).
   play: ({ request }) => {
     keepData();
