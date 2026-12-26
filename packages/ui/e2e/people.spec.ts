@@ -1,6 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 import { androidBack, askedOf, inApp } from "./app";
-import { MOVIE, watch, webVersion } from "./web";
+import { MOVIE, pause, watch, webVersion } from "./web";
 
 // Who is watching, their PINs and what the account's page changed meanwhile (R-PROF-4, R-PROF-9,
 // R-PROF-10, R-PROF-11), over the preview's own family: Felipe (the main profile), Ana, Clarissa
@@ -294,6 +294,33 @@ test.describe("Add-ons", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator("li .name")).toHaveText([/Two/, /One/, /Three/]);
     await expect(page.getByRole("button", { name: "Move One up" })).toBeFocused();
+  });
+});
+
+test.describe("in an iPhone's browser", () => {
+  const { defaultBrowserType: _, ...iphone } = devices["iPhone 15"];
+  test.use(iphone);
+
+  // There the volume is the phone's buttons': a page that sets it changes nothing (R-PLAY-15).
+  test("nothing offers a volume that would not change", async ({ page, context }) => {
+    await page.addInitScript(() => Object.defineProperty(HTMLMediaElement.prototype, "volume", { get: () => 1, set: () => {} }));
+    const core = await webVersion(context, { film: {} });
+    core.answers.player_prefs_get = {};
+    await page.goto("/settings#reproducao");
+    await expect(page.getByText("Prefers sources dubbed in this language.")).toBeVisible();
+    await expect(page.getByLabel("Skip buttons and arrow keys")).toBeVisible();
+    await expect(page.getByLabel("Starting volume")).toHaveCount(0);
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    const { width, height } = page.viewportSize()!;
+    const at = (y: number) => [width * 0.8, height * y] as const;
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.className, at(0.35))).toContain("gestures");
+    await page.mouse.move(...at(0.35));
+    await page.mouse.down();
+    await page.mouse.move(...at(0.2), { steps: 8 });
+    // Now: a number shows for less than a second.
+    expect(await page.getByText(/^\d+%$/).count()).toBe(0);
+    await page.mouse.up();
   });
 });
 

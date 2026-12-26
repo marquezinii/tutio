@@ -683,6 +683,7 @@ export const en = {
   "settings.hideCamHint": "CAM, TS and screeners are skipped instead of tried last.",
   "settings.audioLang": "Audio language",
   "settings.audioLangHint": "Plays the dub in this language when the file has it. You can change the track during the video.",
+  "settings.audioLangWebHint": "Prefers sources dubbed in this language.",
   "settings.langApp": "Same as the app",
   "settings.autoNext": "Play the next episode",
   "settings.autoNextHint": "Offered as the credits start, when Tutio knows where they are. When the episode ends, it starts after a short countdown.",

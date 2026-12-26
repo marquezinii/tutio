@@ -30,6 +30,7 @@
   import { describeUpdate } from "#lib/updateLine.ts";
   import { install, pwa } from "#lib/pwa.svelte.ts";
   import { SOUND_MODES, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
+  import { filmVolume } from "#lib/filmVolume.svelte.ts";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SoundMode, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
   import type { MessageKey } from "#lib/i18n/en.ts";
 
@@ -570,7 +571,7 @@
         {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
         {#if !isKnownLang(prefs.audioLangs)}<option value={prefs.audioLangs}>{prefs.audioLangs}</option>{/if}
       </select>
-      <span class="hint under-hint">{t("settings.audioLangHint")}</span>
+      <span class="hint under-hint">{t(inWeb ? "settings.audioLangWebHint" : "settings.audioLangHint")}</span>
 
       <span class="grid-label">{t("settings.autoNext")}</span>
       <label class="switch">
@@ -759,11 +760,13 @@
         {#each [5, 10, 15, 30] as n (n)}<option value={String(n)}>{t("settings.seconds", { n })}</option>{/each}
       </select>
 
-      <label for="volume">{t("settings.startVolume")}</label>
-      <div class="range">
-        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={volume} onchange={(e) => setPref("volume", e.currentTarget.valueAsNumber)} />
-        <span>{Math.min(volume ?? 100, MAX_VOLUME)}%</span>
-      </div>
+      {#if !filmVolume.fixed}
+        <label for="volume">{t("settings.startVolume")}</label>
+        <div class="range">
+          <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={volume} onchange={(e) => setPref("volume", e.currentTarget.valueAsNumber)} />
+          <span>{Math.min(volume ?? 100, MAX_VOLUME)}%</span>
+        </div>
+      {/if}
 
       <label for="soundmode">{t("sound.title")}</label>
       <div class="explained">

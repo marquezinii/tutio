@@ -674,6 +674,7 @@ export default {
   "settings.hideCamHint": "CAM, TS y screeners se descartan en vez de probarse al final.",
   "settings.audioLang": "Idioma del audio",
   "settings.audioLangHint": "Reproduce el doblaje en este idioma cuando el archivo lo tiene. Puedes cambiar de pista durante el video.",
+  "settings.audioLangWebHint": "Prefiere las fuentes dobladas a este idioma.",
   "settings.langApp": "Igual que la app",
   "settings.autoNext": "Reproducir el siguiente episodio",
   "settings.autoNextHint": "Se ofrece al empezar los créditos, si Tutio sabe dónde están. Cuando el episodio termina, empieza tras una breve cuenta atrás.",

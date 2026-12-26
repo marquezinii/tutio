@@ -677,6 +677,7 @@ export default {
   "settings.hideCamHint": "CAM, TS und Screener werden übersprungen statt zuletzt versucht.",
   "settings.audioLang": "Audiosprache",
   "settings.audioLangHint": "Spielt die Synchronfassung in dieser Sprache, wenn die Datei eine hat. Die Spur kannst du während des Videos wechseln.",
+  "settings.audioLangWebHint": "Bevorzugt Quellen mit Synchronfassung in dieser Sprache.",
   "settings.langApp": "Wie die App",
   "settings.autoNext": "Nächste Folge abspielen",
   "settings.autoNextHint": "Wird angeboten, sobald der Abspann beginnt, wenn Tutio weiß, wo er ist. Endet die Folge, startet die nächste nach einem kurzen Countdown.",

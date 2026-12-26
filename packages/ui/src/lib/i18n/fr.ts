@@ -676,6 +676,7 @@ export default {
   "settings.hideCamHint": "Les CAM, TS et screeners sont ignorés au lieu d'être essayés en dernier.",
   "settings.audioLang": "Langue de l'audio",
   "settings.audioLangHint": "Lit le doublage dans cette langue quand le fichier en a un. Vous pouvez changer de piste pendant la vidéo.",
+  "settings.audioLangWebHint": "Préfère les sources doublées dans cette langue.",
   "settings.langApp": "Comme l'application",
   "settings.autoNext": "Lire l'épisode suivant",
   "settings.autoNextHint": "Proposé dès le début du générique de fin, si Tutio sait où il se trouve. Quand l'épisode se termine, le suivant démarre après un court décompte.",

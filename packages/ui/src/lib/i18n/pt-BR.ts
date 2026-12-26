@@ -674,6 +674,7 @@ export default {
   "settings.hideCamHint": "CAM, TS e screeners são ignorados em vez de ficarem por último.",
   "settings.audioLang": "Idioma do áudio",
   "settings.audioLangHint": "Toca a dublagem nesse idioma quando o arquivo tem. Dá para trocar a faixa durante o vídeo.",
+  "settings.audioLangWebHint": "Prefere fontes dubladas nesse idioma.",
   "settings.langApp": "Igual ao do app",
   "settings.autoNext": "Tocar o próximo episódio",
   "settings.autoNextHint": "É oferecido quando os créditos começam, se o Tutio souber onde eles estão. Quando o episódio acaba, começa depois de uma contagem curta.",

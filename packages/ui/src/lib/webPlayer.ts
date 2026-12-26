@@ -105,6 +105,9 @@ async function wayToShape(): Promise<Way | null> {
   return (await allowsCors(url)) ? (playlist ? "hls" : "cors") : null;
 }
 
+/** A sound mode has the film's sound, and with it a volume of its own. */
+export const soundTaken = () => !!video && isTaken(video);
+
 function setLevel(to: number) {
   level = to;
   if (!video) return;
