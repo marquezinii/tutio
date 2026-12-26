@@ -220,6 +220,16 @@ test("live_tmdb_check_cannot_fail_ci_on_main", () => {
   assert.ok(!step.some((l) => /^\s+if:/.test(l)), "the TMDB live check must still run on main");
 });
 
+// The live sync tests pull a whole stack of images from a registry: on dev they fail CI, but for
+// main (a push, or the pull request a release is merged from) they don't run at all.
+test("the_sync_server_job_cannot_hold_a_release", () => {
+  const lines = workflow("ci.yml").split(/\r?\n/);
+  const at = lines.indexOf("  sync-server:");
+  assert.ok(at >= 0, "no sync-server job in ci.yml");
+  const when = lines.slice(at).find((l) => /^ {4}if:/.test(l));
+  assert.match(when, /&& github\.ref != 'refs\/heads\/main' && github\.base_ref != 'main'$/);
+});
+
 // A dry run and a real release can wait on the same CI run and pick the same version. The dry
 // run deletes its draft by tag at the end, so its tag must never be a real release's, and file
 // names come from the version, not from the tag.

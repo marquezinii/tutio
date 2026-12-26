@@ -88,7 +88,8 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 
 Working on sync or `supabase/`? `pnpm supabase start` runs the backend locally in Docker, with
 the migrations applied (the Supabase CLI's version is pinned in `package.json`). The
-end-to-end sync tests run against it; see the top of `crates/tutio-core/tests/live_sync.rs`.
+end-to-end sync tests run against it; see the top of `crates/tutio-core/tests/live_sync.rs`. CI
+runs them the same way when the server or the sync code changes.
 
 ## Before you open a pull request
 

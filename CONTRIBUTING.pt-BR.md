@@ -90,7 +90,8 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 Mexendo em sincronização ou em `supabase/`? `pnpm supabase start` sobe o backend localmente no
 Docker, com as migrações aplicadas (a versão da CLI do Supabase está fixada no `package.json`).
 Os testes de ponta a ponta da sincronização rodam contra ele; veja o topo de
-`crates/tutio-core/tests/live_sync.rs`.
+`crates/tutio-core/tests/live_sync.rs`. O CI faz o mesmo quando o servidor ou o código da
+sincronização mudam.
 
 ## Antes de abrir um pull request
 
