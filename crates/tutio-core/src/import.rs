@@ -787,6 +787,21 @@ mod tests {
         assert_eq!(backup.settings["player"], "{");
     }
 
+    /// Files written until now carry it: a restore cut short would come back with add-ons missing
+    /// and the guide saying it was all done (E-1).
+    #[test]
+    fn a_backup_never_closes_the_guide() {
+        let st = Store::open_in_memory().unwrap();
+        let backup = read_backup(
+            r##"{"format":"tutio-backup","version":1,"exportedAt":5,"addons":[],"profiles":[],
+                "settings":{"welcome_done":"1","home":"{}"}}"##,
+        )
+        .unwrap();
+        restore_settings(&st, &backup, 1).unwrap();
+        assert_eq!(st.setting(crate::keys::WELCOME_DONE).unwrap(), None);
+        assert_eq!(st.setting("home").unwrap().as_deref(), Some("{}"));
+    }
+
     #[test]
     fn meta_ids_from_video_ids() {
         assert_eq!(meta_id_of("tt1:2:3", "series"), "tt1");

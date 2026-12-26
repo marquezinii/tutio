@@ -193,7 +193,8 @@ pub fn is_device_secret(key: &str) -> bool {
 /// Discord's switch: nothing goes out to another service unless asked for on that device. Nor
 /// the viewing log, which goes inside each profile too (`ProfileData::viewing`). Nor what this
 /// device's system said its language was: taken for another device's, a restored language would be
-/// dropped at the next start.
+/// dropped at the next start. Nor that the guide was gone through: each device's own (R-SET-5), and a
+/// restore cut short in the middle of the guide must find it open again.
 pub fn travels_in_backup(key: &str) -> bool {
     !is_device_secret(key)
         && !key.starts_with(SUBS_CHOICE_PREFIX)
@@ -203,6 +204,7 @@ pub fn travels_in_backup(key: &str) -> bool {
         && !is_viewing(key)
         && key != DISCORD_PRESENCE
         && key != LANGUAGE_SYSTEM
+        && key != WELCOME_DONE
 }
 
 /// Whether a backup's setting is restored here: only what travels in backups
@@ -303,6 +305,7 @@ mod tests {
             &profile_prefs("u"),
             &subs_choice(2),
             DISCORD_PRESENCE,
+            WELCOME_DONE,
             &viewing_row("0a1b2c3d", 2027, 0),
         ] {
             assert!(!travels_in_backup(key), "{key}");
@@ -329,6 +332,8 @@ mod tests {
             "subs.choice.3",
             "account.owner",
             "account.prefs.u",
+            // Older files carry it.
+            "welcome_done",
             // Written by a version from before the log, which copied every account setting.
             "account.viewing.0a1b2c3d.2027.0",
         ] {
