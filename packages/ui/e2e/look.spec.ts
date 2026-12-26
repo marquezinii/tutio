@@ -1,0 +1,73 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// How the pages look, where it can be measured: nothing moves as it loads, nothing is cut, and
+// the first titles are near the top of a phone's screen.
+const titles = (type: string) =>
+  Array.from({ length: 50 }, (_, i) => ({
+    id: `tt${type === "movie" ? 1 : 2}${String(i).padStart(4, "0")}`,
+    type,
+    name: `${type === "movie" ? "Film" : "Show"} ${i + 1}`,
+    releaseInfo: "2024",
+    genres: ["Drama"],
+    background: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+  }));
+
+/** Home, over a small fixed Cinemeta; `hold` keeps back a list of titles by its address. */
+async function openHome(page: Page, hold: (path: string) => Promise<unknown> | undefined = () => undefined) {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "v3-cinemeta.strem.io") return route.abort();
+    const path = decodeURIComponent(url.pathname);
+    if (path.endsWith("/manifest.json")) {
+      const lists = [
+        ["top", "Popular"],
+        ["year", "New"],
+        ["imdbRating", "Featured"],
+      ];
+      const extra = [{ name: "search" }, { name: "genre", options: ["Action", "Adventure", "Drama", "Comedy", "Documentary"] }];
+      const catalogs = ["movie", "series"].flatMap((type) => lists.map(([id, name]) => ({ type, id, name, extra })));
+      const manifest = { id: "com.linvo.cinemeta", version: "3.0.0", name: "Cinemeta", resources: ["catalog", "meta"] };
+      return route.fulfill({ json: { ...manifest, types: ["movie", "series"], idPrefixes: ["tt"], catalogs } });
+    }
+    await hold(path);
+    const [, what, type, id] = path.match(/\/(catalog|meta)\/(movie|series)\/([^/]+?)(?:\/.+)?\.json$/) ?? [];
+    if (!what || path.includes("search=")) return route.fulfill({ json: { metas: [] } });
+    const list = titles(type);
+    return route.fulfill({ json: what === "catalog" ? { metas: list } : { meta: { ...list.find((m) => m.id === id), videos: [] } } });
+  });
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: /./ }).getByRole("button", { name: /Felipe/ }).click();
+  await expect(page.locator("a.card").first()).toBeVisible();
+}
+const link = (page: Page, href: string) => page.locator(`a[href="${href}"]`).locator("visible=true").first();
+const tops = (page: Page) =>
+  page.locator(".poster-grid > *").evaluateAll((all) => [...new Set(all.map((e) => Math.round(e.getBoundingClientRect().top)))].slice(0, 3));
+
+test("Explore's posters land where their placeholders were", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  let answer = () => {};
+  const held = new Promise<void>((r) => (answer = r));
+  await openHome(page, (path) => (path.includes("/catalog/movie/imdbRating") ? held : undefined));
+  await link(page, "/for-you").click();
+  await link(page, "/discover").click();
+  await page.getByRole("button", { name: "Top rated" }).click();
+  await expect(page.locator(".poster-grid a.card")).toHaveCount(0);
+  await expect(page.locator(".poster-grid > *")).not.toHaveCount(0);
+  const waiting = await tops(page);
+  answer();
+  await expect(page.locator(".poster-grid a.card").first()).toBeVisible();
+  expect(waiting).toHaveLength(3);
+  expect(await tops(page)).toEqual(waiting);
+});
+
+test("a search that finds nothing offers the popular titles, in whole rows", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await openHome(page);
+  await link(page, "/search").click();
+  await page.getByRole("textbox", { name: "Search" }).fill("zzz");
+  await expect(page.getByText("Nothing found for “zzz”")).toBeVisible();
+  const popular = page.getByRole("region", { name: "Popular right now" });
+  await expect(popular.getByRole("link")).toHaveCount(24);
+  const across = await popular.getByRole("link").evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().top === all[0].getBoundingClientRect().top).length);
+  expect(24 % across).toBe(0);
+});

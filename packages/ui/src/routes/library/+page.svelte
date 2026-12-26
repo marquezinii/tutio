@@ -12,6 +12,7 @@
   import { activeProfile, isKids } from "#lib/session.svelte.ts";
   import { writeWatchlist } from "#lib/watchlist.ts";
   import { typeRank } from "#lib/catalogs.ts";
+  import GridPlaceholders from "#lib/components/GridPlaceholders.svelte";
   import HistoryCard from "#lib/components/HistoryCard.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import KidsReason from "#lib/components/KidsReason.svelte";
@@ -23,6 +24,7 @@
   import { onDevice } from "#lib/pageStorage.ts";
   import { refreshSeen, showsSeen } from "#lib/seenTitles.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { PosterGrid } from "#lib/posterGrid.svelte.ts";
   import type { CustomList, LibraryItem } from "#lib/types.ts";
 
   const SORT_KEY = "tutio.librarySort";
@@ -188,6 +190,7 @@
   const portable = $derived(sharing && !history ? writeWatchlist(shown) : null);
 
   let grid = $state<HTMLElement>();
+  const fit = new PosterGrid();
   let chip = $state<HTMLButtonElement>();
   async function forget(it: LibraryItem) {
     if (busy || !owner) return;
@@ -341,9 +344,7 @@
       <button class="btn primary" onclick={() => attempt++}>{t("common.retry")}</button>
     </div>
   {:else if items === null}
-    <div class="poster-grid" aria-hidden="true">
-      {#each Array(12) as _, i (i)}<div class="ph skeleton"></div>{/each}
-    </div>
+    <div class="poster-grid" use:fit.watch><GridPlaceholders n={fit.screenful} /></div>
   {:else if !items.length && history}
     <div class="empty">
       <KidsReason about={items}><p class="muted">{t("history.empty")}</p></KidsReason>
@@ -530,10 +531,6 @@
   :global(html.mobile) .find input {
     width: 100%;
     min-width: 0;
-  }
-  .ph {
-    aspect-ratio: 2 / 3;
-    border-radius: var(--radius-m);
   }
   .empty {
     display: flex;

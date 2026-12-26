@@ -31,6 +31,7 @@
   import { layout } from "#lib/layout.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { PosterGrid } from "#lib/posterGrid.svelte.ts";
   import { texts } from "#lib/saved.ts";
   import { kindsOf, ofKind, savedMatches, toAnswer } from "#lib/searchView.ts";
   import { viewRevision } from "#lib/cache.ts";
@@ -131,9 +132,10 @@
     scrollRows(memo.scrolls);
     document.querySelector<HTMLElement>(`a[href="${CSS.escape(memo.opened)}"]`)?.focus({ preventScroll: true });
   });
-  // Left before its answer came, or even before it was asked for: asked now.
+  // Left before its answer came, or even before it was asked for: asked now. So is what found
+  // nothing: that may have changed (a kids profile's titles may only have been hidden, R-PROF-10).
   $effect(() => {
-    untrack(() => typed && memo.answer?.query !== query.trim() && run());
+    untrack(() => typed && (memo.answer?.query !== query.trim() || !found) && run());
     return () => {
       ++seq;
       clearTimeout(timer);
@@ -147,11 +149,14 @@
     const link = (e.target as Element).closest?.("a");
     if (!link) return;
     memo.opened = link.getAttribute("href") ?? "";
-    remember(query);
+    // A popular title picked after a search that found nothing says nothing of its words.
+    if (found || saved.length) remember(query);
   }
 
-  // What's popular, shown while the box is empty (cached: read again after add-on changes).
+  // What's popular, shown while the box is empty and where nothing was found (cached: read again
+  // after add-on changes).
   let trending = $state.raw(memo.trending);
+  const fit = new PosterGrid();
   $effect(() => {
     // Only a suggestion: if it can't be read the page simply goes without it.
     loadTrending()
@@ -189,9 +194,8 @@
     // Asked again and now out of reach altogether: what was found stays.
     if (got.state === "failed" && before === q && answer?.state === "found") return;
     answer = got;
-    // Only what was found, there or here, is worth coming back to: anything else is asked again, it
-    // may have changed (a kids profile's titles may only have been hidden, R-PROF-10).
-    memo.answer = found ? got : null;
+    // What nobody answered isn't worth coming back to.
+    memo.answer = found || got.state === "empty" ? got : null;
     if (deliberate && got.state === "found") remember(q);
     if (before === undefined || before === q) return;
     // The rows on screen are the last search's, filled anew: the best titles are at their start.
@@ -237,6 +241,20 @@
   {/if}
 {/snippet}
 
+{#snippet popular()}
+  {#if trending.length}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+    <section class="trending" aria-label={t("search.trending")} onclick={open}>
+      <h2>{t("search.trending")}</h2>
+      <div class="poster-grid" use:fit.watch>
+        {#each trending.slice(0, layout.mobile ? 18 : fit.whole(trending.length)) as meta, i (`${meta.id}:${i}`)}
+          <PosterCard {meta} />
+        {/each}
+      </div>
+    </section>
+  {/if}
+{/snippet}
+
 <div class="page">
   <div class="box" class:busy>
     <Icon name="search" size={22} />
@@ -276,17 +294,7 @@
     {:else}
       <p class="muted hint">{t("search.hint")}</p>
     {/if}
-    {#if trending.length}
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-      <section class="trending" aria-label={t("search.trending")} onclick={open}>
-        <h2>{t("search.trending")}</h2>
-        <div class="poster-grid">
-          {#each trending as meta, i (`${meta.id}:${i}`)}
-            <PosterCard {meta} />
-          {/each}
-        </div>
-      </section>
-    {/if}
+    {@render popular()}
   {:else if answer && !found}
     <div class="empty" role="status">
       {#if answer.state === "empty"}
@@ -303,6 +311,7 @@
       {/if}
       {@render missing(answer.failed)}
     </div>
+    {#if answer.state === "empty"}{@render popular()}{/if}
   {:else if !answer && !saved.length}
     <!-- The first answer lands where these stand, so nothing jumps when it does. -->
     <div class="waiting" aria-hidden="true">
@@ -444,7 +453,8 @@
   .hint {
     margin-top: 22px;
     font-size: 15px;
-    max-width: 60ch;
+    /* The box's own. */
+    max-width: 760px;
   }
   .missing {
     display: flex;

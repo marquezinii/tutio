@@ -12,6 +12,7 @@
   import { api } from "#lib/api.ts";
   import { catalogName, exploreKey, typeRank } from "#lib/catalogs.ts";
   import DiscoverHead from "#lib/components/DiscoverHead.svelte";
+  import GridPlaceholders from "#lib/components/GridPlaceholders.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import KidsReason from "#lib/components/KidsReason.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
@@ -20,6 +21,7 @@
   import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
   import { inTab } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { PosterGrid } from "#lib/posterGrid.svelte.ts";
   import { savedObject, text } from "#lib/saved.ts";
   import { seenFilter } from "#lib/seenTitles.svelte.ts";
   import { isKids, viewerStorageKey } from "#lib/session.svelte.ts";
@@ -195,6 +197,7 @@
   // Its button leaves as it is pressed. From the keyboard, the first title found takes the
   // focus, or what is said when there was none.
   let grid = $state<HTMLElement>();
+  const fit = new PosterGrid();
   let lookedFrom = -1;
   function pressKeepLooking(e: MouseEvent) {
     lookedFrom = e.detail === 0 ? shown.length : -1;
@@ -264,9 +267,7 @@
   </DiscoverHead>
 
   {#if catalogs === null}
-    <div class="poster-grid">
-      {#each Array(18) as _, i (i)}<div class="ph skeleton"></div>{/each}
-    </div>
+    <div class="poster-grid" use:fit.watch><GridPlaceholders n={fit.screenful} /></div>
   {:else if listFailed}
     <div class="empty">
       <h2>{t("discover.loadFailed")}</h2>
@@ -314,13 +315,13 @@
       </p>
     {/if}
 
-    <div class="poster-grid" bind:this={grid}>
+    <div class="poster-grid" bind:this={grid} use:fit.watch>
       {#each shown as meta (meta.id)}
         <PosterCard {meta} />
       {/each}
       <!-- Between two pages with nothing to show the placeholders stay, or they would blink. -->
       {#if loading || (hiddenPages > 0 && !resting && !done && !failed)}
-        {#each Array(shown.length ? 6 : 18) as _, i (i)}<div class="ph skeleton"></div>{/each}
+        <GridPlaceholders n={shown.length ? fit.after(shown.length) : fit.screenful} />
       {/if}
     </div>
 
@@ -444,10 +445,6 @@
   }
   .seen-note button:hover {
     color: var(--snow);
-  }
-  .ph {
-    aspect-ratio: 2 / 3;
-    border-radius: var(--radius-m);
   }
   .end {
     display: flex;
