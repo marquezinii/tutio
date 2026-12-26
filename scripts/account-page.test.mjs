@@ -33,7 +33,7 @@ import {
   profileName,
   withoutViewing,
 } from "../site/app/src/account.mjs";
-import { FINISHED_AT, deviceOf, historyCsv, watchHistory } from "../site/app/src/view.mjs";
+import { FINISHED_AT, deviceOf, episodeOf, historyCsv, watchHistory } from "../site/app/src/view.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const VECTOR = "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw==$hp5sg1DFvrCsw5n7qsO2DSIEM4lrJqZHc00NjxWG4fo=";
@@ -666,6 +666,12 @@ test("the CSV opens in a spreadsheet as text, never as a formula", () => {
   assert.equal(lines[0], '\ufeff"Date","Title","Episode","Type","State"');
   assert.match(lines[1], /^"1970-01-0\d \d\d:46","'\+1, two","","Movie","Watched"$/);
   assert.match(lines[2], /^"[^"]+","'=HYPERLINK\(""x""\)","S2 E10","other","0%"$/);
+});
+
+test("an episode is named by what its id says: an anime's counts episodes alone", () => {
+  const ids = { "tt0944947:1:2": "S1 E2", "tmdb:1399:1:2": "S1 E2", "kitsu:1376:12": "E12", "mal:20:5": "E5", tt2: "", "tmdb:603": "", "tt1:x:2": "", "some:id:here": "" };
+  for (const [id, said] of Object.entries(ids)) assert.equal(episodeOf(id), said, id);
+  assert.equal(episodeOf(null), "");
 });
 
 test("each session is named by what its User-Agent says", () => {
