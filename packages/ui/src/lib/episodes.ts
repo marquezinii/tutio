@@ -1,3 +1,4 @@
+import { isDayOnly } from "./i18n/index.svelte";
 import type { Video } from "./types";
 
 /** A video counts as watched past this share of its length (same as the backend's). */
@@ -113,7 +114,7 @@ export function seasonSummaries(videos: Video[], seen: Set<string>, now = Date.n
     dates.sort((a, b) => Date.parse(a) - Date.parse(b));
     const count = { season, total: own.length, seen: own.filter((v) => seen.has(v.id)).length };
     // An announced season often has a date for its first episode only: the others come after it.
-    return dates.length ? { ...count, from: dates[0], to: dates.at(-1), soon: Date.parse(dates[0]) > now } : count;
+    return dates.length ? { ...count, from: dates[0], to: dates.at(-1), soon: outAt(dates[0]) > now } : count;
   });
 }
 
@@ -155,8 +156,37 @@ export function seasonOf(videos: Video[], currentId: string): number | null {
   return at ? (at.season ?? 0) : (seasonList(videos)[0] ?? null);
 }
 
+/**
+ * The ids of the episodes that are out, for marking many as seen at once. An add-on often dates
+ * only the next one of a season: those after it, with no date, aren't out either. Without any
+ * date everything counts as out, and an extra is judged by its own alone.
+ */
+export function airedEpisodes(videos: Video[], now = Date.now()): Set<string> {
+  let ahead = false;
+  const aired = new Set<string>();
+  const main = seriesEpisodes(videos);
+  for (const v of main) {
+    if (upcoming(v, now)) ahead = true;
+    else if (!ahead || (v.released && !Number.isNaN(Date.parse(v.released)))) aired.add(v.id);
+  }
+  const own = new Set(main.map((v) => v.id));
+  for (const v of videos) if (!own.has(v.id) && !upcoming(v, now)) aired.add(v.id);
+  return aired;
+}
+
+/**
+ * When something dated `released` comes out. A day without an hour is written as midnight UTC,
+ * still the evening before in the Americas: there it comes with this device's day, the one its
+ * date is shown as.
+ */
+function outAt(released: string): number {
+  const at = Date.parse(released);
+  if (!isDayOnly(released)) return at;
+  const [year, month, day] = released.slice(0, 10).split("-").map(Number);
+  return Math.max(at, new Date(year, month - 1, day).getTime());
+}
+
 /** An episode announced but not out yet (no add-on has it to play). */
 export function upcoming(v: Video, now = Date.now()): boolean {
-  const at = v.released ? Date.parse(v.released) : Number.NaN;
-  return at > now;
+  return !!v.released && outAt(v.released) > now;
 }

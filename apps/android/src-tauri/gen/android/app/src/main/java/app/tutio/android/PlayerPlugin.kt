@@ -988,14 +988,19 @@ class PlayerPlugin(private var activity: Activity) : Plugin(activity) {
     o.put("duration", if (p.duration == C.TIME_UNSET) JSONObject.NULL else p.duration / 1000.0)
     var sid: Any = "no"
     var audioLang: Any = JSONObject.NULL
+    var subLang: Any = JSONObject.NULL
     numbered(p.currentTracks, C.TRACK_TYPE_AUDIO).forEach { r ->
       if (r.selected) r.lang?.let { audioLang = it }
     }
     numbered(p.currentTracks, C.TRACK_TYPE_TEXT).forEachIndexed { n, r ->
-      if (r.selected) sid = n + 1
+      if (r.selected) {
+        sid = n + 1
+        r.lang?.let { subLang = it }
+      }
     }
     o.put("sid", sid)
     o.put("audioLang", audioLang)
+    o.put("subLang", subLang)
     invoke.resolve(o)
   }
 

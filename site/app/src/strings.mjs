@@ -156,7 +156,7 @@ export const STRINGS = {
     historyOf: "Histórico de {name}",
     historyRow: "O que {name} assistiu, para ver, baixar ou limpar.",
     historyOpen: "Ver histórico",
-    historyLead: "Tirar um título daqui também o tira de “Continuar assistindo” e desfaz as marcas de visto, em todos os aparelhos.",
+    historyLead: "Tirar um título daqui também o tira de “Continuar assistindo”, desfaz as marcas de visto e apaga o tempo assistido, em todos os aparelhos.",
     historyNone: "Nada por aqui ainda.",
     historyMore: "Mostrar mais",
     historyRemove: "Tirar",
@@ -381,7 +381,7 @@ export const STRINGS = {
     historyOf: "{name}'s history",
     historyRow: "What {name} watched, to look through, download or clear.",
     historyOpen: "See history",
-    historyLead: "Removing a title here also takes it out of “Continue watching” and undoes its watched marks, on every device.",
+    historyLead: "Removing a title here also takes it out of “Continue watching”, undoes its watched marks and erases the time watched, on every device.",
     historyNone: "Nothing here yet.",
     historyMore: "Show more",
     historyRemove: "Remove",
@@ -468,4 +468,21 @@ export function pickLang(search, languages) {
   }
   // One that only speaks others is likelier to read English; one that says nothing gets the site's.
   return languages?.length ? "en" : "pt-BR";
+}
+
+/**
+ * The language to write into a profile that chose none: the main profile's choice, else the
+ * family's. The page speaks two languages and the app five, so the page's own only counts as
+ * Portuguese (the app opens it so); then the browser's first that the app speaks.
+ */
+export function appLanguage(main, page, languages) {
+  if (typeof main === "string") return main;
+  if (page === "pt-BR") return page;
+  for (const l of languages ?? []) {
+    const tag = String(l).toLowerCase();
+    if (tag.startsWith("pt")) return "pt-BR";
+    const own = ["es", "fr", "de", "en"].find((code) => tag.startsWith(code));
+    if (own) return own;
+  }
+  return "en";
 }

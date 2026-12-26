@@ -10,6 +10,7 @@
   import ProfileEditor from "#lib/components/ProfileEditor.svelte";
   import SyncSection from "#lib/components/SyncSection.svelte";
   import ConnectedServices from "#lib/components/ConnectedServices.svelte";
+  import ViewingTime from "#lib/components/ViewingTime.svelte";
   import { LOCALES, errorTextOr, locale, t, type Locale, tn } from "#lib/i18n/index.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
   import { MAX_PROFILES, activeProfile, isKids, session, switchProfile } from "#lib/session.svelte.ts";
@@ -18,7 +19,7 @@
   import { mayDeleteProfile, mayEditProfile } from "#lib/household.ts";
   import { page } from "$app/state";
   import { afterNavigate, goto } from "$app/navigation";
-  import { isAndroid } from "#lib/platform.ts";
+  import { isAndroid, nuvioHere } from "#lib/platform.ts";
   import { layout, touchPlayer } from "#lib/layout.svelte.ts";
   import { applyNow, checkNow, refreshUpdates, updates } from "#lib/updater.svelte.ts";
   import { calm, saveUi, ui, type PosterSize, type UiPrefs } from "#lib/ui.svelte.ts";
@@ -50,7 +51,7 @@
   let hidden = $state<string[]>([]);
   let catalogs = $state<CatalogRef[]>([]);
   let note = $state<string | null>(null);
-  let backupBusy = $state(false);
+  let backupBusy = $state<"export" | "restore" | null>(null);
   let access = $state<AddonsAccess | null>(null);
   // Signed in to an account (SyncSection keeps it current): only then is there a family lock
   // to speak of (R-ADD-4).
@@ -91,6 +92,7 @@
         ["legendas", "settings.subtitles"],
         // Trakt and SIMKL: only when this build can reach one and the profile may connect (R-TRK-6).
         ...(servicesShown ? ([["servicos", "services.title"]] as Section[]) : none),
+        ["tempo", "settings.viewing"],
       ],
     },
     {
@@ -279,8 +281,9 @@
     noteTimer = setTimeout(() => (note = null), 3000);
   }
 
-  // AniSkip's times for anime ("Skip intro"): a key of its own, read by the core (tutio_core::keys
-  // ANISKIP), on unless set to "0". A switch that didn't save flips back and says so.
+  // The community's times ("Skip intro"): AniSkip's for anime and, but for the browser, IntroDB's
+  // for films and series. A key of its own, read by the core (tutio_core::keys ANISKIP), on unless
+  // set to "0". A switch that didn't save flips back and says so.
   const ANISKIP_KEY = "skip.aniskip";
   let aniskip = $state(true);
   async function setAniskip(e: Event) {
@@ -391,36 +394,36 @@
     editing = p ? p.id : 0;
   }
 
+  // What an export or a restore did, a folder's path or what stayed out: it stays on screen,
+  // longer to read than a passing note.
+  let backupSaid = $state<string | null>(null);
+
   async function exportBackup() {
-    backupBusy = true;
+    backupBusy = "export";
+    backupSaid = null;
     try {
-      flash(t("settings.backupSaved", { path: await api.exportBackup() }));
+      backupSaid = t("settings.backupSaved", { path: await api.exportBackup() });
     } catch (e) {
-      flash(t("settings.backupFailed", { error: errorTextOr(e, "err.unexpected") }));
+      backupSaid = t("settings.backupFailed", { error: errorTextOr(e, "err.unexpected") });
     } finally {
-      backupBusy = false;
+      backupBusy = null;
     }
   }
-
-  // What a restore left out: it names add-ons to install by hand, so it stays on screen.
-  let leftOut = $state<string | null>(null);
 
   async function importBackup(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
-    backupBusy = true;
-    leftOut = null;
+    backupBusy = "restore";
+    backupSaid = null;
     try {
-      const { text, complete } = await restoreBackup(file);
-      if (complete) flash(text);
-      else leftOut = text;
+      backupSaid = await restoreBackup(file);
       loadSaved();
     } catch (err) {
-      flash(errorTextOr(err, "err.unexpected"));
+      backupSaid = errorTextOr(err, "err.unexpected");
     } finally {
-      backupBusy = false;
+      backupBusy = null;
     }
   }
 
@@ -511,7 +514,7 @@
     {#if access && !kids && (access.isMain || session.profiles.length > 1)}
       <div class="family">
         <h3>{t("settings.familyAddons")}</h3>
-        <p class="muted small">{t("settings.familyAddonsText", { main: access.mainName })}</p>
+        <p class="muted small">{t("settings.familyAddonsText")}</p>
         <!-- The lock is the account's, switched on its web page (R-ADD-4); the app shows and
              enforces it. -->
         {#if access.locked}
@@ -645,6 +648,8 @@
   </section>
 
   <ConnectedServices bind:shown={servicesShown} />
+
+  <ViewingTime {signedIn} say={flash} />
 
   <header class="group">
     <h2>{t("settings.groupDevice")}</h2>
@@ -780,7 +785,7 @@
       <label class="switch">
         <input type="checkbox" checked={aniskip} onchange={setAniskip} aria-label={t("player.skipAniSkip")} />
         <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("player.skipAniSkipHint")}</span>
+        <span class="hint">{t(inWeb ? "player.skipAniSkipWebHint" : "player.skipAniSkipHint")}</span>
       </label>
 
       {#if discordOffered && !kids}
@@ -821,6 +826,9 @@
         <span class="hint">{t("settings.reduceMotionHint")}</span>
       </label>
     </div>
+    {#if !kids}
+      <div class="after">{@render lookSwitch("hideSeen", "settings.hideSeen", "settings.hideSeenHint")}</div>
+    {/if}
     {#if !kids && canLocalize()}
       <div class="after">{@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}</div>
     {/if}
@@ -895,20 +903,20 @@
       <p>{t("settings.dataText")}</p>
     </header>
     <div class="row wrap">
-      <a class="btn primary" href="/import"><Icon name="plus" size={18} />{t("settings.importButton")}</a>
-      <button class="btn" onclick={exportBackup} disabled={backupBusy}>{t("settings.exportBackup")}</button>
-      <label class="btn file" class:disabled={backupBusy}>
-        {t("settings.restoreBackup")}
+      <a class="btn primary" href="/import"><Icon name="plus" size={18} />{t(nuvioHere ? "settings.importButton" : "onboarding.importStremio")}</a>
+      <button class="btn" onclick={exportBackup} disabled={!!backupBusy}>{t("settings.exportBackup")}</button>
+      <label class="btn file" class:disabled={!!backupBusy}>
+        {backupBusy === "restore" ? t("settings.restoring") : t("settings.restoreBackup")}
         <input
           type="file"
           accept="application/json,.json"
           onclick={() => api.holdUpdates(AWAY_MS)}
           onchange={importBackup}
-          disabled={backupBusy}
+          disabled={!!backupBusy}
         />
       </label>
     </div>
-    <div role="status">{#if leftOut}<p class="small">{leftOut}</p>{/if}</div>
+    <div role="status">{#if backupSaid}<p class="small said">{backupSaid}</p>{/if}</div>
     <div class="maint">
       <div>
         <b>{t("settings.clearCache")}</b>
@@ -1487,6 +1495,10 @@
   }
   .small {
     font-size: 12.5px;
+  }
+  /* A folder's path is one long word. */
+  .said {
+    overflow-wrap: anywhere;
   }
   @media (max-width: 760px) {
     .grid {

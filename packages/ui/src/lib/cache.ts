@@ -10,6 +10,20 @@ export const cacheRevision = () => revision;
 export const viewRevision = () => views;
 const entries = new Map<string, { until: number; value: Promise<unknown> }>();
 
+/** A kids profile's lists lack the titles whose rating didn't come in time (R-PROF-10): kept just
+ * long enough for the hero and the rows of one catalog to share the answer. Asking again is
+ * cheap, the backend keeps the add-on's list and the ratings it has. */
+const KIDS_LIST_MS = 45_000;
+let kidsLists = false;
+
+/** Whose lists they are: said at every change of viewer. */
+export function listsForKids(kids: boolean) {
+  kidsLists = kids;
+}
+
+/** How long a list of titles is kept: `ms`, or a moment for a kids profile. */
+export const listMs = (ms: number) => (kidsLists ? Math.min(ms, KIDS_LIST_MS) : ms);
+
 export function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
   const now = Date.now();
   const hit = entries.get(key);

@@ -166,6 +166,8 @@ impl Store {
             }
         }
 
+        self.pack_viewing(&held_back)?;
+
         let mut stmt = self.conn.prepare(
             "SELECT profile_id, meta_id, meta_type, name, poster, added_at, updated_at
              FROM library WHERE dirty = 1",

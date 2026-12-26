@@ -170,6 +170,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::browse::streams,
             commands::calendar::calendar,
             commands::sources::auto_sources,
+            commands::sources::addons_answer,
             commands::sources::prefetch_sources,
             commands::sources::source_report,
             commands::sources::source_stats_clear,
@@ -180,6 +181,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::localize::trailers,
             commands::people::title_cast,
             commands::people::person,
+            commands::saga::saga,
             commands::for_you::for_you,
             commands::for_you::taste_starters,
             commands::for_you::taste_marks,
@@ -195,6 +197,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::library::progress_remove,
             commands::library::watched_for,
             commands::library::watched_set,
+            commands::library::seen_titles,
             commands::settings::setting_get,
             commands::settings::setting_set,
             commands::settings::player_prefs_get,
@@ -234,6 +237,10 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::trackers::tracker_disconnect,
             commands::library::progress_get,
             commands::library::progress_save,
+            commands::library::viewing_add,
+            commands::library::viewing_status,
+            commands::library::viewing_set,
+            commands::library::viewing_erase,
             commands::library::library_list,
             commands::library::library_add,
             commands::library::library_remove,
@@ -479,12 +486,15 @@ fn spawn_trackers_loop(app: AppHandle, in_foreground: fn(&AppHandle) -> BoxFutur
                 if !import {
                     continue;
                 }
-                if let Err(e) = state
+                match state
                     .trackers
                     .import(&state.store, profile, service, false)
                     .await
                 {
-                    tracing::debug!(service = service.as_str(), error = %e, "import failed");
+                    Ok(brought) => commands::trackers::imported(&app, profile, &brought),
+                    Err(e) => {
+                        tracing::debug!(service = service.as_str(), error = %e, "import failed")
+                    }
                 }
             }
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;

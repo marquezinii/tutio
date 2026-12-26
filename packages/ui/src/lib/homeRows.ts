@@ -37,11 +37,17 @@ export function buildRows(
   const out: HomeRow[] = [];
   const find = (type: string, id: string) => discover.find((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
   const visible = (type: string, id: string) => board.some((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
-  // A row of one of Cinemeta's lists, when Explore can browse it (and it has that genre or year).
+  // A row of one of Cinemeta's lists, when Explore can browse it (and it has that genre).
   const add = (c: DiscoverCatalog | undefined, title: string, { genre, note = "", ranked = false, from = 0 }: Pick<HomeRow, "genre" | "note" | "ranked" | "from"> = {}) => {
     if (!c || (genre && !c.genres.includes(genre))) return;
     const key = `${c.type}|${c.id}|${genre ?? ""}${ranked ? "|top10" : ""}`;
     out.push({ key, catalog: c, genre, title, note, more: exploreLink(c, genre), ranked, from });
+  };
+  // "New" is the newest year the list offers: early in January it may still end in the last one.
+  const addNew = (type: string, title: "home.newMovies" | "home.newSeries") => {
+    const c = find(type, "year");
+    const newest = c?.genres.filter((g) => /^\d{4}$/.test(g) && g <= year).sort().at(-1);
+    if (newest) add(c, t(title, { year: newest }), { genre: newest });
   };
   // With the Top 10 on, the popular row goes on from number 11 instead of repeating it.
   const after = show.showTop10 ? 10 : 0;
@@ -56,10 +62,10 @@ export function buildRows(
     if (cinemetaDone) continue;
     cinemetaDone = true;
     // Like the streaming services: a ranked "Top 10" after the first row of each kind.
-    if (show.showReleases) add(find("movie", "year"), t("home.newMovies", { year }), { genre: year });
+    if (show.showReleases) addNew("movie", "home.newMovies");
     if (show.showTop10 && visible("movie", "top")) add(find("movie", "top"), t("home.top10Movies"), { ranked: true });
     if (visible("movie", "top")) add(find("movie", "top"), t("home.popularMovies"), { from: after });
-    if (show.showReleases) add(find("series", "year"), t("home.newSeries", { year }), { genre: year });
+    if (show.showReleases) addNew("series", "home.newSeries");
     if (show.showTop10 && visible("series", "top")) add(find("series", "top"), t("home.top10Series"), { ranked: true });
     if (visible("series", "top")) add(find("series", "top"), t("home.popularSeries"), { from: after });
     if (visible("movie", "imdbRating")) add(find("movie", "imdbRating"), t("home.topMovies"));

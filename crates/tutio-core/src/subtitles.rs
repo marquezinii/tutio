@@ -47,16 +47,35 @@ pub fn default_langs(language: &str) -> &'static str {
 }
 
 /// Subtitle languages to try, the profile's last pick first. `sub_langs`: the list set in
-/// Settings, if any; otherwise the app language's [`default_langs`].
+/// Settings, if any; otherwise the app language's [`default_langs`]. A pick in the list's own first
+/// language that names no country ("por", as files tag Brazilian and European Portuguese alike)
+/// changes nothing: the list has that language first already, the person's own country's before.
 pub fn sub_langs_for(sub_langs: Option<&str>, choice: &SubsChoice, language: &str) -> String {
     let base = sub_langs
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_langs(language));
     match choice {
-        SubsChoice::On(l) if !l.is_empty() => format!("{l},{base}"),
+        SubsChoice::On(l) if !l.is_empty() && !(names_no_country(l) && leads(l, base)) => {
+            format!("{l},{base}")
+        }
         _ => base.to_owned(),
     }
+}
+
+/// Whether the list `langs` starts in the language of `code`.
+fn leads(code: &str, langs: &str) -> bool {
+    langs
+        .split(',')
+        .next()
+        .is_some_and(|l| base_lang(l) == base_lang(code))
+}
+
+/// Whether a code says the language and not whose: neither "pt-BR" nor "pob" (Brazilian
+/// Portuguese), "spl" (Latin American Spanish) and the like.
+fn names_no_country(code: &str) -> bool {
+    let code = code.trim().to_lowercase();
+    !code.contains(['-', '_']) && !matches!(code.as_str(), "pob" | "pb" | "spl" | "spn")
 }
 
 /// Whether a title starts with subtitles off. The profile's own last choice wins over the
@@ -195,22 +214,27 @@ pub struct AddonSubtitle {
 
 /// The subtitle add-ons' answers (each add-on's name and its list, in the person's add-on
 /// order) as the player menu gets them: web addresses only (any other scheme could make the
-/// player open local files), each address once, the person's languages first in their order,
-/// at most [`ADDON_SUBTITLES_PER_LANG`] per language and [`MAX_ADDON_SUBTITLES`] in all.
+/// player open local files), each address once, the person's languages first in their order
+/// (whatever code says them: `spl` right after the `es` and `spa` of the list), at most
+/// [`ADDON_SUBTITLES_PER_LANG`] per language and [`MAX_ADDON_SUBTITLES`] in all.
 pub fn rank_addon_subtitles(
     answers: Vec<(String, Vec<Subtitle>)>,
     wanted: &[String],
 ) -> Vec<AddonSubtitle> {
     let mut seen = std::collections::HashSet::new();
-    let mut subs: Vec<(usize, AddonSubtitle)> = answers
+    // Where the list first names the language, then where it has this very code (or not at all).
+    let rank = |code: &str| {
+        let (code, lang) = (code.to_lowercase(), base_lang(code));
+        let language = wanted.iter().position(|w| base_lang(w) == lang);
+        let exact = wanted.iter().position(|w| *w == code);
+        (language.unwrap_or(usize::MAX), exact.unwrap_or(usize::MAX))
+    };
+    let mut subs: Vec<((usize, usize), AddonSubtitle)> = answers
         .into_iter()
         .flat_map(|(name, list)| list.into_iter().map(move |s| (name.clone(), s)))
         .filter(|(_, s)| is_web_url(&s.url) && seen.insert(s.url.clone()))
         .map(|(addon_name, subtitle)| {
-            let rank = wanted
-                .iter()
-                .position(|w| *w == subtitle.lang.to_lowercase())
-                .unwrap_or(usize::MAX);
+            let rank = rank(&subtitle.lang);
             let sub = AddonSubtitle {
                 addon_name,
                 subtitle,
@@ -235,12 +259,16 @@ pub fn rank_addon_subtitles(
 /// dub the file name gives away ([`dubbed_hint`]), else English (untagged audio is usually the
 /// original).
 pub fn audio_lang(reported: Option<&str>, file_name: Option<&str>, language: &str) -> String {
-    reported
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !matches!(*l, "und" | "unknown"))
-        .map(base_lang)
+    said_lang(reported)
         .or_else(|| dubbed_hint(file_name, language))
         .unwrap_or_else(|| "en".into())
+}
+
+/// The language a track says it is in, as [`base_lang`], if it does.
+fn said_lang(code: Option<&str>) -> Option<String> {
+    code.map(str::trim)
+        .filter(|l| !l.is_empty() && !matches!(*l, "und" | "unknown"))
+        .map(base_lang)
 }
 
 /// Whether the person wants subtitles on as a title starts: their last choice, else the
@@ -253,11 +281,19 @@ pub fn wants_subs(choice: &SubsChoice, subs_off: bool) -> bool {
     }
 }
 
+/// Whether the subtitle on, which the player chose by itself, gives its place to one in the
+/// person's own language: when it says it is in another one (the file's English, on because the
+/// list of languages ends there). One that doesn't say its language (`on`) may be theirs, and
+/// stays. Someone who prefers English and picked it in the menu has it first in `wanted`.
+pub fn gives_way(on: Option<&str>, wanted: &[String]) -> bool {
+    matches!((said_lang(on), wanted.first()), (Some(on), Some(own)) if on != base_lang(own))
+}
+
 /// Marks which add-on subtitles go on once they arrive. Only when `may_select` (the person
-/// wants subtitles, didn't pick a track meanwhile and none is on), and only in the person's
-/// own language (the first of `wanted`: English, the list's fallback, on a Portuguese dub would
-/// be noise) and not the language already spoken (`audio`, from [`audio_lang`]). Any of those
-/// may be marked: the first that downloads goes on.
+/// wants subtitles, didn't pick a track meanwhile and none is on, or only one that
+/// [`gives_way`]), and only in the person's own language (the first of `wanted`: English, the
+/// list's fallback, on a Portuguese dub would be noise) and not the language already spoken
+/// (`audio`, from [`audio_lang`]). Any of those may be marked: the first that downloads goes on.
 pub fn switch_one_on(subs: &mut [AddonSubtitle], wanted: &[String], may_select: bool, audio: &str) {
     let top = wanted.first().map(|w| base_lang(w));
     for s in subs {
@@ -361,6 +397,25 @@ mod tests {
         );
     }
 
+    /// Files tag Brazilian and European Portuguese alike, "por": picking that track says
+    /// Portuguese, not whose. An add-on's "por" is Portugal's, and must not pass "pob".
+    #[test]
+    fn a_pick_that_names_no_country_keeps_the_persons_own_first() {
+        let on = |l: &str| SubsChoice::On(l.into());
+        let brazil = default_langs("pt-BR");
+        for code in ["por", "pt", "PT"] {
+            assert_eq!(sub_langs_for(None, &on(code), "pt-BR"), brazil, "{code}");
+        }
+        let portugal = Some("pt-PT,pt,por");
+        assert_eq!(sub_langs_for(portugal, &on("por"), "pt-BR"), "pt-PT,pt,por");
+        // A code that names one still comes first.
+        for code in ["pob", "pt-PT", "pt_BR"] {
+            let first = format!("{code},pt-PT,pt,por");
+            assert_eq!(sub_langs_for(portugal, &on(code), "pt-BR"), first);
+        }
+        assert_eq!(sub_langs_for(None, &on("spl"), "es"), "spl,es,spa,en,eng");
+    }
+
     #[test]
     fn the_choice_is_saved_and_read_back() {
         for lang in [None, Some("pt-BR"), Some("")] {
@@ -444,7 +499,7 @@ mod tests {
                 ("First", "https://a/pob"),
                 ("Second", "https://b/pob"),
                 ("First", "https://a/plain-en"),
-                // Not one of the person's codes ("eng" isn't in the list): last, three at most.
+                // The same language under another code: right after it, three at most.
                 ("First", "https://a/en0"),
                 ("First", "https://a/en1"),
                 ("First", "https://a/en2"),
@@ -457,6 +512,32 @@ mod tests {
             rank_addon_subtitles(vec![("X".into(), many)], &wanted).len(),
             MAX_ADDON_SUBTITLES
         );
+    }
+
+    /// Add-ons and files name a language in several ways: whichever this one uses, it comes with
+    /// the person's, before their next language and never cut.
+    #[test]
+    fn a_language_under_another_code_is_still_the_persons() {
+        let first = |wanted: &str, own: &str| {
+            let list: Vec<Subtitle> = (0..MAX_ADDON_SUBTITLES)
+                .map(|i| sub(&format!("l{i}"), &format!("https://x/{i}")))
+                .chain([sub("eng", "https://x/en"), sub(own, "https://x/own")])
+                .collect();
+            let ranked = rank_addon_subtitles(vec![("X".into(), list)], &wanted_langs(wanted));
+            assert_eq!(ranked.len(), MAX_ADDON_SUBTITLES);
+            ranked[0].subtitle.lang.clone()
+        };
+        // Latin American Spanish.
+        assert_eq!(first(default_langs("es"), "spl"), "spl");
+        // French picked on Android, whose player names languages in two letters.
+        let french = sub_langs_for(None, &SubsChoice::On("fr".into()), "pt-BR");
+        assert_eq!(first(&french, "fre"), "fre");
+        // English picked there: it is also at the end of the app's own list, under its other code.
+        let english = wanted_langs(&sub_langs_for(None, &SubsChoice::On("en".into()), "pt-BR"));
+        let list = ["pob", "por", "eng"].map(|l| sub(l, &format!("https://x/{l}")));
+        let ranked = rank_addon_subtitles(vec![("X".into(), list.to_vec())], &english);
+        let langs: Vec<&str> = ranked.iter().map(|s| s.subtitle.lang.as_str()).collect();
+        assert_eq!(langs, ["eng", "pob", "por"]);
     }
 
     #[test]
@@ -480,6 +561,26 @@ mod tests {
         assert_eq!(on(&subs), [false, false]);
         switch_one_on(&mut subs, &wanted, false, "en");
         assert_eq!(on(&subs), [false, false]);
+    }
+
+    #[test]
+    fn the_files_fallback_gives_way_to_the_persons_own_language() {
+        let wanted = wanted_langs(default_langs("pt-BR"));
+        // An anime with English subtitles inside: Portuguese ones from an add-on take over.
+        assert!(gives_way(Some("eng"), &wanted));
+        assert!(gives_way(Some("jpn"), &wanted));
+        // Already in the person's language, whichever code says so.
+        assert!(!gives_way(Some("por"), &wanted));
+        assert!(!gives_way(Some("pt-PT"), &wanted));
+        // One that doesn't say its language may be the person's.
+        for unsaid in [None, Some(""), Some("und"), Some(" unknown ")] {
+            assert!(!gives_way(unsaid, &wanted), "{unsaid:?}");
+        }
+        // English picked in the last title comes first in this one.
+        let picked = SubsChoice::On("eng".into());
+        let wanted = wanted_langs(&sub_langs_for(None, &picked, "pt-BR"));
+        assert!(!gives_way(Some("en"), &wanted));
+        assert!(!gives_way(Some("eng"), &[]));
     }
 
     #[test]

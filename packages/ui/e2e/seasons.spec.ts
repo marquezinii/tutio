@@ -146,10 +146,14 @@ test("a list too long for its box ends in the middle of a season", async ({ page
   await openTitle(page, "Long Show");
   await picker(page, "Season 1").click();
   await expect(choice(page, /^Season 1,/)).toBeFocused();
-  const box = (await choices(page).boundingBox())!;
-  const rows = await choices(page).getByRole("menuitemradio").evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, bottom: r.bottom })));
-  const cut = rows.find((r) => r.top < box.y + box.height && r.bottom > box.y + box.height)!;
-  expect((box.y + box.height - cut.top) / (cut.bottom - cut.top)).toBeCloseTo(0.5, 1);
+  // The box and its rows in one go: it grows a little as it opens.
+  const shown = await choices(page).evaluate((box) => {
+    const end = box.getBoundingClientRect().bottom;
+    const rows = [...box.querySelectorAll("[role=menuitemradio]")].map((e) => e.getBoundingClientRect());
+    const cut = rows.find((r) => r.top < end && r.bottom > end)!;
+    return (end - cut.top) / cut.height;
+  });
+  expect(shown).toBeCloseTo(0.5, 1);
 });
 
 test("the box opens upwards when the window ends right below its button", async ({ page }) => {

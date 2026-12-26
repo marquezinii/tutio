@@ -69,7 +69,7 @@ export const HELP = {
         h: "Conta e sincronização",
         body: `
 <p>A conta é opcional e grátis. Crie em Ajustes › <b>Conta e sincronização</b>. Em cada aparelho, instale o Tutio e entre na mesma conta: perfis, add-ons, biblioteca e o ponto de cada vídeo chegam sozinhos, e um episódio pausado no PC continua no celular no segundo exato.</p>
-<p>Viajam com a conta só os perfis (com o PIN de cada um, guardado só como hash, e se é infantil), o idioma, o áudio e as legendas que cada um escolheu, a biblioteca, as listas, o progresso, as marcas de visto, os endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada. As fontes dos vídeos, a qualidade, o som, a aparência e o histórico das fontes ficam no aparelho.</p>
+<p>Viajam com a conta só os perfis (com o PIN de cada um, guardado só como hash, e se é infantil), o idioma, o áudio e as legendas que cada um escolheu, a biblioteca, as listas, o progresso, as marcas de visto, o tempo assistido, os endereços dos add-ons, qual é o perfil principal e se a trava dos add-ons está ligada. As fontes dos vídeos, a qualidade, o som, a aparência e o histórico das fontes ficam no aparelho.</p>
 <ul>
 <li><b>Esqueceu a senha?</b> Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.</li>
 <li><b>Sair da conta</b> tira deste aparelho o que é da conta; a conta continua guardando tudo.</li>
@@ -184,7 +184,7 @@ export const HELP = {
         h: "Account and sync",
         body: `
 <p>The account is optional and free. Create one in Settings › <b>Account and sync</b>. On each device, install Tutio and sign in to the same account: profiles, add-ons, library and the spot in every video arrive on their own, and an episode paused on the PC picks up on the phone at the exact second.</p>
-<p>Only profiles (with each one's PIN, kept only as a hash, and whether it's a kids profile), the language, audio and subtitles each one chose, the library, lists, progress, seen marks, add-on addresses, which profile is the main one and whether the add-on lock is on travel with the account. Video sources, quality, sound, appearance and the source history stay on the device.</p>
+<p>Only profiles (with each one's PIN, kept only as a hash, and whether it's a kids profile), the language, audio and subtitles each one chose, the library, lists, progress, seen marks, time watched, add-on addresses, which profile is the main one and whether the add-on lock is on travel with the account. Video sources, quality, sound, appearance and the source history stay on the device.</p>
 <ul>
 <li><b>Forgot your password?</b> On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.</li>
 <li><b>Signing out</b> removes the account's data from this device; the account keeps all of it.</li>

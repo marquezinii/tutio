@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pickFeatured, wideTitles } from "./featured";
 import type { CatalogRef, MetaPreview } from "./types";
 
@@ -55,5 +55,74 @@ describe("hero titles", () => {
   it("a_newer_load_drops_the_answer", async () => {
     const { board, load } = catalogs([wide]);
     expect(await pickFeatured(board, load, () => true)).toBeUndefined();
+  });
+});
+
+describe("a row that takes its time", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A board whose row `i` answers `lists[i][1]` after `lists[i][0]` ms (null: never). */
+  function slow(lists: [number | null, MetaPreview[]][]) {
+    const load = vi.fn(
+      (c: CatalogRef) =>
+        new Promise<MetaPreview[]>((done) => {
+          const [ms, list] = lists[Number(c.id.slice(1))];
+          if (ms !== null) setTimeout(() => done(list), ms);
+        }),
+    );
+    return { board: lists.map((_, i) => row(`r${i}`)), load };
+  }
+  const other = [title("o1", "https://img/o1")];
+  const firstOf = (picked: Promise<MetaPreview[] | undefined>) => {
+    const seen = { value: undefined as string | undefined, done: false };
+    void picked.then((l) => Object.assign(seen, { value: l?.[0]?.id, done: true }));
+    return seen;
+  };
+
+  // Add-ons asleep on free hosting: each used to cost its whole 8 s before the next was asked.
+  it("rows_that_hang_do_not_hold_the_hero_back", async () => {
+    const { board, load } = slow([[null, []], [null, []], [null, []], [200, wide]]);
+    const hero = firstOf(pickFeatured(board, load, () => false));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(hero).toEqual({ value: "w1", done: true });
+  });
+
+  it("a_healthy_first_row_is_the_only_one_asked", async () => {
+    const { board, load } = slow([[900, wide], [10, other]]);
+    const hero = firstOf(pickFeatured(board, load, () => false));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(hero.value).toBe("w1");
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_late_row_still_wins_when_it_answers_first", async () => {
+    const { board, load } = slow([[2000, wide], [3000, other]]);
+    const hero = firstOf(pickFeatured(board, load, () => false));
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(hero.value).toBe("w1");
+  });
+
+  it("nothing_to_feature_waits_for_the_late_rows", async () => {
+    const { board, load } = slow([[4000, wide], [10, narrow]]);
+    const hero = firstOf(pickFeatured(board, load, () => false));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(hero.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(hero.value).toBe("w1");
+  });
+
+  it("a_newer_load_stops_asking", async () => {
+    const { board, load } = slow([[null, []], [10, wide]]);
+    let stale = false;
+    const hero = firstOf(pickFeatured(board, load, () => stale));
+    stale = true;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(hero).toEqual({ value: undefined, done: true });
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });

@@ -333,10 +333,12 @@ fn order(
                 .collect(),
         ),
         Strategy::V2RankOnly | Strategy::V2 => pick(
-            autopick::rank(found, history, &prefs_v2(s))
-                .into_iter()
-                .map(|c| (c.addon_url, c.stream))
-                .collect(),
+            autopick::rank_left(found, history, &prefs_v2(s), |st| {
+                tried.contains(&source_key(st))
+            })
+            .into_iter()
+            .map(|c| (c.addon_url, c.stream))
+            .collect(),
         ),
     }
 }

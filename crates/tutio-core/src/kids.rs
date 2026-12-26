@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 pub const FALLBACK_COUNTRY: &str = "US";
 
 /// Ratings suitable for children, per country (ISO 3166-1), for movies and TV together. Kept
-/// strict: 10 in Brazil, PG in the US. A rating not listed here hides the title.
+/// strict: 10 in Brazil, PG in the US. A rating not listed here hides the title. Spain's `Ai`,
+/// `7i` and `ERI` are its "specially recommended for children", Portugal's `Públicos` is for
+/// the youngest.
 const FOR_CHILDREN: &[(&str, &[&str])] = &[
     ("BR", &["L", "10"]),
     (
@@ -24,11 +26,16 @@ const FOR_CHILDREN: &[(&str, &[&str])] = &[
     ("GB", &["U", "PG"]),
     ("DE", &["0", "6"]),
     ("FR", &["U", "TP"]),
-    ("ES", &["A", "APTA", "TP", "7"]),
-    ("PT", &["M/3", "M/4", "M/6", "T"]),
+    ("ES", &["A", "Ai", "APTA", "ERI", "TP", "7", "7i"]),
+    ("PT", &["Públicos", "M/3", "M/4", "M/6", "T"]),
 ];
 
-/// The ratings TMDB knows for one title, by country (empty ratings left out).
+/// Whether TMDB says something with `rating`: `NR` is its "no rating information".
+fn is_rating(rating: &str) -> bool {
+    !rating.is_empty() && !rating.eq_ignore_ascii_case("NR")
+}
+
+/// The ratings TMDB knows for one title, by country (those that say nothing left out).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ratings(pub BTreeMap<String, Vec<String>>);
 
@@ -37,7 +44,7 @@ impl Ratings {
         let (Some(country), Some(rating)) = (country, rating.map(str::trim)) else {
             return;
         };
-        if country.is_empty() || rating.is_empty() {
+        if country.is_empty() || !is_rating(rating) {
             return;
         }
         let list = self.0.entry(country.to_ascii_uppercase()).or_default();
@@ -90,16 +97,14 @@ pub fn country_for(locale: &str) -> String {
 /// decides; with neither, hidden.
 pub fn for_children(ratings: &Ratings, country: &str) -> bool {
     let verdict = |c: &str| {
-        let given = ratings.0.get(c).filter(|l| !l.is_empty())?;
+        // Ratings kept from before `NR` was left out still have it.
+        let mut given = ratings.0.get(c)?.iter().filter(|r| is_rating(r)).peekable();
+        given.peek()?;
         let allowed = FOR_CHILDREN
             .iter()
             .find(|(k, _)| *k == c)
             .map_or(&[][..], |(_, list)| *list);
-        Some(
-            given
-                .iter()
-                .all(|r| allowed.iter().any(|a| a.eq_ignore_ascii_case(r))),
-        )
+        Some(given.all(|r| allowed.iter().any(|a| a.eq_ignore_ascii_case(r))))
     };
     match (verdict(country), verdict(FALLBACK_COUNTRY)) {
         (Some(here), Some(us)) => here && us,
@@ -189,6 +194,47 @@ mod tests {
     fn the_strictest_rating_of_the_country_wins() {
         assert!(!for_children(&ratings(&[("BR", "L"), ("BR", "14")]), "BR"));
         assert!(for_children(&ratings(&[("BR", "L"), ("BR", "10")]), "BR"));
+    }
+
+    /// The certifications TMDB lists for Spain and Portugal, the "specially recommended for
+    /// children" ones included: Toy Story is `Ai` and `A` in Spain, Encanto `7i`.
+    #[test]
+    fn ratings_recommended_for_children_are_for_children() {
+        let toy_story = ratings(&[("ES", "Ai"), ("ES", "A"), ("US", "G")]);
+        assert!(for_children(&toy_story, "ES"));
+        assert!(for_children(&ratings(&[("ES", "7i"), ("US", "PG")]), "ES"));
+        assert!(for_children(&ratings(&[("ES", "ERI")]), "ES"));
+        assert!(for_children(&ratings(&[("PT", "Públicos")]), "PT"));
+        // The US still has its say.
+        assert!(!for_children(
+            &ratings(&[("ES", "7i"), ("US", "PG-13")]),
+            "ES"
+        ));
+        assert!(!for_children(&ratings(&[("ES", "Ai"), ("ES", "12")]), "ES"));
+    }
+
+    /// `NR` is TMDB's "no rating information": a country that says only that didn't rate the
+    /// title. Ratings kept before this was known still have it.
+    #[test]
+    fn not_rated_is_no_rating() {
+        let kept = |pairs: &[(&str, &str)]| {
+            let mut r = Ratings::default();
+            for (c, v) in pairs {
+                r.0.entry((*c).into()).or_default().push((*v).into());
+            }
+            r
+        };
+        assert!(for_children(&kept(&[("BR", "L"), ("US", "NR")]), "BR"));
+        assert!(for_children(&kept(&[("US", "nr"), ("US", "G")]), "US"));
+        // It never lets anything in by itself, nor hides behind a stricter one.
+        assert!(!for_children(&kept(&[("BR", "NR"), ("US", "NR")]), "BR"));
+        assert!(!for_children(&kept(&[("US", "NR")]), "US"));
+        assert!(!for_children(
+            &kept(&[("BR", "L"), ("US", "NR"), ("US", "R")]),
+            "BR"
+        ));
+        // Not kept at all from now on: such a title is asked about again in days, not a month.
+        assert_eq!(ratings(&[("US", "NR"), ("ES", " nr ")]), Ratings::default());
     }
 
     /// Unknown is hidden: nothing rated, or rated only where nobody decides.

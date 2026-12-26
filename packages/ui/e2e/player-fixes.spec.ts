@@ -5,6 +5,14 @@ import { EPISODES, FILMS, MOVIE, pause, playSeries, position, saved, series, sou
 
 const nextButton = (page: Page) => page.getByRole("button", { name: "Next episode", exact: true });
 const places = (core: Core) => saved(core).map((p) => [p.videoId, Math.round(p.positionSecs)]);
+/** What was saved since the next episode was last queued, if it is not still the one that waits: this
+ * episode saved again, still finished, is fine (the core keeps the date such a row already has, so
+ * the next one stays the title's latest). */
+const overTheNext = (core: Core, finished: number) => {
+  const rows = places(core);
+  const queued = rows.findLastIndex(([id, secs]) => id === "tt5000:1:2" && secs === 0);
+  return queued < 0 ? "never queued" : rows.slice(queued + 1).filter(([id, secs]) => id !== "tt5000:1:1" || Number(secs) < finished);
+};
 
 test.describe("the next episode", () => {
   test("one that isn't out yet is not offered, looked for or started", async ({ page, context }) => {
@@ -48,12 +56,22 @@ test.describe("the next episode", () => {
     await expect.poll(() => places(core).some(([id]) => id === "tt5000:1:2")).toBe(true);
     await page.close({ runBeforeUnload: true });
     await expect.poll(() => core.asked.some((a) => a.cmd === "sync_now")).toBe(true);
-    // Anything saved after it is this episode, still finished: the core keeps the date such a
-    // row already has, so the next one stays the title's latest.
-    const rows = places(core);
-    const queued = rows.findLastIndex(([id]) => id === "tt5000:1:2");
-    expect(rows[queued]).toEqual(["tt5000:1:2", 0]);
-    expect(rows.slice(queued + 1).filter(([id, secs]) => id !== "tt5000:1:1" || Number(secs) < 0.92 * 600)).toEqual([]);
+    expect(overTheNext(core, 0.92 * 600)).toEqual([]);
+  });
+
+  test("left paused in the credits, it isn't queued again over what another device watched since", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    await playSeries(page, core);
+    await seekTo(page, 560);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
+    await page.keyboard.press("k");
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+    await page.waitForTimeout(300);
+    const from = core.asked.length;
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect.poll(() => core.asked.slice(from).some((a) => a.cmd === "sync_background")).toBe(true);
+    await page.waitForTimeout(500);
+    expect(core.asked.slice(from).filter((a) => a.cmd === "progress_save")).toEqual([]);
   });
 
   test("gone back from the credits and into them again, it is queued again", async ({ page, context }) => {
@@ -85,7 +103,7 @@ test.describe("the next episode", () => {
     await expect(upNext(page)).toBeVisible();
     await upNext(page).getByRole("button", { name: "Cancel" }).click();
     await expect(page).toHaveURL(/\/detail\//);
-    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
+    await expect.poll(() => overTheNext(core, 0.92 * 80)).toEqual([]);
   });
 
   test("so does one picked from the episodes, at the place it was left", async ({ page, context }) => {
@@ -231,6 +249,25 @@ test.describe("where the film was left", () => {
     expect(core.asked.findLast((a) => a.cmd === "progress_save")!.args.profile).toBe("a");
   });
 
+  // Another device may have gone on from there meanwhile: the old place saved again, with a new
+  // date, would win over the later one on every device.
+  test("left where it was paused, the film's place isn't saved again", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(() => position(page)).toBeGreaterThan(2);
+    await page.keyboard.press("k");
+    await expect.poll(async () => Math.abs((await position(page)) - (saved(core).at(-1)?.positionSecs ?? 0))).toBeLessThan(0.5);
+    const from = core.asked.length;
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect.poll(() => core.asked.slice(from).some((a) => a.cmd === "sync_background")).toBe(true);
+    expect(core.asked.slice(from).filter((a) => a.cmd === "progress_save")).toEqual([]);
+  });
+
   // The browser ends the worker with the tab, whatever it was still asked.
   test("closing the tab does too", async ({ page, context }) => {
     const core = await webVersion(context, { "a.wav": {} });
@@ -271,6 +308,51 @@ test.describe("when a source fails", () => {
     await expect(pause(page)).toBeVisible();
     await expect.poll(() => position(page)).toBeGreaterThan(300);
     expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
+  });
+
+  // A Wi-Fi with nothing behind it (a login page, a dead line) still says that it is online.
+  test("connected to a network that leads nowhere, nothing is blamed either", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {}, "b.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    // Finding that out may take a few seconds: meanwhile it says what happened.
+    let tell = () => {};
+    core.answers.addons_answer = () => new Promise((r) => (tell = () => r(false)));
+    await drop(page);
+    await expect(page.getByRole("status").filter({ hasText: "stopped sending" })).toBeVisible();
+    core.answers.addons_answer = false;
+    tell();
+    await expect(page.getByRole("alert")).toContainText("nothing answers");
+    expect(blamed(core)).toEqual([]);
+    core.answers.addons_answer = true;
+    await expect(pause(page)).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
+    expect(blamed(core)).toEqual([]);
+  });
+
+  // "No add-on has a source" would send the person to change add-ons that are only asleep.
+  test("add-ons that didn't answer are asked again, not replaced", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {} });
+    core.answers.auto_sources = () => {
+      throw "sources_unanswered";
+    };
+    await watch(page);
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("didn't answer");
+    await expect(alert.getByRole("link", { name: "Get the app" })).toHaveCount(0);
+    core.answers.auto_sources = () => [source("a.wav")];
+    await alert.getByRole("button", { name: "Try again" }).click();
+    await expect(pause(page)).toBeVisible();
+  });
+
+  test("the engine's own words stay out of the screen", async ({ page, context }) => {
+    await webVersion(context, { "a.wav": { body: "not a film" } });
+    await watch(page);
+    await expect(page.getByRole("alert")).toContainText("This source can't be played.");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   // What just failed changes the order of the rest, and more add-ons have answered by then: the
@@ -400,9 +482,199 @@ test("in picture-in-picture the tab keeps its controls", async ({ page, context 
   await expect(page).toHaveURL(/\/detail\//);
 });
 
+test.describe("when the credits are known", () => {
+  // Ten minutes: nothing here ends by itself.
+  const LONG = { "tt5000:1:1": { secs: 600 }, "tt5000:1:2": { secs: 600 }, "a.wav": { secs: 600 } };
+  const CREDITS = [{ kind: "credits", start: 400, end: 600, sure: false }];
+  const WITH_SCENE = [
+    { kind: "credits", start: 400, end: 500, sure: false },
+    { kind: "scene", start: 500, end: 560, sure: false },
+    { kind: "credits", start: 560, end: 600, sure: false },
+  ];
+  const seekTo = (page: Page, secs: number) => page.evaluate((s) => (document.querySelector("video")!.currentTime = s), secs);
+  /** The card over the credits: a region, not the dialog that counts down at the end. */
+  const card = (page: Page) => page.getByRole("region", { name: "Next episode" });
+  async function credits(page: Page, context: Parameters<typeof webVersion>[0], segments: unknown[], films: Parameters<typeof webVersion>[1] = LONG) {
+    const core = await webVersion(context, films);
+    core.answers.skip_segments = segments;
+    await playSeries(page, core);
+    await expect.poll(() => core.asked.some((a) => a.cmd === "skip_segments")).toBe(true);
+    await expect(card(page)).toHaveCount(0);
+    await seekTo(page, 410);
+    await expect(card(page)).toBeVisible();
+    return core;
+  }
+
+  test("the next episode is offered as they start, and waits for an answer", async ({ page, context }) => {
+    const core = await credits(page, context, CREDITS);
+    await expect(card(page)).toContainText("S1 E2");
+    await expect(card(page)).not.toContainText(/\d+ s\b/);
+    await expect(upNext(page)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Skip credits" })).toHaveCount(0);
+    // Longer than the countdown at the end of an episode.
+    await page.waitForTimeout(12_000);
+    await expect(card(page)).toBeVisible();
+    expect(core.asked.some((a) => a.cmd === "auto_sources" && a.args.id === "tt5000:1:2")).toBe(false);
+  });
+
+  test("a picture that doesn't load leaves no hole in the card", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    core.answers.skip_segments = CREDITS;
+    const show = series();
+    await playSeries(page, core, { ...show, videos: show.videos.map((v) => ({ ...v, thumbnail: "https://images.example/gone.jpg" })) });
+    await seekTo(page, 410);
+    await expect(card(page)).toContainText("Part 2");
+    await expect(card(page).locator("img")).toHaveCount(0);
+  });
+
+  // The credits start at 67% here, long before the 92% that count an episode as watched.
+  test("playing it finishes this episode, however early its credits start", async ({ page, context }) => {
+    const core = await credits(page, context, CREDITS);
+    await card(page).getByRole("button", { name: "Play now" }).click();
+    await expect.poll(() => core.asked.some((a) => a.cmd === "auto_sources" && a.args.id === "tt5000:1:2")).toBe(true);
+    await expect.poll(() => places(core)).toContainEqual(["tt5000:1:1", 600]);
+    // And nothing puts it back to unfinished afterwards.
+    await expect(card(page)).toHaveCount(0);
+    await expect(pause(page)).toBeVisible();
+    expect(places(core).filter(([id]) => id === "tt5000:1:1").at(-1)).toEqual(["tt5000:1:1", 600]);
+  });
+
+  test("watching the credits puts the card away for this episode", async ({ page, context }) => {
+    await credits(page, context, CREDITS);
+    await card(page).getByRole("button", { name: "Watch the credits" }).click();
+    await expect(card(page)).toHaveCount(0);
+    await seekTo(page, 300);
+    await seekTo(page, 420);
+    await expect.poll(() => position(page)).toBeGreaterThan(420);
+    await expect(card(page)).toHaveCount(0);
+  });
+
+  test("nothing else stays over credits somebody chose to watch", async ({ page, context }) => {
+    await credits(page, context, CREDITS);
+    await card(page).getByRole("button", { name: "Watch the credits" }).click();
+    const skip = page.getByRole("button", { name: "Skip credits" });
+    // There with the controls, and gone with them.
+    await expect(skip).toBeVisible();
+    await expect(skip).toHaveCount(0);
+    await expect(card(page)).toHaveCount(0);
+  });
+
+  test("an episode picked from the list in them finishes this one too", async ({ page, context }) => {
+    const core = await credits(page, context, CREDITS);
+    await page.getByRole("button", { name: "Episodes", exact: true }).click();
+    await page.getByRole("dialog", { name: "Episodes" }).getByRole("button", { name: /Part 2/ }).click();
+    await expect.poll(() => core.asked.some((a) => a.cmd === "auto_sources" && a.args.id === "tt5000:1:2")).toBe(true);
+    expect(places(core).filter(([id]) => id === "tt5000:1:1").at(-1)).toEqual(["tt5000:1:1", 600]);
+  });
+
+  const expectSeenAndQueuedOnce = (core: Core) => {
+    const of = (id: string) => places(core).filter((p) => p[0] === id).map((p) => p[1]);
+    expect(of("tt5000:1:1").at(-1)).toBe(600);
+    expect(of("tt5000:1:2")).toEqual([0]);
+    expect(overTheNext(core, 0.92 * 600)).toEqual([]);
+  };
+
+  // It is asked for twice: as this one is saved finished, and before the next one opens.
+  test("leaving in them queues the next episode once, after this one", async ({ page, context }) => {
+    const core = await credits(page, context, CREDITS, { "tt5000:1:1": { secs: 600 } });
+    await card(page).getByRole("button", { name: "Play now" }).click();
+    // It has no source: "Continue watching" holds what was saved on the way to it.
+    await expect(page.getByRole("alert")).toBeVisible();
+    expectSeenAndQueuedOnce(core);
+  });
+
+  test("skipped to the end, it is seen and the next one waits, for who plays them one at a time", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    core.answers.skip_segments = CREDITS;
+    core.answers.player_prefs_get = { autoNext: false };
+    await playSeries(page, core);
+    await seekTo(page, 410);
+    await expect(page.getByRole("button", { name: "Skip credits" })).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+    await page.keyboard.press("s");
+    await expect(page).toHaveURL(/\/detail\//);
+    await page.waitForTimeout(500);
+    expectSeenAndQueuedOnce(core);
+  });
+
+  test("one picked further on is the one that waits, however late the next one's place is read", async ({ page, context }) => {
+    const core = await credits(page, context, CREDITS, { "tt5000:1:1": { secs: 600 } });
+    core.answers.progress_get = ({ videoId }: { videoId: string }) => (videoId === "tt5000:1:2" ? new Promise((r) => setTimeout(r, 1000, null)) : null);
+    await page.getByRole("button", { name: "Episodes", exact: true }).click();
+    await page.getByRole("dialog", { name: "Episodes" }).getByRole("button", { name: /Part 3/ }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(places(core).at(-1)).toEqual(["tt5000:1:3", 0]);
+  });
+
+  test("before long ones, the next episode's sources are looked for in time", async ({ page, context }) => {
+    // Nine minutes of credits in a quarter of an hour.
+    const core = await webVersion(context, { ...LONG, "tt5000:1:1": { secs: 900 } });
+    core.answers.skip_segments = [{ kind: "credits", start: 550, end: 900, sure: false }];
+    const asked = () => core.asked.some((a) => a.cmd === "prefetch_sources" && a.args.id === "tt5000:1:2");
+    await playSeries(page, core);
+    await seekTo(page, 470);
+    await expect.poll(() => position(page)).toBeGreaterThan(471);
+    expect(asked()).toBe(false);
+    await seekTo(page, 495);
+    await expect.poll(asked).toBe(true);
+  });
+
+  test("Esc puts the card away before it leaves the player", async ({ page, context }) => {
+    await credits(page, context, CREDITS);
+    await page.keyboard.press("Escape");
+    await expect(card(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/player/);
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/detail\//);
+  });
+
+  test("a scene after them is announced, and one press away", async ({ page, context }) => {
+    await credits(page, context, WITH_SCENE);
+    await expect(card(page)).toContainText("There's a scene after the credits");
+    await card(page).getByRole("button", { name: "Go to the scene" }).click();
+    await expect.poll(() => position(page)).toBeGreaterThanOrEqual(500);
+    expect(await position(page)).toBeLessThan(510);
+    // The scene is watched in peace; the card is back when it ends.
+    await expect(card(page)).toHaveCount(0);
+    await seekTo(page, 565);
+    await expect(card(page)).toBeVisible();
+    await expect(card(page)).not.toContainText("There's a scene");
+  });
+
+  test("a film says so too, with nothing to play next", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    core.answers.skip_segments = WITH_SCENE;
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("a.wav")]);
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await seekTo(page, 401);
+    const go = page.getByRole("button", { name: /There's a scene after the credits.*Go to the scene/ });
+    await expect(go).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+    await page.keyboard.press("s");
+    await expect.poll(() => position(page)).toBeGreaterThanOrEqual(500);
+    await expect(go).toHaveCount(0);
+  });
+
+  test("the timeline marks each part and names it", async ({ page, context }) => {
+    await credits(page, context, [{ kind: "intro", start: 30, end: 90, sure: true }, ...WITH_SCENE]);
+    const bar = page.getByRole("slider", { name: "Position" });
+    await expect(bar.locator("[data-part]")).toHaveCount(4);
+    const box = (await bar.boundingBox())!;
+    const at = (secs: number) => page.mouse.move(box.x + (box.width * secs) / 600, box.y + box.height / 2);
+    await at(60);
+    await expect(bar).toContainText("Intro");
+    await at(530);
+    await expect(bar).toContainText("Scene after the credits");
+    await at(200);
+    await expect(bar).not.toContainText(/Intro|credits/i);
+  });
+});
+
 test("the speeds are not covered by the button that skips the intro", async ({ page, context }) => {
   const core = await webVersion(context, { "a.wav": {} });
-  core.answers.skip_segments = [{ kind: "intro", start: 0, end: 500 }];
+  core.answers.skip_segments = [{ kind: "intro", start: 0, end: 500, sure: true }];
   await watch(page);
   const skip = page.getByRole("button", { name: "Skip intro" });
   await expect(skip).toBeVisible();
@@ -428,6 +700,37 @@ test.describe("on a phone", () => {
     await page.touchscreen.tap(200, 150);
     await expect(bar(page)).toHaveClass(shown);
   }
+
+  // The controls coming up under it would push the card from where the finger is.
+  test("a finger on the card over the credits gets what it is on", async ({ page, context }) => {
+    const core = await webVersion(context, { "tt5000:1:1": { secs: 600 } });
+    core.answers.skip_segments = [
+      { kind: "credits", start: 400, end: 500, sure: false },
+      { kind: "scene", start: 500, end: 560, sure: false },
+    ];
+    const card = page.getByRole("region", { name: "Next episode" });
+    const cdp = await context.newCDPSession(page);
+    const credits = async () => {
+      await page.evaluate(() => (document.querySelector("video")!.currentTime = 410));
+      await expect(card).toBeVisible();
+      await expect(bar(page)).not.toHaveClass(shown, { timeout: 6000 });
+      await page.waitForTimeout(500);
+    };
+    const press = async (name: string) => {
+      const at = (await card.getByRole("button", { name }).boundingBox())!;
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at.x + at.width / 2, y: at.y + at.height / 2 }] });
+      await page.waitForTimeout(110);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    await playSeries(page, core);
+    await credits();
+    await press("Go to the scene");
+    await expect.poll(() => position(page)).toBeGreaterThanOrEqual(500);
+    await credits();
+    await press("Watch the credits");
+    await expect(card).toHaveCount(0);
+    expect(await position(page)).toBeLessThan(450);
+  });
 
   test("the controls go away again after pausing and playing", async ({ page, context }) => {
     await webVersion(context, { "a.wav": {} });
@@ -502,6 +805,18 @@ test("a title found by another id is the one in the library, with its marks and 
   await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
   await expect(page.getByRole("button", { name: "In library" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Seen", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a title saved by the id of its card is in the library on its page, and can leave it there", async ({ page, context }) => {
+  const core = await webVersion(context, { "tt4000": {} });
+  let saved = ["tmdb:7", "tt1"];
+  core.answers.library_list = () => saved.map((metaId) => ({ metaId, metaType: "movie", name: MOVIE.name, poster: null, addedAt: 1 }));
+  core.answers.library_remove = ({ metaId }: { metaId: string }) => void (saved = saved.filter((id) => id !== metaId));
+  await page.goto("/detail/movie/tmdb:7");
+  await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "In library" }).click();
+  await expect(page.getByRole("button", { name: "Library", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => saved).toEqual(["tt1"]);
 });
 
 test("after the volume slider, a button click lets it fold again", async ({ page, context }) => {

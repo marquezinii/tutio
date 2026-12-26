@@ -6,6 +6,7 @@
 //! network or the database: `calendar` does.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -178,6 +179,18 @@ fn out_since(at: i64, since: i64) -> bool {
     }
 }
 
+/// Whether something dated `at` is out at `now`. A day without an hour is out from noon UTC: its
+/// midnight is still the evening before in the Americas, where the title page says "Coming"
+/// until the day begins (`upcoming` in `packages/ui/src/lib/episodes.ts`). The core doesn't know
+/// the device's time zone; by noon the day has begun in all of them.
+fn is_out(at: i64, now: i64) -> bool {
+    if at % DAY == 0 {
+        at + DAY / 2 <= now
+    } else {
+        at <= now
+    }
+}
+
 /// The series has a **new episode** at `now`: one of its own (never an extra) that is out,
 /// isn't marked as seen, comes after the last one the profile watched (in watching order) and
 /// came out after the last time the profile watched or marked anything of it. A series only
@@ -194,8 +207,25 @@ pub fn has_new_episode(series: &FollowedSeries, videos: &[Video], now: i64) -> b
     own[last.map_or(0, |i| i + 1)..].iter().any(|v| {
         !series.seen.contains(&v.id)
             && released(v)
-                .is_some_and(|at| out_since(at, since) && at <= now && Some(at) != with_last)
+                .is_some_and(|at| out_since(at, since) && is_out(at, now) && Some(at) != with_last)
     })
+}
+
+/// The profile has **seen the whole series**, as far as it went by `now` (R-LIB-11): every one of
+/// its own episodes that is out (extras never count) is marked as seen, and there is at least
+/// one. An episode only announced is not missing yet. One without a date is out when a later one
+/// is, or when the add-on dates none at all.
+pub fn all_seen(videos: &[Video], seen: &HashSet<String>, now: i64) -> bool {
+    let own = series_episodes(videos);
+    let undated = own.iter().all(|v| released(v).is_none());
+    let last_out = own
+        .iter()
+        .rposition(|v| released(v).is_some_and(|at| at <= now));
+    let mut out = own.iter().enumerate().filter(|(i, v)| match released(v) {
+        Some(at) => at <= now,
+        None => undated || last_out.is_some_and(|last| *i < last),
+    });
+    (undated || last_out.is_some()) && !own.is_empty() && out.all(|(_, v)| seen.contains(&v.id))
 }
 
 fn order(a: &CalendarEpisode, b: &CalendarEpisode) -> Ordering {
@@ -401,6 +431,16 @@ pub(crate) mod tests {
             f.last_activity = Some(secs("2027-01-16T01:00:00Z"));
             assert!(!has_new_episode(&f, &videos, now + 2 * DAY), "{released}");
         }
+        // That same evening it is not out yet: a card never says so before the title page does.
+        let videos = vec![
+            video("tt1:1:1", Some(1), 1, Some("2027-01-08")),
+            video("tt1:1:2", Some(1), 2, Some("2027-01-15")),
+        ];
+        let mut f = followed("tt1");
+        f.watched.insert("tt1:1:1".into());
+        f.last_activity = Some(secs("2027-01-14T01:00:00Z"));
+        assert!(!has_new_episode(&f, &videos, secs("2027-01-15T00:30:00Z")));
+        assert!(has_new_episode(&f, &videos, secs("2027-01-15T12:00:00Z")));
         // With an hour, the hour decides.
         let timed = vec![
             video("tt1:1:1", Some(1), 1, Some("2027-01-08T02:00:00Z")),
@@ -442,6 +482,67 @@ pub(crate) mod tests {
         assert!(has_new_episode(&f, &videos, NOW));
         f.last_activity = Some(NOW - 60);
         assert!(!has_new_episode(&f, &videos, NOW));
+    }
+
+    fn marks(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    /// Up to date: everything out is marked. The one coming next week, and an extra nobody
+    /// watched, take nothing from it; once the next one is out, it does.
+    #[test]
+    fn a_series_is_seen_when_everything_out_is() {
+        let videos = vec![
+            video("tt1:0:1", Some(0), 1, Some(&day(-40))),
+            video("tt1:1:1", Some(1), 1, Some(&day(-30))),
+            video("tt1:1:2", Some(1), 2, Some(&day(-20))),
+            video("tt1:1:3", Some(1), 3, Some(&day(6))),
+        ];
+        let both = marks(&["tt1:1:1", "tt1:1:2"]);
+        assert!(all_seen(&videos, &both, NOW));
+        assert!(!all_seen(&videos, &marks(&["tt1:1:2"]), NOW), "one unseen");
+        assert!(!all_seen(&videos, &marks(&["tt1:0:1"]), NOW), "an extra");
+        assert!(!all_seen(&videos, &marks(&[]), NOW));
+        assert!(!all_seen(&videos, &both, NOW + 7 * DAY), "a new one is out");
+    }
+
+    /// Nothing to have seen: no episodes, only extras, or none out yet.
+    #[test]
+    fn a_series_with_nothing_out_is_not_seen() {
+        let soon = video("tt1:1:1", Some(1), 1, Some(&day(3)));
+        assert!(!all_seen(&[], &marks(&["tt1"]), NOW));
+        let extra = video("tt1:0:1", Some(0), 1, Some(&day(-3)));
+        let videos = [extra, soon];
+        assert!(!all_seen(&videos[1..], &marks(&["tt1:1:1"]), NOW));
+        assert!(!all_seen(&videos, &marks(&["tt1:0:1"]), NOW));
+    }
+
+    /// Add-ons leave a date out here and there: in the middle of what is out it is an episode
+    /// like the others, after the last one out it may not exist yet.
+    #[test]
+    fn an_undated_episode_is_out_when_a_later_one_is() {
+        let videos = vec![
+            video("tt1:1:1", Some(1), 1, Some(&day(-30))),
+            video("tt1:1:2", Some(1), 2, None),
+            video("tt1:2:1", Some(2), 1, Some(&day(-2))),
+            video("tt1:2:2", Some(2), 2, Some("TBA")),
+        ];
+        let out = marks(&["tt1:1:1", "tt1:1:2", "tt1:2:1"]);
+        assert!(all_seen(&videos, &out, NOW));
+        assert!(
+            !all_seen(&videos, &marks(&["tt1:1:1", "tt1:2:1"]), NOW),
+            "the undated one in the middle is missing"
+        );
+    }
+
+    /// Anime add-ons number no seasons and often date nothing: every video is an episode, out.
+    #[test]
+    fn a_series_without_seasons_or_dates_is_seen_when_all_of_it_is() {
+        let videos: Vec<Video> = (1..=3)
+            .map(|e| video(&format!("k:{e}"), None, e, None))
+            .collect();
+        assert!(all_seen(&videos, &marks(&["k:1", "k:2", "k:3"]), NOW));
+        assert!(!all_seen(&videos, &marks(&["k:1", "k:3"]), NOW));
     }
 
     #[test]

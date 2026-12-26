@@ -217,10 +217,10 @@ jobs:
               name="$([ "$app" = desktop ] && echo Windows || echo Android)"
               printf '### %s: changes since %s / mudanças desde %s\n\n%s\n\n' "$name" "$base" "$base" "$changes"
             done
-            echo "This is an alpha: expect rough edges and please report bugs in Issues."
+            echo "Tutio is in beta: it is ready for every day, and bug reports are very welcome in Issues. / O Tutio está em beta: já serve para o dia a dia, e relatos de bugs são muito bem-vindos em Issues."
           } > notes.md
           gh release create "$TAG" --draft --target "${{ github.sha }}" \
-            --title "Tutio $TAG (alpha)" --notes-file notes.md
+            --title "Tutio $TAG (beta)" --notes-file notes.md
 
   windows:
     name: Windows installer (unsigned)

@@ -45,13 +45,13 @@ pub fn cache_clear(state: Shared<'_>) -> CmdResult<usize> {
 /// older than `max_age` seconds; fetch synchronously only when nothing is cached yet.
 /// This is what lets the home screen paint full rows the instant the app opens.
 ///
-/// With a `wait`, an old copy is only served once the refresh took longer than that: a title
+/// `wait` says, from its age in seconds, how long an old copy lets the refresh go first: a title
 /// page opened weeks later shows the episode that came out today, and still opens offline.
 async fn cached_json<T, F, Fut>(
     app: &AppHandle,
     key: String,
     max_age: i64,
-    wait: Duration,
+    wait: fn(i64) -> Duration,
     fetch: F,
 ) -> anyhow::Result<T>
 where
@@ -75,6 +75,7 @@ where
                 }
                 Some(fresh)
             });
+            let wait = wait(age);
             if !wait.is_zero()
                 && let Ok(Ok(Some(fresh))) = tokio::time::timeout(wait, refresh).await
             {
@@ -158,8 +159,9 @@ async fn addon_catalog(
         genre.as_deref().unwrap_or("")
     );
     let client = state.client.clone();
-    // Rows paint from the cache at once; a slightly old list does no harm.
-    cached_json(app, key, 15 * 60, Duration::ZERO, move || async move {
+    // Rows paint from the cache at once, unless it is from days ago.
+    let wait = aggregate::catalog_wait;
+    cached_json(app, key, 15 * 60, wait, move || async move {
         let skip = skip.map(|s| s.to_string());
         let mut extra: Vec<(&str, &str)> = Vec::new();
         if let Some(g) = genre.as_deref() {
@@ -182,7 +184,7 @@ pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -
     let key = title_page_key(&kind, &id, &addons);
     let client = state.client.clone();
     // An old title page can miss new episodes: give the refresh a moment before falling back.
-    let wait = Duration::from_millis(2500);
+    let wait = |_| Duration::from_millis(2500);
     cached_json(&app, key, 6 * 3600, wait, move || async move {
         Ok(aggregate::first_meta(&client, &addons, &kind, &id).await?)
     })
@@ -190,7 +192,8 @@ pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -
     .map_err(err)
 }
 
-/// Streams arrive on `on_result` addon by addon, so fast addons show up immediately.
+/// Streams arrive on `on_result` addon by addon, so fast addons show up immediately; what the
+/// title's page already gathered comes first, and those addons aren't asked twice.
 #[tauri::command]
 pub async fn streams(
     state: Shared<'_>,
@@ -200,13 +203,17 @@ pub async fn streams(
 ) -> CmdResult<usize> {
     state.check_kids_title(&kind, &id).await?;
     let addons = state.enabled_addons().await;
+    let (kept, left) = state.sources.gathered(&addons, &kind, &id);
+    let mut count = kept.len();
+    for result in kept {
+        on_result.send(result).map_err(err)?;
+    }
     let mut results = std::pin::pin!(aggregate::streams_from_all(
         &state.client,
-        &addons,
+        &left,
         &kind,
         &id
     ));
-    let mut count = 0;
     while let Some(result) = results.next().await {
         count += 1;
         on_result.send(result).map_err(err)?;
