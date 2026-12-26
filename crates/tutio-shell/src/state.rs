@@ -34,6 +34,10 @@ pub struct AppState {
     pub sync_lock: tokio::sync::Mutex<()>,
     /// Torrent currently feeding the player, closed when playback stops.
     pub active_torrent: Mutex<Option<String>>,
+    /// Bumped whenever the player screen is left or is back: a torrent's rest still waiting for
+    /// its time is called off. Held while the torrent is stopped or started, so one never
+    /// overtakes the other.
+    pub torrent_turn: tokio::sync::Mutex<u64>,
     /// Bumped by every play/stop, so a slow attempt that finishes after the player moved on
     /// (automatic mode skipping a source) is discarded instead of hijacking playback.
     pub play_gen: std::sync::atomic::AtomicU64,
@@ -183,6 +187,7 @@ impl AppState {
             sync_status: Mutex::new(SyncStatus::default()),
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
+            torrent_turn: Default::default(),
             play_gen: Default::default(),
             sub_picks: Default::default(),
             play_lock: Mutex::new(()),
@@ -528,6 +533,7 @@ impl AppState {
             sync_status: Mutex::new(SyncStatus::default()),
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
+            torrent_turn: Default::default(),
             play_gen: Default::default(),
             sub_picks: Default::default(),
             play_lock: Mutex::new(()),

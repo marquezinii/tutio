@@ -4,6 +4,7 @@ import android.content.pm.PackageInstaller
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.Util
+import java.net.SocketTimeoutException
 
 /** The player's decisions that need nothing from Android, so plain JVM tests reach them. */
 internal object MediaRules {
@@ -79,6 +80,34 @@ internal object MediaRules {
   /** Whether a play asked for starts the film: it has to be on screen (full or in the small
    * window), and there has to be one: the window's button outlives a film that ended there. */
   fun plays(asked: Boolean, onScreen: Boolean, videoOpen: Boolean) = asked && onScreen && videoOpen
+}
+
+/**
+ * The torrent engine's stream, from its server on this phone. It answers at once and then sends
+ * nothing until the next piece arrives, for as long as that takes: silence there is no failure
+ * (R-PLAY-14; the page's own clock gives up on a source, in automatic mode).
+ */
+internal object EngineRules {
+  /** How long a read waits before it is asked for again. Not longer: a seek only starts once the
+   * read under way comes back. */
+  const val READ_TIMEOUT_MS = 5_000
+
+  private const val ASK_AGAIN_MS = 250L
+
+  /** The failures in a row it takes to give up, as Media3 does with any other source. */
+  private const val RETRIES = 3
+
+  fun serves(url: String) = url.startsWith("http://127.0.0.1:")
+
+  /**
+   * How long (ms) to wait before a load that failed is tried again, or `C.TIME_UNSET` to give up.
+   * [usual] is Media3's own answer; [failures] counts this one, from the last data that came.
+   */
+  fun retryDelayMs(error: Throwable, failures: Int, usual: Long): Long = when {
+    generateSequence(error) { it.cause }.any { it is SocketTimeoutException } -> ASK_AGAIN_MS
+    failures > RETRIES -> C.TIME_UNSET
+    else -> usual
+  }
 }
 
 /** The empty tracks every film opens with, for the subtitles that arrive later (SideSubtitles.kt). */

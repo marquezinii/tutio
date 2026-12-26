@@ -1,5 +1,6 @@
 //! Which file of a torrent to play: the one the add-on named, the episode, or the largest video.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::FileHint;
@@ -9,7 +10,8 @@ const VIDEO_EXTENSIONS: &[&str] = &[
 ];
 
 /// The file to play when the add-on gave no index: the one it named, else the episode being
-/// played, else the largest video.
+/// played, else the largest video. `None` when that would be another episode: the torrent is a
+/// pack, its files say which episodes they are, and the one being played isn't there.
 pub(crate) fn pick_file(files: &[(String, u64)], hint: &FileHint) -> Option<usize> {
     let base = |name: &str| {
         name.rsplit(['/', '\\'])
@@ -32,7 +34,19 @@ pub(crate) fn pick_file(files: &[(String, u64)], hint: &FileHint) -> Option<usiz
             .or_else(|| called(&|n| numbers_episode(n, e, true)))
             .or_else(|| called(&|n| numbers_episode(n, e, false)))
     });
-    episode.or_else(|| pick_video_file(files))
+    episode.or_else(|| {
+        // Without a season the numbers say too little to refuse a file by them.
+        let seasoned = matches!(hint.episode, Some((Some(_), _)));
+        let others: HashSet<(u32, u32)> = files
+            .iter()
+            .filter(|(n, _)| is_video(n))
+            .filter_map(|(n, _)| episode_in(&base(n)))
+            .collect();
+        if seasoned && others.len() > 1 {
+            return None;
+        }
+        pick_video_file(files)
+    })
 }
 
 pub(crate) fn is_video(name: &str) -> bool {
@@ -174,6 +188,28 @@ fn season_x_episode_at(name: &str, at: usize, season: Option<u32>, episode: u32)
         && number_at(name, x_at + 1).is_some_and(|(e, end)| e == episode && ends_word(b, end))
 }
 
+/// The season and (first) episode a (lowercase) file name carries, spelled `s01e02` or `1x02`.
+fn episode_in(name: &str) -> Option<(u32, u32)> {
+    let b = name.as_bytes();
+    (0..b.len()).find_map(|i| {
+        if i > 0 && b[i - 1].is_ascii_alphanumeric() {
+            return None;
+        }
+        let with_s = b[i] == b's';
+        let (season, mut at) = number_at(name, i + usize::from(with_s))?;
+        if with_s && matches!(b.get(at), Some(b'.' | b' ' | b'_' | b'-')) {
+            at += 1;
+        }
+        let mark = if with_s { b'e' } else { b'x' };
+        // Not a picture's size (`1920x1080`).
+        if b.get(at) != Some(&mark) || !with_s && season >= 100 {
+            return None;
+        }
+        let (episode, end) = number_at(name, at + 1)?;
+        (with_s || ends_word(b, end)).then_some((season, episode))
+    })
+}
+
 /// Prefer the largest video file; fall back to the largest file of any kind.
 fn pick_video_file(files: &[(String, u64)]) -> Option<usize> {
     largest(files, is_video).or_else(|| largest(files, |_| true))
@@ -208,8 +244,9 @@ mod tests {
         assert_eq!(pick_file(&pack, &ep(1, 2)), Some(1));
         assert_eq!(pick_file(&pack, &ep(1, 1)), Some(0));
         assert_eq!(pick_file(&pack, &ep(1, 10)), Some(2));
-        // Unknown episode: the largest video, as before.
-        assert_eq!(pick_file(&pack, &ep(2, 1)), Some(2));
+        // An episode the pack doesn't have: never another one in its place.
+        assert_eq!(pick_file(&pack, &ep(2, 1)), None);
+        assert_eq!(pick_file(&pack, &ep(1, 3)), None);
         let named = FileHint {
             name: Some("show.s01e02.1080p.MKV".into()),
             episode: Some((Some(1), 1)),
@@ -230,6 +267,66 @@ mod tests {
         // A quality after a dash is not an episode.
         assert!(names_episode("show.s01e02-1080p.mkv", Some(1), 2));
         assert!(!names_episode("show.s01e02-1080p.mkv", Some(1), 1080));
+    }
+
+    /// Another episode is refused only when the torrent is clearly a pack of others; whatever
+    /// may be the right file under another name still plays.
+    #[test]
+    fn only_a_pack_of_other_episodes_is_refused() {
+        let pick = |names: &[&str], hint: &FileHint| {
+            let files: Vec<(String, u64)> = names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.to_string(), 100 - i as u64))
+                .collect();
+            pick_file(&files, hint)
+        };
+        let ep = FileHint {
+            name: Some("not.there.mkv".into()),
+            episode: Some((Some(2), 5)),
+        };
+        assert_eq!(pick(&["show.s02e01.mkv", "show.s02e02.mkv"], &ep), None);
+        assert_eq!(
+            pick(&["show 1x05.mkv", "show 1x06.mkv", "a.mkv"], &ep),
+            None
+        );
+        // One episode, and its sample: numbered some other way (seasons split, absolute numbers)
+        // by whoever released it.
+        assert_eq!(
+            pick(&["show.s01e25.mkv", "show.s01e25.sample.mkv"], &ep),
+            Some(0)
+        );
+        // Nothing says which episode the videos are, or only one of them does.
+        assert_eq!(pick(&["part one.mkv", "part two.mkv"], &ep), Some(0));
+        assert_eq!(pick(&["finale.mkv", "show.s02e01.mkv"], &ep), Some(0));
+        // Subtitles are no videos.
+        assert_eq!(pick(&["a.mkv", "s02e01.srt", "s02e02.srt"], &ep), Some(0));
+        // A film, and an id without seasons, whose numbers are the least reliable.
+        let pack = ["show.s02e01.mkv", "show.s02e02.mkv"];
+        assert_eq!(pick(&pack, &FileHint::default()), Some(0));
+        let anime = FileHint {
+            name: None,
+            episode: Some((None, 5)),
+        };
+        assert_eq!(pick(&pack, &anime), Some(0));
+    }
+
+    #[test]
+    fn the_episode_a_file_carries_is_read_from_its_name() {
+        for (name, episode) in [
+            ("show.s01e02.1080p.mkv", Some((1, 2))),
+            ("show s1.e2.mkv", Some((1, 2))),
+            ("show.s01e02e03.mkv", Some((1, 2))),
+            ("show - 1x02 - title.mkv", Some((1, 2))),
+            ("show.1920x1080.s03e04.mkv", Some((3, 4))),
+            ("show.1920x1080.mkv", None),
+            ("show 02.mkv", None),
+            ("seasons01e02.mkv", None),
+            ("s", None),
+            ("\u{e9}pisode s01", None),
+        ] {
+            assert_eq!(episode_in(name), episode, "{name}");
+        }
     }
 
     #[test]

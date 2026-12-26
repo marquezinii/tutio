@@ -6,7 +6,7 @@ import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { seriesEpisodes, upcoming } from "./episodes";
 import { mockForYou } from "./mockForYou";
 import { mockSaga } from "./mockSaga";
-import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop } from "./mockPlayer";
+import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop, mockTorrent } from "./mockPlayer";
 import type {
   Addon,
   CalendarEpisode,
@@ -92,6 +92,8 @@ const settings = new Map<string, string>();
 // `?fresh` in the first address: a real first launch, with only the profile the database seeds
 // (renamed in the person's language by the layout) and no language saved yet.
 const fresh = typeof location !== "undefined" && new URLSearchParams(location.search).has("fresh");
+// `?torrents`: the stand-in links are torrents.
+const torrents = typeof location !== "undefined" && new URLSearchParams(location.search).has("torrents");
 // `?fullhistory`: the connected services' history is longer than the account's sync room (R-TRK-4).
 const fullHistory = typeof location !== "undefined" && new URLSearchParams(location.search).has("fullhistory");
 // `?notrakt`: a build without Trakt's client id, as the public ones are until Trakt approves Tutio.
@@ -447,7 +449,7 @@ const handlers: Handlers = {
   auto_sources: ({ exclude }) =>
     [1080, 720]
       .map((res) => ({
-        stream: { url: `https://example.invalid/preview-${res}.mkv`, name: `Preview\n${res}p`, sources: [], subtitles: [], behaviorHints: { notWebReady: false } },
+        stream: { ...(torrents ? { infoHash: `preview-${res}` } : { url: `https://example.invalid/preview-${res}.mkv` }), name: `Preview\n${res}p`, sources: [], subtitles: [], behaviorHints: { notWebReady: false } },
         addonUrl: "mock://preview",
         addonName: "Preview",
         score: 1,
@@ -638,6 +640,8 @@ const handlers: Handlers = {
   player_set: ({ name, value }) => mockSet(name, value),
   player_stop: () => mockStop(),
   torrent_stats: () => null,
+  torrent_rest: () => mockTorrent("rest"),
+  torrent_resume: () => mockTorrent("resume"),
   skip_segments: ({ kind, chapters, duration }) => mockSkipSegments(kind, chapters, duration),
   sync_status: () => ({
     available: true,
