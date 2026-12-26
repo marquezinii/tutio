@@ -574,8 +574,11 @@ const DL_ICON =
 
 function page(lang, { path, title, description, body, alternate, jsonLd }) {
   const t = L[lang];
+  // Portuguese of any country gets the Brazilian pages; whoever speaks neither gets English, as
+  // on the account page (R-SYNC-13).
+  const [pt, en] = lang === "en" ? [alternate, path] : [path, alternate];
   const alt = alternate
-    ? `<link rel="alternate" hreflang="${lang}" href="${SITE}${path}">\n<link rel="alternate" hreflang="${t.other.lang}" href="${SITE}${alternate}">\n<link rel="alternate" hreflang="x-default" href="${SITE}${lang === "en" ? alternate : path}">`
+    ? [["pt-BR", pt], ["pt", pt], ["en", en], ["x-default", en]].map(([code, to]) => `<link rel="alternate" hreflang="${code}" href="${SITE}${to}">`).join("\n")
     : "";
   // The same links twice: in the bar where they fit, in the menu where they don't (style.css).
   const links = (cls = "") =>
