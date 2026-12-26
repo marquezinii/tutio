@@ -78,18 +78,11 @@ pub struct Facts {
 impl Facts {
     /// Read from a title page or a catalog's item.
     pub fn of(meta: &Meta) -> Self {
-        let clean = |names: &[String], max: usize| -> Vec<String> {
-            names
-                .iter()
-                .map(|n| plain(n))
-                .filter(|n| !n.is_empty())
-                .take(max)
-                .collect()
-        };
+        let first = |names: &[String], max: usize| names.iter().take(max).cloned().collect();
         Self {
             genres: genres::read_all(&meta.preview.genres),
-            cast: clean(&meta.cast, CAST),
-            director: clean(&meta.director, 2),
+            cast: first(&meta.cast, CAST),
+            director: first(&meta.director, 2),
             year: year_of(meta.preview.release_info.as_deref()),
             origin: meta.country.as_deref().and_then(origin_of_country),
             episodes: meta
@@ -128,23 +121,6 @@ impl Facts {
     pub fn decade(&self) -> Option<u16> {
         self.year.map(|y| y / 10 * 10)
     }
-}
-
-/// A person's name as text: Cinemeta sends some with HTML in them ("Josh O&apos;Connor"), and a
-/// row is called after them.
-fn plain(name: &str) -> String {
-    let mut name = name.trim().to_owned();
-    for (code, text) in [
-        ("&apos;", "'"),
-        ("&#39;", "'"),
-        ("&quot;", "\""),
-        ("&amp;", "&"),
-    ] {
-        if name.contains(code) {
-            name = name.replace(code, text);
-        }
-    }
-    name
 }
 
 /// The first year of an add-on's `releaseInfo` ("2017", "2017–2020").
