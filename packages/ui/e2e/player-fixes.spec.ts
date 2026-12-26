@@ -5,6 +5,14 @@ import { EPISODES, FILMS, MOVIE, pause, playSeries, position, saved, series, sou
 
 const nextButton = (page: Page) => page.getByRole("button", { name: "Next episode", exact: true });
 const places = (core: Core) => saved(core).map((p) => [p.videoId, Math.round(p.positionSecs)]);
+/** What was saved since the next episode was last queued, if it is not still the one that waits: this
+ * episode saved again, still finished, is fine (the core keeps the date such a row already has, so
+ * the next one stays the title's latest). */
+const overTheNext = (core: Core, finished: number) => {
+  const rows = places(core);
+  const queued = rows.findLastIndex(([id, secs]) => id === "tt5000:1:2" && secs === 0);
+  return queued < 0 ? "never queued" : rows.slice(queued + 1).filter(([id, secs]) => id !== "tt5000:1:1" || Number(secs) < finished);
+};
 
 test.describe("the next episode", () => {
   test("one that isn't out yet is not offered, looked for or started", async ({ page, context }) => {
@@ -48,12 +56,22 @@ test.describe("the next episode", () => {
     await expect.poll(() => places(core).some(([id]) => id === "tt5000:1:2")).toBe(true);
     await page.close({ runBeforeUnload: true });
     await expect.poll(() => core.asked.some((a) => a.cmd === "sync_now")).toBe(true);
-    // Anything saved after it is this episode, still finished: the core keeps the date such a
-    // row already has, so the next one stays the title's latest.
-    const rows = places(core);
-    const queued = rows.findLastIndex(([id]) => id === "tt5000:1:2");
-    expect(rows[queued]).toEqual(["tt5000:1:2", 0]);
-    expect(rows.slice(queued + 1).filter(([id, secs]) => id !== "tt5000:1:1" || Number(secs) < 0.92 * 600)).toEqual([]);
+    expect(overTheNext(core, 0.92 * 600)).toEqual([]);
+  });
+
+  test("left paused in the credits, it isn't queued again over what another device watched since", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    await playSeries(page, core);
+    await seekTo(page, 560);
+    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
+    await page.keyboard.press("k");
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+    await page.waitForTimeout(300);
+    const from = core.asked.length;
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect.poll(() => core.asked.slice(from).some((a) => a.cmd === "sync_background")).toBe(true);
+    await page.waitForTimeout(500);
+    expect(core.asked.slice(from).filter((a) => a.cmd === "progress_save")).toEqual([]);
   });
 
   test("gone back from the credits and into them again, it is queued again", async ({ page, context }) => {
@@ -85,7 +103,7 @@ test.describe("the next episode", () => {
     await expect(upNext(page)).toBeVisible();
     await upNext(page).getByRole("button", { name: "Cancel" }).click();
     await expect(page).toHaveURL(/\/detail\//);
-    await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
+    await expect.poll(() => overTheNext(core, 0.92 * 80)).toEqual([]);
   });
 
   test("so does one picked from the episodes, at the place it was left", async ({ page, context }) => {
@@ -231,6 +249,25 @@ test.describe("where the film was left", () => {
     expect(core.asked.findLast((a) => a.cmd === "progress_save")!.args.profile).toBe("a");
   });
 
+  // Another device may have gone on from there meanwhile: the old place saved again, with a new
+  // date, would win over the later one on every device.
+  test("left where it was paused, the film's place isn't saved again", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(() => position(page)).toBeGreaterThan(2);
+    await page.keyboard.press("k");
+    await expect.poll(async () => Math.abs((await position(page)) - (saved(core).at(-1)?.positionSecs ?? 0))).toBeLessThan(0.5);
+    const from = core.asked.length;
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect.poll(() => core.asked.slice(from).some((a) => a.cmd === "sync_background")).toBe(true);
+    expect(core.asked.slice(from).filter((a) => a.cmd === "progress_save")).toEqual([]);
+  });
+
   // The browser ends the worker with the tab, whatever it was still asked.
   test("closing the tab does too", async ({ page, context }) => {
     const core = await webVersion(context, { "a.wav": {} });
@@ -271,6 +308,51 @@ test.describe("when a source fails", () => {
     await expect(pause(page)).toBeVisible();
     await expect.poll(() => position(page)).toBeGreaterThan(300);
     expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
+  });
+
+  // A Wi-Fi with nothing behind it (a login page, a dead line) still says that it is online.
+  test("connected to a network that leads nowhere, nothing is blamed either", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {}, "b.wav": {} });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    // Finding that out may take a few seconds: meanwhile it says what happened.
+    let tell = () => {};
+    core.answers.addons_answer = () => new Promise((r) => (tell = () => r(false)));
+    await drop(page);
+    await expect(page.getByRole("status").filter({ hasText: "stopped sending" })).toBeVisible();
+    core.answers.addons_answer = false;
+    tell();
+    await expect(page.getByRole("alert")).toContainText("nothing answers");
+    expect(blamed(core)).toEqual([]);
+    core.answers.addons_answer = true;
+    await expect(pause(page)).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => position(page)).toBeGreaterThan(300);
+    expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
+    expect(blamed(core)).toEqual([]);
+  });
+
+  // "No add-on has a source" would send the person to change add-ons that are only asleep.
+  test("add-ons that didn't answer are asked again, not replaced", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.wav": {} });
+    core.answers.auto_sources = () => {
+      throw "sources_unanswered";
+    };
+    await watch(page);
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("didn't answer");
+    await expect(alert.getByRole("link", { name: "Get the app" })).toHaveCount(0);
+    core.answers.auto_sources = () => [source("a.wav")];
+    await alert.getByRole("button", { name: "Try again" }).click();
+    await expect(pause(page)).toBeVisible();
+  });
+
+  test("the engine's own words stay out of the screen", async ({ page, context }) => {
+    await webVersion(context, { "a.wav": { body: "not a film" } });
+    await watch(page);
+    await expect(page.getByRole("alert")).toContainText("This source can't be played.");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   // What just failed changes the order of the rest, and more add-ons have answered by then: the
@@ -412,8 +494,8 @@ test.describe("when the credits are known", () => {
   const seekTo = (page: Page, secs: number) => page.evaluate((s) => (document.querySelector("video")!.currentTime = s), secs);
   /** The card over the credits: a region, not the dialog that counts down at the end. */
   const card = (page: Page) => page.getByRole("region", { name: "Next episode" });
-  async function credits(page: Page, context: Parameters<typeof webVersion>[0], segments: unknown[]) {
-    const core = await webVersion(context, LONG);
+  async function credits(page: Page, context: Parameters<typeof webVersion>[0], segments: unknown[], films: Parameters<typeof webVersion>[1] = LONG) {
+    const core = await webVersion(context, films);
     core.answers.skip_segments = segments;
     await playSeries(page, core);
     await expect.poll(() => core.asked.some((a) => a.cmd === "skip_segments")).toBe(true);
@@ -483,6 +565,46 @@ test.describe("when the credits are known", () => {
     await page.getByRole("dialog", { name: "Episodes" }).getByRole("button", { name: /Part 2/ }).click();
     await expect.poll(() => core.asked.some((a) => a.cmd === "auto_sources" && a.args.id === "tt5000:1:2")).toBe(true);
     expect(places(core).filter(([id]) => id === "tt5000:1:1").at(-1)).toEqual(["tt5000:1:1", 600]);
+  });
+
+  const expectSeenAndQueuedOnce = (core: Core) => {
+    const of = (id: string) => places(core).filter((p) => p[0] === id).map((p) => p[1]);
+    expect(of("tt5000:1:1").at(-1)).toBe(600);
+    expect(of("tt5000:1:2")).toEqual([0]);
+    expect(overTheNext(core, 0.92 * 600)).toEqual([]);
+  };
+
+  // It is asked for twice: as this one is saved finished, and before the next one opens.
+  test("leaving in them queues the next episode once, after this one", async ({ page, context }) => {
+    const core = await credits(page, context, CREDITS, { "tt5000:1:1": { secs: 600 } });
+    await card(page).getByRole("button", { name: "Play now" }).click();
+    // It has no source: "Continue watching" holds what was saved on the way to it.
+    await expect(page.getByRole("alert")).toBeVisible();
+    expectSeenAndQueuedOnce(core);
+  });
+
+  test("skipped to the end, it is seen and the next one waits, for who plays them one at a time", async ({ page, context }) => {
+    const core = await webVersion(context, LONG);
+    core.answers.skip_segments = CREDITS;
+    core.answers.player_prefs_get = { autoNext: false };
+    await playSeries(page, core);
+    await seekTo(page, 410);
+    await expect(page.getByRole("button", { name: "Skip credits" })).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+    await page.keyboard.press("s");
+    await expect(page).toHaveURL(/\/detail\//);
+    await page.waitForTimeout(500);
+    expectSeenAndQueuedOnce(core);
+  });
+
+  test("one picked further on is the one that waits, however late the next one's place is read", async ({ page, context }) => {
+    const core = await credits(page, context, CREDITS, { "tt5000:1:1": { secs: 600 } });
+    core.answers.progress_get = ({ videoId }: { videoId: string }) => (videoId === "tt5000:1:2" ? new Promise((r) => setTimeout(r, 1000, null)) : null);
+    await page.getByRole("button", { name: "Episodes", exact: true }).click();
+    await page.getByRole("dialog", { name: "Episodes" }).getByRole("button", { name: /Part 3/ }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(places(core).at(-1)).toEqual(["tt5000:1:3", 0]);
   });
 
   test("before long ones, the next episode's sources are looked for in time", async ({ page, context }) => {
@@ -683,6 +805,18 @@ test("a title found by another id is the one in the library, with its marks and 
   await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
   await expect(page.getByRole("button", { name: "In library" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Seen", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a title saved by the id of its card is in the library on its page, and can leave it there", async ({ page, context }) => {
+  const core = await webVersion(context, { "tt4000": {} });
+  let saved = ["tmdb:7", "tt1"];
+  core.answers.library_list = () => saved.map((metaId) => ({ metaId, metaType: "movie", name: MOVIE.name, poster: null, addedAt: 1 }));
+  core.answers.library_remove = ({ metaId }: { metaId: string }) => void (saved = saved.filter((id) => id !== metaId));
+  await page.goto("/detail/movie/tmdb:7");
+  await expect(page.getByRole("heading", { name: MOVIE.name, level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "In library" }).click();
+  await expect(page.getByRole("button", { name: "Library", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => saved).toEqual(["tt1"]);
 });
 
 test("after the volume slider, a button click lets it fold again", async ({ page, context }) => {

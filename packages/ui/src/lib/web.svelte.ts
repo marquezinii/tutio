@@ -68,6 +68,36 @@ export const UNSUPPORTED: readonly CommandName[] = [
   "tracker_disconnect",
 ];
 
+/** What a person changes that their other devices get (R-SYNC-8): it goes up a few seconds after
+ * (`syncSoon`). A position too, once the film is paused or left. Not opinions about titles nor this
+ * browser's own settings, which stay here. */
+const SENT_SOON: readonly CommandName[] = [
+  "library_add",
+  "library_remove",
+  "list_create",
+  "list_rename",
+  "list_delete",
+  "list_add",
+  "list_remove",
+  "watched_set",
+  "progress_remove",
+  "profile_create",
+  "profile_update",
+  "profile_delete",
+  "addon_install",
+  "addon_remove",
+  "addon_set_enabled",
+  "addons_reorder",
+  "player_prefs_set",
+  "language_set",
+  "subs_remember",
+  "backup_import",
+  "import_stremio",
+];
+
+const goesUpSoon = (cmd: CommandName, args: unknown) =>
+  cmd === "progress_save" ? (args as ArgsOf<"progress_save">).playback !== "playing" : SENT_SOON.includes(cmd);
+
 /** The commands the page answers itself (for the test against crates/tutio-web). */
 export const LOCAL_COMMANDS = Object.keys(LOCAL) as CommandName[];
 
@@ -268,6 +298,12 @@ async function send(cmd: string, args: unknown): Promise<unknown> {
   await opened;
   const w = worker;
   if (!w) throw closedReason;
+  // What was changed before a sync goes with it.
+  if (cmd === "sync_background" || cmd === "sync_now") {
+    syncsSent++;
+    clearTimeout(syncDue);
+    syncDue = undefined;
+  }
   const id = nextId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
@@ -296,7 +332,11 @@ export async function webInvoke<K extends CommandName>(cmd: K, args?: ArgsOf<K>)
   const local = LOCAL[cmd] as ((a: unknown) => RetOf<K>) | undefined;
   if (local) return local(args);
   if (UNSUPPORTED.includes(cmd)) throw "web_unsupported";
+  const before = syncsSent;
   const answer = await send(cmd, args);
+  // The place a film stopped at is written as soon as it is asked: the sync that leaving the
+  // player sends right behind it has it. An add-on may still be installing when one goes.
+  if (goesUpSoon(cmd, args) && !(cmd === "progress_save" && syncsSent > before)) syncSoon();
   if (cmd === "backup_export") {
     const file = answer as { name: string; json: string };
     return download(file.name, file.json) as RetOf<K>;
@@ -313,7 +353,24 @@ const SYNC_EVERY = 120_000;
 let syncStart: ReturnType<typeof setTimeout> | undefined;
 let syncing: ReturnType<typeof setInterval> | undefined;
 
+/** How long after a change the page sends it. */
+const SYNC_SOON = 4000;
+let syncDue: ReturnType<typeof setTimeout> | undefined;
+let syncsSent = 0;
+
+/** Sends what was just changed: a tab that closes waits for no sync, and the next one could be the
+ * next visit. Not put off by further changes, which go with it. */
+function syncSoon() {
+  if (syncDue !== undefined || !worker) return;
+  syncDue = setTimeout(() => {
+    syncDue = undefined;
+    send("sync_background", {}).catch(() => {});
+  }, SYNC_SOON);
+}
+
 function stopBackgroundSync() {
+  clearTimeout(syncDue);
+  syncDue = undefined;
   if (syncStart !== undefined) {
     clearTimeout(syncStart);
     syncStart = undefined;

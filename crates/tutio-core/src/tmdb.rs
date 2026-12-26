@@ -2,8 +2,10 @@
 //!
 //! Only official data in that language is taken: a title or synopsis from TMDB's translation for
 //! the language (and for the country, when the app's language names one: pt-BR never takes
-//! Portugal's titles), a poster or logo tagged with that language. Whatever is missing stays
-//! `None`, and the app keeps the add-on's own value: never TMDB's English art in its place.
+//! Portugal's titles), a poster or logo tagged with that language. A translation that leaves
+//! the title blank means the original one, when the title was made in that language. Whatever
+//! is missing stays `None`, and the app keeps the add-on's own value: never TMDB's English art
+//! in its place.
 //!
 //! Needs an API token (TMDB account → Settings → API). Without one Tutio shows the add-ons' data.
 
@@ -119,6 +121,15 @@ pub fn is_imdb(id: &str) -> bool {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct Details {
+    /// ISO 639-1.
+    #[serde(default, deserialize_with = "or_default")]
+    pub original_language: Option<String>,
+    /// Movies.
+    #[serde(default, deserialize_with = "or_default")]
+    pub original_title: Option<String>,
+    /// Series.
+    #[serde(default, deserialize_with = "or_default")]
+    pub original_name: Option<String>,
     #[serde(default, deserialize_with = "or_default")]
     pub translations: Translations,
     #[serde(default, deserialize_with = "or_default")]
@@ -254,8 +265,20 @@ fn best_image(list: &[Image], lang: &Lang, base: &str) -> Option<String> {
 /// What a TMDB details answer offers in `lang`: only official data in that language.
 pub fn pick(details: &Details, lang: &Lang) -> Localized {
     let t = &details.translations.translations;
+    // TMDB's editors leave a translated title blank when it is the original one. In another
+    // language than the title's own, blank can also mean "never translated".
+    let original = [&details.original_title, &details.original_name]
+        .into_iter()
+        .find_map(|n| n.as_deref())
+        .filter(|_| details.original_language.as_deref() == Some(lang.language.as_str()));
     Localized {
-        name: best_text(t, lang, |d| d.title.as_deref().or(d.name.as_deref())),
+        name: best_text(t, lang, |d| {
+            [&d.title, &d.name]
+                .into_iter()
+                .filter_map(|n| n.as_deref())
+                .find(|n| !n.trim().is_empty())
+                .or(original)
+        }),
         description: best_text(t, lang, |d| d.overview.as_deref()),
         poster: best_image(&details.images.posters, lang, POSTER),
         logo: best_image(&details.images.logos, lang, LOGO),
@@ -1156,6 +1179,9 @@ pub struct Listed {
     pub genre_ids: Vec<u32>,
     #[serde(default)]
     pub original_language: Option<String>,
+    /// Read, not kept: only what is made of an answer needs it ([`Tmdb::collection`]).
+    #[serde(default, skip_serializing)]
+    pub original_title: Option<String>,
     #[serde(default)]
     pub release_date: Option<String>,
     #[serde(default)]
@@ -1323,6 +1349,70 @@ impl Tmdb {
         all.sort_by_key(|(_, c)| std::cmp::Reverse(c.vote_count));
         all.truncate(MAX_FILMOGRAPHY);
         Ok(all)
+    }
+}
+
+// ---- sagas (R-DESC-12) ------------------------------------------------------------------------
+
+/// The language of the add-ons' own names, as TMDB writes it.
+pub const ENGLISH: &str = "en-US";
+
+/// Films under one name, as TMDB keeps them (the rules on them are [`crate::saga`]'s).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Collection {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub parts: Vec<Listed>,
+}
+
+impl Tmdb {
+    /// The collection the film is part of; `None` for a film on its own.
+    pub async fn collection_of(&self, movie: u64) -> Result<Option<u64>> {
+        #[derive(Deserialize)]
+        struct Belongs {
+            id: u64,
+        }
+        #[derive(Default, Deserialize)]
+        struct Film {
+            #[serde(default, deserialize_with = "or_default")]
+            belongs_to_collection: Option<Belongs>,
+        }
+        let film: Film = self.get(&format!("/movie/{movie}"), &[]).await?;
+        Ok(film.belongs_to_collection.map(|c| c.id))
+    }
+
+    /// A collection's films, in no order, named in `language` (`pt-BR`). Where TMDB has no name in
+    /// it, a film comes with its original one ("ゴジラ"): the English names stand in (one more
+    /// request), as add-ons have them.
+    pub async fn collection(&self, id: u64, language: &str) -> Result<Collection> {
+        let mut found = self.collection_in(id, language).await?;
+        let nameless = |film: &Listed| {
+            film.title == film.original_title
+                && film
+                    .original_language
+                    .as_deref()
+                    .is_some_and(|l| l != "en" && !language.starts_with(l))
+        };
+        if language == ENGLISH || (found.name.is_some() && !found.parts.iter().any(nameless)) {
+            return Ok(found);
+        }
+        let english = self.collection_in(id, ENGLISH).await?;
+        found.name = found.name.or(english.name);
+        for film in found.parts.iter_mut().filter(|film| nameless(film)) {
+            let same = english.parts.iter().find(|e| e.id == film.id);
+            film.title = same.and_then(|e| e.title.clone()).or(film.title.take());
+        }
+        Ok(found)
+    }
+
+    async fn collection_in(&self, id: u64, language: &str) -> Result<Collection> {
+        let mut found: Collection = self
+            .get(&format!("/collection/{id}"), &[("language", language)])
+            .await?;
+        found.name = clean(found.name.as_deref());
+        found.parts.retain(|film| !film.adult);
+        Ok(found)
     }
 }
 
@@ -1534,6 +1624,50 @@ mod tests {
         let l = pick(&d, &pt_br());
         assert_eq!(l.name, None);
         assert_eq!(l.description.as_deref(), Some("Sinopse"));
+    }
+
+    /// TMDB's editors leave a translation's title blank when it is the original one: a film
+    /// made in the app's language has its name in `original_title` alone.
+    #[test]
+    fn a_blank_title_in_the_titles_own_language_is_the_original_one() {
+        let city = |translations: serde_json::Value| {
+            details(json!({
+                "original_language": "pt", "original_title": "Cidade de Deus",
+                "translations": { "translations": translations },
+            }))
+        };
+        let blank_in = |country: &str| json!({ "iso_639_1": "pt", "iso_3166_1": country, "data": { "title": "", "overview": "Sinopse" } });
+        let l = pick(&city(json!([blank_in("BR")])), &pt_br());
+        assert_eq!(l.name.as_deref(), Some("Cidade de Deus"));
+        assert_eq!(l.description.as_deref(), Some("Sinopse"));
+        // Nothing for Brazil: a film from Portugal keeps the add-on's name.
+        assert_eq!(pick(&city(json!([blank_in("PT")])), &pt_br()).name, None);
+        // Another original language: blank may mean "no official translation".
+        let es = Lang::from_locale("es").unwrap();
+        let spanish = json!([{ "iso_639_1": "es", "iso_3166_1": "ES", "data": { "title": "" } }]);
+        assert_eq!(pick(&city(spanish), &es).name, None);
+    }
+
+    /// Spain's blank title is the original one, not a reason to take Mexico's.
+    #[test]
+    fn the_original_title_comes_before_another_countrys() {
+        let show = details(json!({
+            "original_language": "es", "original_name": "La casa de papel",
+            "translations": { "translations": [
+                { "iso_639_1": "es", "iso_3166_1": "MX", "data": { "name": "El gran atraco" } },
+                { "iso_639_1": "es", "iso_3166_1": "ES", "data": { "name": "" } },
+            ]},
+        }));
+        let es = Lang::from_locale("es").unwrap();
+        assert_eq!(pick(&show, &es).name.as_deref(), Some("La casa de papel"));
+        // An odd field costs only itself.
+        let odd = details(json!({
+            "original_language": 5, "original_title": ["x"],
+            "translations": { "translations": [
+                { "iso_639_1": "es", "iso_3166_1": "ES", "data": { "title": "Solo en casa" } },
+            ]},
+        }));
+        assert_eq!(pick(&odd, &es).name.as_deref(), Some("Solo en casa"));
     }
 
     #[test]
@@ -2164,6 +2298,9 @@ mod tests {
         let l = tmdb.localize("movie", id, &pt_br()).await.unwrap();
         assert_eq!(l.name.as_deref(), Some("Esqueceram de Mim"));
         println!("{l:#?}");
+        // Made in Portuguese: TMDB leaves the Brazilian title blank.
+        let l = tmdb.localize("movie", 598, &pt_br()).await.unwrap();
+        assert_eq!(l.name.as_deref(), Some("Cidade de Deus"));
     }
 
     /// A big recent release has its trailer dubbed or subtitled for Brazil, and English ones.

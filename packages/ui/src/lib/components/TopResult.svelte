@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
   import { typeLabelOne } from "#lib/playback.svelte.ts";
+  import { showsSeen } from "#lib/seenTitles.svelte.ts";
   import type { MetaPreview } from "#lib/types.ts";
   import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
   import Icon from "./Icon.svelte";
@@ -16,8 +17,9 @@
   // The official name in the app's language, like the cards; the text waits a moment for it so
   // it doesn't change under the eyes.
   const loc = $derived(localized(meta));
-  let gaveUp = $state(false);
-  const hold = $derived(loc === undefined && !gaveUp);
+  /** The language it stopped waiting for. */
+  let gaveUp = $state("");
+  const hold = $derived(loc === undefined && gaveUp !== locale());
   const name = $derived(loc?.name ?? meta.name);
   const year = $derived(meta.releaseInfo?.split(/[–-]/)[0]?.trim());
 
@@ -38,7 +40,8 @@
 
   function shown() {
     request(meta);
-    setTimeout(() => (gaveUp = true), HOLD_MS);
+    const timer = setTimeout(() => (gaveUp = locale()), HOLD_MS);
+    return () => clearTimeout(timer);
   }
   const href = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
@@ -57,6 +60,7 @@
       {#if year}<span>{year}</span>{/if}
       {#if meta.imdbRating}<span class="rating"><Icon name="star" size={13} fill />{meta.imdbRating}</span>{/if}
       {#if hasNewEpisode(meta.id)}<span class="new-ep">{t("badge.newEpisode")}</span>{/if}
+      {#if showsSeen(meta.id)}<span class="rating"><Icon name="check" size={13} />{t("action.seen")}</span>{/if}
     </p>
     <span class="btn primary go"><Icon name="tplay" size={16} fill />{t("action.watch")}</span>
   </div>

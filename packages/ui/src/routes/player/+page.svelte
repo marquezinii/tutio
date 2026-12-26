@@ -23,7 +23,7 @@
   import type { Playback } from "#lib/commands.ts";
   import { FINISHED, endOf, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
-  import { candidateLabel, isPlaylist, keepsSavedPlace, pastClip, progressRow, sourcesPage } from "#lib/player/attempt.ts";
+  import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, reopens, samePlace, type SavedPlace, sourcesPage } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { autoSkipper } from "#lib/player/autoSkip.ts";
   import { countdown } from "#lib/player/countdown.ts";
@@ -212,6 +212,8 @@
   let peers = $state<string | null>(null);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let lastSaved = 0;
+  // The place the last save that went through left (see `samePlace`).
+  let savedPlace: SavedPlace | null = null;
   // Preferences from Settings → Playback.
   let step = $state(10);
   let autoNext = $state(true);
@@ -249,6 +251,8 @@
   let fallback = $state(true);
   let resumeAt: number | undefined;
   let attemptStart = 0;
+  // Android was elsewhere while this source opened: how long it took says nothing of the source.
+  let away = false;
   let gotPicture = false;
   // The picture came (this many ms after the attempt started) but the add-on isn't credited
   // yet: the link could still be a "downloading…" clip (see `settleCredit`).
@@ -318,8 +322,10 @@
   /** Starts the deadline over, or holds it (and the wait for peers) while off screen. */
   function runClock() {
     clearTimeout(watchdog);
-    if (offScreen()) peerlessSince = null;
-    else if (deadline) watchdog = setTimeout(() => failed(t("player.timeout")), deadline);
+    if (offScreen()) {
+      peerlessSince = null;
+      away = true;
+    } else if (deadline) watchdog = setTimeout(() => failed(t("player.timeout")), deadline);
   }
 
   // Why the last link failed: shown when it was the only one ("Finding the best source…"
@@ -329,17 +335,42 @@
   let searchFailure = "";
   // The last search ran and found no link at all: "another source" leads nowhere, the add-ons do.
   let noLinks = $state(false);
+  // It ended with nothing to try because the add-ons didn't answer: worth trying again.
+  let unanswered = $state(false);
+  // How many of the sources tried didn't fit on this device.
+  let noRoom = 0;
+  // The device says that it is online and nothing answers (see `connected`): the offline screen.
+  let cutOff = $state(false);
+  // When the picture of the source playing came; the source opened again after a drop, and
+  // whether this attempt is that second opening.
+  let shownAt: number | null = null;
+  let reopened = "";
+  let again = false;
+
+  let answeredAt = 0;
+  /** Whether the internet really answers. A yes holds for a moment, or a row of sources that
+   * refuse at once would ask the add-ons each time. */
+  async function connected(): Promise<boolean> {
+    if (!net.online) return false;
+    if (Date.now() - answeredAt < 3000) return true;
+    if (!(await api.addonsAnswer())) return false;
+    answeredAt = Date.now();
+    return true;
+  }
 
   /**
    * The next source to try. Automatic mode asks for the best ones left after every failure,
    * instead of going down the first list: what failed (its add-on, its server) changes the
    * order, and more add-ons have answered by then. The backend keeps what was gathered.
+   * `same`: this source once more, after a drop.
    */
-  async function next() {
+  async function next(same?: Candidate) {
     if (!request || exiting) return;
     disarm();
+    unanswered = false;
     const search = ++searches;
-    if (fallback && tried.length >= MAX_TRIES) queue = [];
+    if (same) queue.unshift(same);
+    else if (fallback && tried.length >= MAX_TRIES) queue = [];
     else if (fallback && (!queue.length || tried.length)) {
       status = "opening";
       // With nothing at hand this may take as long as the add-ons do: not under the last error.
@@ -365,16 +396,23 @@
       if (!c && fallback && !searchFailure) return next();
     }
     if (!c) {
+      if (!tried.length && searchFailure) {
+        const reached = await connected();
+        if (exiting || search !== searches) return;
+        cutOff = !reached;
+      }
       status = "error";
       // Not one link to try: no add-on gives videos for this title (often none gives any).
       noLinks = tried.length === 0 && !searchFailure;
-      // Without the torrent engine, its reason says more than "none of n worked".
-      message = tried.length > 1 && !engineDown ? t("player.noneWorked", { n: tried.length }) : tried.length ? lastFailure || message : searchFailure || t("player.noSources");
+      unanswered = tried.length === 0 && !!searchFailure;
+      const none = noneLeft(tried.length, noRoom, engineDown);
+      message = none ? t(none, { n: tried.length }) : tried.length ? lastFailure || message : searchFailure || t("player.noSources");
       return;
     }
     current = c;
     noLinks = false;
-    tried.push(streamKey(c.stream));
+    again = !!same;
+    if (!same) tried.push(streamKey(c.stream));
     const mine = ++attempt;
     stalled.reset();
     // The previous link's tracks (and its last subtitle) mean nothing for this one.
@@ -387,6 +425,7 @@
     segmentsAsked = "";
     skipper.reset();
     gotPicture = false;
+    shownAt = null;
     lastPos = null;
     playedFrom = null;
     attemptLive = false;
@@ -399,10 +438,12 @@
     time = 0;
     buffered = 0;
     attemptStart = Date.now();
+    away = false;
     status = "opening";
     // Counted in links, not attempts: a failure also bumps `attempt`.
-    message = tried.length > 1 ? t("player.tryingNext", { n: tried.length }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
-    arm(isTorrent(c) ? 40_000 : 25_000);
+    message = again ? t("player.reopening") : tried.length > 1 ? t("player.tryingNext", { n: tried.length }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
+    // One that was playing a moment ago opens fast, or not at all.
+    arm(isTorrent(c) ? 40_000 : again ? 12_000 : 25_000);
     // The browser's player says nothing of an earlier link, and may say how long this one is (or
     // that it broke) before `play` answers: with a sound mode on, it prepares the sound first.
     attemptLive = inWeb;
@@ -430,7 +471,11 @@
         cannotStart(errorTextOr(e, "err.unexpected"), why.includes("engine_unavailable"));
         return;
       }
-      failed(t("player.failed", { error: errorTextOr(e, "err.unexpected") }));
+      // This device's own doing: the add-on isn't blamed for it. A file too big for it keeps a
+      // mark of its own, or it would come first again next time.
+      const tooBig = why.includes("no_space");
+      if (tooBig) noRoom++;
+      failed(t("player.failed", { error: errorTextOr(e, "err.unexpected") }), { blame: tooBig ? "source" : why.includes("torrent_busy") ? "nobody" : "addon" });
     }
   }
 
@@ -458,8 +503,15 @@
   // The watchdog and a late error from the same link must not both move on: that would skip
   // a candidate and report the add-on twice.
   let failedAttempt = -1;
-  /** `clip`: it was a "downloading…" clip, whose position is no place in the title. */
-  async function failed(reason: string, clip = false) {
+  interface Failure {
+    /** It was a "downloading…" clip, whose position is no place in the title. */
+    clip?: boolean;
+    /** The connection ended or broke while it played: worth opening once more (`reopens`). */
+    dropped?: boolean;
+    /** Who the failure speaks of: the add-on behind the source too, the source alone, nobody. */
+    blame?: "addon" | "source" | "nobody";
+  }
+  async function failed(reason: string, { clip = false, dropped = false, blame = "addon" }: Failure = {}) {
     stopClocks();
     if (exiting || !request || failedAttempt === attempt) return;
     failedAttempt = attempt;
@@ -469,7 +521,9 @@
     // Without a network no source is to blame (R-PLAY-14), and the next ones would fail the
     // same way: the offline screen waits, and starts again from here once there is one.
     const online = net.online;
-    if (current && online) api.sourceReport(current.addonUrl, false, 0, isTorrent(current), streamKey(current.stream), current.servers);
+    const source = current;
+    const key = source ? streamKey(source.stream) : "";
+    const reopen = dropped && !LIVE_TYPES.has(request.meta.type) && reopens(shownAt === null ? null : Date.now() - shownAt, reopened === key);
     // A live channel has no place to go on from: the next link's window is another one.
     if (!LIVE_TYPES.has(request.meta.type) && time > 1 && !clip && !keepsSavedPlace(resumeAt, playedFrom, time)) {
       resumeAt = time; // a link that died mid-film continues where it stopped
@@ -482,23 +536,32 @@
     // cancels it in the backend and lets its torrent go; `attempt` drops its late answer here.
     attempt++;
     message = reason;
-    if (!fallback && online) status = "error";
-    await api.playerStop().catch(() => {});
-    if (exiting) return;
-    if (!online) {
+    // Until it is known what to do next, a few seconds at worst: not a film standing still.
+    status = !fallback && online && !reopen ? "error" : "opening";
+    const search = searches;
+    // A clip came from somewhere: the internet answers.
+    const [reached] = await Promise.all([clip || connected(), api.playerStop().catch(() => {})]);
+    if (reached && source && !reopen && blame !== "nobody") api.sourceReport(blame === "source" ? "" : source.addonUrl, false, 0, isTorrent(source), key, blame === "source" ? [] : source.servers);
+    // Left, or a button of the error screen already took over.
+    if (exiting || search !== searches) return;
+    if (!reached) {
       queue = [];
       status = "error";
-      // Back while the player was stopping: the effect below never saw this screen offline.
-      if (net.online) startAgain();
+      cutOff = true;
+    } else if (reopen && source) {
+      reopened = key;
+      next(source);
     } else if (fallback) next();
   }
 
   function pictureArrived() {
     if (gotPicture) return;
     gotPicture = true;
+    shownAt = Date.now();
     disarm();
     stalled.hold("opening", false);
-    creditDue = Date.now() - attemptStart;
+    // Opened again after a drop: its add-on had its credit. 0: played, in a time nobody knows.
+    creditDue = again ? null : away ? 0 : Date.now() - attemptStart;
     creditFrom = null;
     settleCredit();
   }
@@ -543,14 +606,37 @@
 
   /** Everything failed for want of internet: the same title again, from where it stopped, by
    * itself once there is. */
-  const offline = $derived(status === "error" && !net.online);
+  const offline = $derived(status === "error" && (cutOff || !net.online));
   let wasOffline = false;
   function startAgain() {
     tried.length = 0;
     skipped.length = 0;
+    noRoom = 0;
+    reopened = "";
+    // The torrent engine gets another chance too.
+    engineDown = false;
+    cutOff = false;
     queue = picked();
     next();
   }
+  // A network that comes back may still lead nowhere for a while (a tunnel, a login page): the
+  // screen goes when something answers.
+  $effect(() => {
+    if (status === "error" && !net.online) cutOff = true;
+  });
+  $effect(() => {
+    if (!cutOff || status !== "error" || !net.online) return;
+    let asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      if (await connected()) cutOff = false;
+      asking = false;
+    };
+    void ask();
+    const timer = setInterval(ask, 5000);
+    return () => clearInterval(timer);
+  });
   $effect(() => {
     if (!offline && wasOffline && status === "error") untrack(startAgain);
     wasOffline = offline;
@@ -592,6 +678,11 @@
 
   // The next episode was already queued for the credits the film is in now.
   let queuedAtCredits = false;
+  // Which one these credits have in the queue, or on its way there: put there again as this page is
+  // left, a film paused in them would bring it back over what another device watched since.
+  let queuedNext: string | null = null;
+  // One at a time, in the order they were asked for: the title's latest is the last one saved.
+  let queueing = Promise.resolve();
 
   // Saved every 10 s while playing, and immediately on pause, exit, end and window close.
   // `doing` tells Trakt and SIMKL, when the profile connected them, what the player is
@@ -611,14 +702,23 @@
     // app or the tab from here on runs nothing that could do it (R-LIB-5).
     const credits = finished && !queuedAtCredits && gotPicture && !!request.video;
     if (!force && !credits && now - lastSaved < 10_000) return Promise.resolve();
+    // Only a link that actually played is worth resuming with.
+    const stream = gotPicture && current ? current.stream : null;
+    const row = progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream });
+    const place: SavedPlace = { time, finished, stream: stream && streamKey(stream) };
+    if (!credits && samePlace(savedPlace, place)) {
+      // The row stays as it is (it may be another device's by now). The services still hear that
+      // the film plays again, or was left past what they count as seen; a browser has none to tell.
+      return force && !inWeb ? api.saveProgress(row, doing, ownerUid, true).catch(() => {}) : Promise.resolve();
+    }
     lastSaved = now;
     // Saved short of them, this episode is the title's latest again: the next time queues anew.
     queuedAtCredits = finished && (queuedAtCredits || credits);
-    // Only a link that actually played is worth resuming with.
-    const stream = gotPicture && current ? current.stream : null;
-    const saved = api
-      .saveProgress(progressRow(request.meta, request.videoId, { positionSecs: time, durationSecs: duration, stream }), doing, ownerUid)
-      .catch(() => {});
+    if (!finished) queuedNext = null;
+    const saved = api.saveProgress(row, doing, ownerUid).then(
+      () => void (savedPlace = place),
+      () => {},
+    );
     // This episode's own save first: a finished one keeps its date on the later saves, so the
     // next one stays the title's latest.
     if (credits) void saved.then(() => queueNext(listedNext));
@@ -700,7 +800,9 @@
         break;
       case "endFile":
         if (e.reason === "error") {
-          failed(t("player.failed", { error: e.error ?? t("player.unknownError") }));
+          // The engines' own words, in English and in codes, are for whoever looks into it.
+          console.warn("player:", e.error);
+          failed(t(gotPicture ? "player.stalled" : "err.no_playable_source"), { dropped: gotPicture });
         } else if (e.reason === "eof" && gotPicture) {
           ended();
         }
@@ -731,7 +833,7 @@
             if (typeof e.value === "number") {
               duration = e.value;
               // A few seconds of "downloading…" instead of the title: move on (or say so).
-              if (isPlaceholder(e.value)) failed(t("player.placeholder"), true);
+              if (isPlaceholder(e.value)) failed(t("player.placeholder"), { clip: true });
               else {
                 settleCredit();
                 askSegmentsSoon();
@@ -828,12 +930,26 @@
   /**
    * An episode was watched to the credits: "Continue watching" moves on to the next one (at
    * the start, or where it was left), like Netflix and Stremio, instead of dropping the series.
-   * Asked as the credits start and again on every way out: the last one asked is the one there.
+   * Asked as the credits start and again on every way out, for one that isn't there yet: the last
+   * one asked is the one there.
    */
   async function queueNext(known?: Video | null) {
     if (owner !== viewer() || !request?.video || duration <= 0 || time / duration < FINISHED) return;
     const next = known !== undefined ? known : await nextVideo().catch(() => null);
     if (!next || !request || owner !== viewer()) return;
+    // Leaving in the credits asks twice, a moment apart: whoever waits, waits for the first.
+    if (next.id === queuedNext) return queueing;
+    queuedNext = next.id;
+    queueing = queueing
+      .then(() => putInQueue(next))
+      .catch(() => {
+        if (queuedNext === next.id) queuedNext = null;
+      });
+    return queueing;
+  }
+
+  async function putInQueue(next: Video) {
+    if (!request) return;
     const started = await api.progress(next.id).catch(() => null);
     if (owner !== viewer()) return;
     if (started && started.positionSecs > 0) {
@@ -841,10 +957,10 @@
       // again as the title's latest, or the one that just finished would drop the series. Already
       // finished: it doesn't come back.
       const finished = started.durationSecs > 0 && started.positionSecs / started.durationSecs >= FINISHED;
-      if (!finished) await api.saveProgress(started, null, ownerUid).catch(() => {});
+      if (!finished) await api.saveProgress(started, null, ownerUid);
       return;
     }
-    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }), null, ownerUid).catch(() => {});
+    await api.saveProgress(progressRow(request.meta, next.id, { positionSecs: 0, durationSecs: duration, stream: null }), null, ownerUid);
   }
 
   /** The title finished: offer the next episode, or leave. */
@@ -857,13 +973,13 @@
     // Over before it could be told from a clip (it never said how long it is): a few seconds
     // of "downloading…", not the title.
     if (creditDue !== null) {
-      failed(t("player.placeholder"), true);
+      failed(t("player.placeholder"), { clip: true });
       return;
     }
     // A link that drops mid-film often looks like an end: well before the credits, it is a
     // failure, and the next source picks up where this one stopped.
     if (endOf(time, duration) === "cutShort") {
-      failed(t("player.cutShort"));
+      failed(t("player.cutShort"), { dropped: true });
       return;
     }
     ending = true;
@@ -1481,7 +1597,7 @@
           runtimeMins = runtimeMinutes(m.runtime);
           seasonless = !hasSeasons(m.videos ?? []);
           // The length may have come first and been judged without the runtime.
-          if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"), true);
+          if (attemptLive && isPlaceholder(duration)) failed(t("player.placeholder"), { clip: true });
           else settleCredit();
         })
         .catch(() => {});
@@ -1602,8 +1718,8 @@
       {#if status === "error"}
         <div class="notice" class:over={videoVisible} role="alert">
           <span class="notice-icon"><Icon name="info" size={26} /></span>
-          <p>{offline ? t("net.offlineWatch") : message}</p>
-          {#if inWeb && !offline}
+          <p>{!offline ? message : net.online ? t("net.cutOff") : t("net.offlineWatch")}</p>
+          {#if inWeb && !offline && !unanswered}
             <!-- The browser was offered only what it plays: the rest is in the apps. -->
             <p class="stats">{t("web.onlyInApp")}</p>
           {/if}
@@ -1611,15 +1727,18 @@
             {#if offline}
               <button class="btn primary" onclick={startAgain}>{t("common.retry")}</button>
             {:else}
-              {#if request && !fallback}
-                <button class="btn primary" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
+              {#if request && !noLinks}
+                <button class="btn" class:primary={!fallback || unanswered} onclick={startAgain}>{t("common.retry")}</button>
               {/if}
-              {#if request && noLinks}
-                <button class="btn primary" onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
+              {#if request && !fallback}
+                <button class="btn" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
+              {/if}
+              {#if request && (noLinks || unanswered)}
+                <button class="btn" class:primary={noLinks} onclick={() => leaveFor("/addons")}>{t("detail.manageAddons")}</button>
               {:else if request}
                 <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
               {/if}
-              {#if inWeb}
+              {#if inWeb && !unanswered}
                 <a class="btn" href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
               {/if}
             {/if}

@@ -192,6 +192,45 @@ fn the_player_is_told_to_the_services_once_per_change() {
     assert_eq!(s.step(P, v, f64::NAN, Playing), None);
 }
 
+/// A film left paused here and watched further on another device, then closed here: a stop would
+/// date the old place now, and the next import would bring it back over the later one.
+#[test]
+fn leaving_a_film_where_it_was_paused_gives_its_place_no_new_date() {
+    use Playback::*;
+    let paused = |fraction: f64, ago: i64| {
+        let mut s = Scrobbler::default();
+        s.step(P, "tt1", fraction, Playing);
+        s.step(P, "tt1", fraction, Paused);
+        s.current.as_mut().unwrap().at -= ago;
+        s
+    };
+    for ago in [0, 7200] {
+        // The pause said where it was.
+        let mut s = paused(0.2, ago);
+        assert_eq!(s.step_unmoved(P, "tt1", 0.2, Stopped), None);
+        // Left while playing: "watching now" ends there.
+        let mut s = paused(0.2, ago);
+        let again = s.step_unmoved(P, "tt1", 0.2, Playing);
+        assert_eq!(again, Some(Scrobble::Start));
+        let left = s.step_unmoved(P, "tt1", 0.2, Stopped);
+        assert_eq!(left, Some(Scrobble::Stop));
+    }
+    // Moved while paused: they get that place as it is saved, and again leaving adds nothing.
+    let mut s = paused(0.2, 7200);
+    let moved = s.step(P, "tt1", 0.6, Paused);
+    assert_eq!(moved, Some(Scrobble::Pause));
+    assert_eq!(s.step_unmoved(P, "tt1", 0.6, Stopped), None);
+    // From the services' 80% on only leaving counts it as watched: when it was paused.
+    let mut s = paused(0.85, 0);
+    let left = s.step_unmoved(P, "tt1", 0.85, Stopped);
+    assert_eq!(left, Some(Scrobble::Stop));
+    let mut s = paused(0.85, 7200);
+    let then = s.current.as_ref().unwrap().at;
+    let left = s.step_unmoved(P, "tt1", 0.85, Stopped);
+    assert_eq!(left, Some(Scrobble::SeenAt(then)));
+    assert_eq!(s.step_unmoved(P, "tt1", 0.85, Stopped), None, "said once");
+}
+
 #[test]
 fn failed_marks_wait_longer_each_time() {
     assert_eq!(backoff(0), 60);
@@ -1072,6 +1111,31 @@ async fn a_watched_stop_waits_in_the_queue_while_it_is_sent() {
         .scrobble(&f.store, P, "tt1", "movie", 0.95, Scrobble::Stop)
         .await;
     assert_eq!(f.queued(Service::Trakt) + f.queued(Service::Simkl), 0);
+}
+
+/// Paused near its end hours ago and only left now: seen back then, so the next import still takes
+/// it for this app's own stop (`an_import_does_not_finish_what_was_left_near_the_end_here`).
+#[tokio::test]
+async fn a_film_left_long_after_its_pause_is_seen_when_it_was_paused() {
+    let f = fake().await;
+    f.connect(Service::Trakt, None);
+    Mock::given(method("POST"))
+        .and(path("/sync/history"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&f.server)
+        .await;
+    let left = Scrobble::SeenAt(86_400);
+    f.trackers
+        .scrobble(&f.store, P, "tt1", "movie", 0.85, left)
+        .await;
+    let sent = f.bodies("/sync/history").await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["movies"][0]["watched_at"],
+        json!("1970-01-02T00:00:00+00:00")
+    );
+    assert_eq!(f.server.received_requests().await.unwrap().len(), 1);
+    assert_eq!(f.queued(Service::Trakt), 0);
 }
 
 /// Two quick clicks: the queue goes out once.

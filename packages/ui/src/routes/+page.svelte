@@ -15,12 +15,15 @@
   }>();
   // Report the launch time once, the first time Home has settled its hero (or that it has none).
   let reported = false;
+  /** How often an emptied kids home looks whether TMDB may be asked again (it reads a clock). */
+  const KIDS_CHECK_MS = 15_000;
 </script>
 
 <script lang="ts">
   import { beforeNavigate } from "$app/navigation";
   import { t } from "#lib/i18n/index.svelte.ts";
   import { api, listen } from "#lib/api.ts";
+  import { cacheClear } from "#lib/cache.ts";
   import { rowKey } from "#lib/catalogs.ts";
   import { pickFeatured } from "#lib/featured.ts";
   import { buildRows } from "#lib/homeRows.ts";
@@ -29,9 +32,11 @@
   import Icon from "#lib/components/Icon.svelte";
   import ResumeCard from "#lib/components/ResumeCard.svelte";
   import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
+  import { refreshSeen, seenFilter, seenNow } from "#lib/seenTitles.svelte.ts";
   import PosterCard from "#lib/components/PosterCard.svelte";
   import Shelf from "#lib/components/Shelf.svelte";
   import { layout } from "#lib/layout.svelte.ts";
+  import { nuvioHere } from "#lib/platform.ts";
   import { dismissHint as dismissInstall, hint as installHint, install, pwa } from "#lib/pwa.svelte.ts";
   import { nothingPlays } from "#lib/sources.ts";
   import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "#lib/types.ts";
@@ -39,6 +44,13 @@
   import { isKids } from "#lib/session.svelte.ts";
 
   const { back, keep } = openView();
+  /** The highlights as they were left, without what was seen since (R-LIB-12). */
+  function leftToSee(list: MetaPreview[] | null) {
+    const hidden = seenNow();
+    if (!list?.length || !hidden) return list;
+    const left = list.filter((m) => !hidden(m.id));
+    return left.length ? left : null;
+  }
   let catalogs = $state.raw<CatalogRef[] | null>(back?.catalogs ?? null);
   // Rows the add-ons offer before the person hid some: none at all means "install one".
   let offered = $state(back?.offered ?? 0);
@@ -54,7 +66,7 @@
   );
   // The hero's titles. `null`: still looking (placeholder); `[]`: none of the rows has wide
   // artwork (or they failed), so there's no hero and the rows start at the top.
-  let featured = $state.raw<MetaPreview[] | null>(back?.featured ?? null);
+  let featured = $state.raw<MetaPreview[] | null>(leftToSee(back?.featured ?? null));
   let importHint = $state(back?.importHint ?? false);
   // None of the add-ons gives videos (a first launch brings only catalogs and subtitles): the
   // rows fill with posters, but Watch would find nothing. Said up front, with the way out.
@@ -63,6 +75,9 @@
   let pageY = $state(0);
   // A kids profile that can be shown nothing (no TMDB, the switch off, TMDB resting): said why.
   let kidsBlocked = $state<KidsStatus["blocked"]>(back?.kidsBlocked ?? null);
+  const whyNothing = async () => (isKids() ? (await api.kidsStatus().catch(() => null))?.blocked ?? null : null);
+  // Moves on when rows that came back empty are to be asked again.
+  let rowsAsked = $state(0);
   beforeNavigate(() =>
     keep({ catalogs, offered, discovered, resume, saved, featured, importHint, noSources, sourcesHintDismissed, kidsBlocked }),
   );
@@ -89,8 +104,10 @@
       api.addons().catch(() => null),
     ]);
     if (mine !== loadSeq) return;
-    kidsBlocked = isKids() ? await api.kidsStatus().then((s) => s.blocked, () => null) : null;
+    // A reason already up stays until the hero has been asked: only then is it known to be over.
+    const blocked = (await whyNothing()) ?? kidsBlocked;
     if (mine !== loadSeq) return;
+    kidsBlocked = blocked;
     noSources = installed !== null && nothingPlays(installed);
     boardFailed = all === null;
     if (all === null) return;
@@ -103,16 +120,47 @@
     saved = newestFirst(lib);
     // The hero shows the top of the first catalog that has wide artwork. A refresh keeps the
     // current one up until the new answer is in, so a sync doesn't flash the placeholder.
-    const picked = await pickFeatured(board, (c) => api.catalog(c), () => mine !== loadSeq);
+    const unseen = async (c: CatalogRef) => {
+      const list = api.catalog(c);
+      const [all, hidden] = await Promise.all([list, seenFilter(list)]);
+      return hidden ? all.filter((m) => !hidden(m.id)) : all;
+    };
+    const picked = await pickFeatured(board, unseen, () => mine !== loadSeq);
     if (picked === undefined) return;
     featured = picked;
     // After the rows: the marks may ask add-ons for title pages older than 12 hours.
-    refreshNewEpisodes().catch(() => {});
+    // Those pages then say which series were seen whole.
+    refreshNewEpisodes().then(() => refreshSeen(), () => {});
     if (!reported) {
       reported = true;
       requestAnimationFrame(() => api.appReady("home"));
     }
+    // Asked again: TMDB may have gone to rest with this very load.
+    const now = await whyNothing();
+    if (mine !== loadSeq) return;
+    if (kidsBlocked && !now) rowsAsked++;
+    kidsBlocked = now;
   }
+
+  // TMDB rests for a while, then may be asked again: so are the hero and the rows. The pages'
+  // empty lists from meanwhile are no good either.
+  $effect(() => {
+    if (kidsBlocked !== "resting") return;
+    let timer = setTimeout(check, KIDS_CHECK_MS);
+    let over = false;
+    async function check() {
+      const still = await api.kidsStatus().then((s) => s.blocked === "resting", () => true);
+      if (!still && !over) {
+        cacheClear();
+        await load();
+      }
+      if (!over) timer = setTimeout(check, KIDS_CHECK_MS);
+    }
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  });
 
   // First run with Nuvio installed: offer to bring the data over, once.
   async function checkImportHint() {
@@ -190,7 +238,7 @@
     {#if !kids}
       <div class="welcome-actions">
         <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
-        <a class="btn" href="/import">{t("home.importOther")}</a>
+        <a class="btn" href="/import">{t(nuvioHere ? "home.importOther" : "onboarding.importStremio")}</a>
       </div>
     {/if}
   </div>
@@ -271,8 +319,8 @@
       </Shelf>
     {/if}
 
-    {#each rows as row, i (`${row.key}:${i}`)}
-      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} />
+    {#each rows as row, i (`${row.key}:${i}:${rowsAsked}`)}
+      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} hideSeen={!row.ranked} />
     {/each}
   </div>
 {/if}

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  airedEpisodes,
   FINISHED,
   LONG_SEASON,
   endOf,
@@ -46,7 +47,7 @@ describe("episodes", () => {
     const soon = { ...ep(1, 2), released: "2026-12-27T00:00:00.000Z" };
     expect(nextEpisode([ep(1, 1), soon], "tt1:1:1")).toBe(soon);
     expect(nextToPlay(soon, now)).toBeNull();
-    expect(nextToPlay(soon, Date.parse("2026-12-27T00:00:01Z"))).toBe(soon);
+    expect(nextToPlay(soon, new Date(2026, 11, 27, 15).getTime())).toBe(soon);
     // No date given: it plays.
     expect(nextToPlay(ep(1, 2), now)).toEqual(ep(1, 2));
     expect(nextToPlay(null, now)).toBeNull();
@@ -154,6 +155,39 @@ describe("episodes", () => {
   });
 });
 
+// Add-ons write a day without an hour as midnight UTC, which in the Americas is still the evening
+// before: the episode comes out with the day it names, as its date is shown.
+describe("an episode dated with only a day", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each(["2027-01-15", "2027-01-15T00:00:00.000Z"])("%s_is_out_from_that_day_on_here", (released) => {
+    const v = { ...ep(1, 6), released };
+    const soon = (now: string) => seasonSummaries([v], new Set(), Date.parse(now))[0].soon;
+    vi.stubEnv("TZ", "America/Sao_Paulo");
+    expect(new Date("2027-01-15T00:30:00Z").getDate()).toBe(14);
+    // 21:30 on the 14th there.
+    expect(upcoming(v, Date.parse("2027-01-15T00:30:00Z"))).toBe(true);
+    expect(nextToPlay(v, Date.parse("2027-01-15T00:30:00Z"))).toBeNull();
+    expect(soon("2027-01-15T00:30:00Z")).toBe(true);
+    // Past midnight.
+    expect(upcoming(v, Date.parse("2027-01-15T03:01:00Z"))).toBe(false);
+    expect(soon("2027-01-15T03:01:00Z")).toBe(false);
+    // East of Greenwich the add-on's own instant stays: nobody has it before.
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    expect(upcoming(v, Date.parse("2027-01-14T23:59:00Z"))).toBe(true);
+    expect(upcoming(v, Date.parse("2027-01-15T00:01:00Z"))).toBe(false);
+  });
+
+  it("with_an_hour_the_hour_decides", () => {
+    vi.stubEnv("TZ", "America/Sao_Paulo");
+    const v = { ...ep(1, 6), released: "2027-01-15T02:00:00Z" };
+    expect(upcoming(v, Date.parse("2027-01-15T01:59:00Z"))).toBe(true);
+    expect(upcoming(v, Date.parse("2027-01-15T02:01:00Z"))).toBe(false);
+  });
+});
+
 // The title page draws part of a long season; the rest is one button away.
 describe("episodeWindow", () => {
   const season = (n: number) => Array.from({ length: n }, (_, i) => ep(1, i + 1));
@@ -220,5 +254,25 @@ describe("endOf", () => {
   });
   it("an unknown length is never a drop", () => {
     expect(endOf(10, 0)).toBe("finished");
+  });
+});
+
+describe("the episodes that are out", () => {
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  const ep = (season: number, episode: number, released?: string) => ({ id: `tt1:${season}:${episode}`, season, episode, released }) as Video;
+  const ids = (videos: Video[]) => [...airedEpisodes(videos, now)];
+
+  it("an undated one after an announced one isn't out either", () => {
+    const season = [ep(1, 1, "2026-12-01"), ep(1, 2, "2026-12-08"), ep(1, 3, "2026-12-31"), ep(1, 4), ep(1, 5), ep(2, 1)];
+    expect(ids(season)).toEqual(["tt1:1:1", "tt1:1:2"]);
+  });
+
+  it("without dates everything counts as out, and extras are judged by their own", () => {
+    expect(ids([ep(1, 1), ep(1, 2)])).toEqual(["tt1:1:1", "tt1:1:2"]);
+    expect(ids([ep(0, 1), ep(1, 1, "2026-12-31"), ep(1, 2)])).toEqual(["tt1:0:1"]);
+  });
+
+  it("one with its own past date is out, whatever comes before it", () => {
+    expect(ids([ep(1, 1, "2026-12-31"), ep(1, 2, "2026-12-01")])).toEqual(["tt1:1:2"]);
   });
 });
