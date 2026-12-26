@@ -49,6 +49,7 @@ pub fn run() {
             commands: &["device_insets"],
             handler: Box::new(tauri::generate_handler![player::device_insets]),
             on_start: init_tls,
+            open_window: tutio_shell::open_as_configured,
             in_foreground: player::in_foreground,
         },
     );

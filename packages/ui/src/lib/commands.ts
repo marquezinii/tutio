@@ -305,6 +305,9 @@ export type Commands = {
   device_insets: Cmd<None, Insets>;
   discord_available: Cmd<None, boolean>;
   discord_presence: Cmd<{ now: NowPlaying | null }, void>;
+  addon_links_on: Cmd<None, boolean>;
+  addon_links_set: Cmd<{ on: boolean }, void>;
+  addon_link_take: Cmd<None, string | null>;
   media_controls: Cmd<{ now: MediaPanel | null }, void>;
 };
 
@@ -448,6 +451,9 @@ const names: { [K in CommandName]: true } = {
   device_insets: true,
   discord_available: true,
   discord_presence: true,
+  addon_links_on: true,
+  addon_links_set: true,
+  addon_link_take: true,
   media_controls: true,
 };
 export const COMMANDS = Object.keys(names) as CommandName[];

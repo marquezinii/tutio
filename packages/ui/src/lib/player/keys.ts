@@ -28,6 +28,8 @@ export interface KeyContext {
   fullscreen: boolean;
   /** Focus is on a button: Space presses it. */
   onButton: boolean;
+  /** F11 is the app's (Windows). In a browser it is the browser's own full screen. */
+  f11: boolean;
 }
 
 interface KeyLike {
@@ -77,7 +79,7 @@ export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | nul
     case "<":
       return { kind: "speed", by: -1 };
     // Subtitles earlier / later by a step (lib/player/delay.ts), as in mpv. Audio delay has no
-    // key: mpv's is Ctrl + / -, which are the window's (zoom) and never reach the player here.
+    // key: mpv's is Ctrl + / -, which change the size of the interface (lib/windowInput.ts).
     case "z":
     case "Z":
       return { kind: "subDelay", by: -1 };
@@ -93,6 +95,8 @@ export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | nul
     case "f":
     case "F":
       return { kind: "fullscreen" };
+    case "F11":
+      return ctx.f11 ? { kind: "fullscreen" } : null;
     case "Escape":
       if (ctx.cardOpen) return { kind: "closeCard" };
       return ctx.fullscreen ? { kind: "fullscreen" } : { kind: "back" };

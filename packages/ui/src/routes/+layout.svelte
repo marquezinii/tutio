@@ -3,11 +3,14 @@
   import "../app.css";
   import { goto, onNavigate } from "$app/navigation";
   import { navigating, page } from "$app/state";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import ProfileGate from "#lib/components/ProfileGate.svelte";
   import PinPrompt from "#lib/components/PinPrompt.svelte";
   import BottomNav from "#lib/components/BottomNav.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
-  import { isAndroid } from "#lib/platform.ts";
+  import { addonLink } from "#lib/addonLink.svelte.ts";
+  import { isAndroid, isDesktopApp } from "#lib/platform.ts";
+  import { keepsMenu, wheelNotches, windowKey, zoomed, type Zoom } from "#lib/windowInput.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import Welcome from "#lib/components/Welcome.svelte";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
@@ -17,7 +20,7 @@
   import { net } from "#lib/net.svelte.ts";
   import { CONTACT } from "#lib/feedback.ts";
   import { untrack } from "svelte";
-  import { locale, setLocale, systemLocale, t } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, locale, setLocale, systemLocale, t } from "#lib/i18n/index.svelte.ts";
   import { showSavedLanguage, startLanguage } from "#lib/savedLanguage.ts";
   import { idle, watchIdle } from "#lib/idle.svelte.ts";
   import { answerPin } from "#lib/pin.svelte.ts";
@@ -130,6 +133,41 @@
       box?.select();
     } else goto("/search");
   }
+  // The Windows app: the window is no browser tab (lib/windowInput.ts).
+  $effect(() => {
+    if (!isDesktopApp) return;
+    let size = 1;
+    const zoom = (how: Zoom) => {
+      size = zoomed(size, how);
+      getCurrentWebview().setZoom(size).catch(() => {});
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const action = windowKey(e);
+      if (!action) return;
+      e.preventDefault();
+      if (action === "back") history.back();
+      else if (action === "forward") history.forward();
+      else zoom(action);
+    };
+    // Ctrl + wheel, and a touchpad's pinch, which arrives as one.
+    const notches = wheelNotches();
+    const onWheel = (e: WheelEvent) => {
+      const turned = e.ctrlKey ? notches(e) : 0;
+      if (turned) zoom(turned > 0 ? "smaller" : "larger");
+    };
+    // While developing, the menu is how to inspect an element.
+    const onMenu = (e: MouseEvent) => {
+      if (!import.meta.env.DEV && !keepsMenu(e.target as Element | null)) e.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("wheel", onWheel, { passive: true });
+    document.addEventListener("contextmenu", onMenu);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("wheel", onWheel);
+      document.removeEventListener("contextmenu", onMenu);
+    };
+  });
   $effect(() => {
     document.addEventListener("click", openOutside);
     document.addEventListener("keydown", searchShortcut);
@@ -276,6 +314,37 @@
       });
     });
   });
+
+  // An "Install" button on the web opened the Windows app (R-ADD-2): its address goes to the
+  // Add-ons page, for the person to confirm. Never over a film, nor before somebody said who is
+  // watching: who that is decides whether add-ons may change.
+  const takesLinks = !isAndroid && !inWeb;
+  let linksHeard = $state(0);
+  let linkRefused = $state<string | null>(null);
+  $effect(() => {
+    if (!takesLinks) return;
+    const off = listen("addon-link", () => linksHeard++);
+    // One that came between the first question and this has nobody else to tell of it.
+    off.then(() => linksHeard++, () => {});
+    return () => void off.then((f) => f());
+  });
+  $effect(() => {
+    void linksHeard;
+    if (!takesLinks || !ready || showGate || onboarding.open || isPlayer) return;
+    api.takeAddonLink().then(
+      (address) => {
+        if (!address) return;
+        addonLink.asked = address;
+        return goto("/addons");
+      },
+      (e) => (linkRefused = errorTextOr(e, "err.unexpected")),
+    );
+  });
+  $effect(() => {
+    if (!linkRefused) return;
+    const gone = setTimeout(() => (linkRefused = null), 6000);
+    return () => clearTimeout(gone);
+  });
 </script>
 
 <svelte:window bind:scrollY />
@@ -314,6 +383,7 @@
     {/key}
     {#if layout.mobile}<BottomNav />{/if}
     {#if notice}<UpdateNotice />{/if}
+    {#if linkRefused}<p class="toast" role="alert">{linkRefused}</p>{/if}
     <!-- Kept in the browser, Tutio opens without internet: what is on this device is all there is. -->
     {#if inWeb && !net.online}<p class="offline" role="status">{t("net.offline")}</p>{/if}
   {/if}
