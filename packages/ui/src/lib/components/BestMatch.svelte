@@ -247,8 +247,8 @@
   }
   :global(html.mobile) .shade {
     background:
-      linear-gradient(to top, var(--ink) 4%, rgba(13, 16, 25, 0.55) 42%, transparent 74%),
-      linear-gradient(to bottom, rgba(13, 16, 25, 0.88) 0%, rgba(13, 16, 25, 0.66) 34%, transparent 62%);
+      linear-gradient(to top, var(--ink) 2%, rgba(13, 16, 25, 0.62) 24%, transparent 48%),
+      linear-gradient(to bottom, rgba(13, 16, 25, 0.74) 0%, rgba(13, 16, 25, 0.6) 36%, transparent 60%);
   }
   :global(html.mobile) .why {
     margin-bottom: 14px;
