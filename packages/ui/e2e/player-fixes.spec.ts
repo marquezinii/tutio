@@ -272,6 +272,26 @@ test.describe("an episode resumed from Home", () => {
   });
 });
 
+test("a film is called in the player as on its page, and saved under the add-on's name", async ({ page, context }) => {
+  const core = await webVersion(context, { "a.wav": {} });
+  core.answers.setting_get = ({ key }: { key: string }) => ({ language: "pt-BR", welcome_done: "1" })[key] ?? null;
+  core.answers.language_get = "pt-BR";
+  core.answers.localize_available = true;
+  core.answers.localize = ({ items }: { items: object[] }) => items.map(() => ({ name: "Filme Longo" }));
+  await page.goto(`/detail/movie/${MOVIE.id}`);
+  const name = page.getByRole("heading", { name: "Filme Longo", level: 1 });
+  await expect(name).toBeVisible();
+  await page.getByRole("button", { name: "Assistir", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pausar", exact: true })).toBeVisible();
+  await expect(name).toBeVisible();
+  await expect(page).toHaveTitle("Filme Longo | Tutio");
+  expect(await page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe("Filme Longo");
+  await expect.poll(() => position(page)).toBeGreaterThan(1);
+  await page.keyboard.press("k");
+  await expect.poll(() => saved(core).length).toBeGreaterThan(0);
+  expect(saved(core).at(-1)).toMatchObject({ name: MOVIE.name });
+});
+
 test.describe("before the first picture", () => {
   test("a click on the loading film doesn't pause it", async ({ page, context }) => {
     let answer = () => {};

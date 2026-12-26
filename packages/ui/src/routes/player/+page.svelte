@@ -21,6 +21,7 @@
   import { navigating } from "$app/state";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
   import { castOfVideo, peopleOn } from "#lib/cast.ts";
+  import { localized, request as askLocalized } from "#lib/localize.svelte.ts";
   import { answerClosing, saveBeforeClosing } from "#lib/closing.ts";
   import { wheelNotches } from "#lib/windowInput.ts";
   import type { Playback } from "#lib/commands.ts";
@@ -335,6 +336,11 @@
     if (!v.season && seasonless !== false) return seasonless && v.episode != null ? t("detail.episode", { n: v.episode }) : "";
     return t("episode.short", { s: v.season ?? 0, e: v.episode ?? 0 });
   }
+  // Called as its card and its page call it; what is saved keeps the add-on's own name.
+  const shownName = $derived(request ? (localized(request.meta)?.name ?? request.meta.name) : "");
+  $effect(() => {
+    if (request) askLocalized(request.meta);
+  });
   // Series: the show on top, the episode under it (its code, then its title when known). Resumed
   // from Home, only its id is known until the title's page answers.
   let episode = $state.raw(request?.video);
@@ -856,7 +862,7 @@
     const playing = !exiting && !ending && gotPicture && (status === "playing" || status === "buffering");
     const now = playing
       ? {
-          title: request.meta.name,
+          title: shownName,
           season: episode?.season ?? null,
           episode: episode?.episode ?? null,
           episodeTitle: episode?.title ?? null,
@@ -1467,9 +1473,8 @@
   // film is in the small window (PlayerPlugin.kt): it only learns what is playing.
   const nowPlaying = $derived.by(() => {
     if (!request) return null;
-    const { meta } = request;
     const code = [episodeCode, episodeTitle].filter(Boolean).join(" · ");
-    return code ? { title: code, show: meta.name } : { title: meta.name };
+    return code ? { title: code, show: shownName } : { title: shownName };
   });
   const systemControls: Controls = {
     play: () => paused && togglePause(),
@@ -1845,7 +1850,7 @@
   });
 </script>
 
-<svelte:head><title>{request?.meta.name ? `${request.meta.name} | Tutio` : "Tutio"}</title></svelte:head>
+<svelte:head><title>{shownName ? `${shownName} | Tutio` : "Tutio"}</title></svelte:head>
 
 <!-- Sync at the foot of a column of the audio and subtitles panel: −, the delay, +, and back to
      0. Each tap leaves the panel open (several are usually needed). -->
@@ -1895,7 +1900,7 @@
       <button class="ctl" onclick={exit} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
       {#if request}
         <div class="heading">
-          <h1 class="show">{request.meta.name}</h1>
+          <h1 class="show">{shownName}</h1>
           {#if episodeCode || episodeTitle}
             <p class="episode">
               {#if episodeCode}<span class="code">{episodeCode}</span>{/if}
