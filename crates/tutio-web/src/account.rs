@@ -85,6 +85,7 @@ impl Web {
     /// [`Self::run_sync`] with the sync lock already held.
     async fn sync_locked(&self) -> Result<SyncReport, String> {
         let cloud = self.configured_cloud()?;
+        let refused = self.status.lock().unwrap().needs_sign_in;
         let mut session = self
             .session
             .lock()
@@ -95,7 +96,7 @@ impl Web {
             tutio_core::sync::run_cycle(&self.client, &cloud, &mut session, &self.store).await;
         // A refresh that went through is kept even when the rest of the cycle failed.
         *self.session.lock().unwrap() = Some(session);
-        match result {
+        let outcome = match result {
             Ok(cycle) => {
                 let _ = self.reload_addons();
                 let switched = {
@@ -113,19 +114,26 @@ impl Web {
                 if cycle.changed() || switched {
                     self.host.emit("sync-changed");
                 }
-                if let Some(e) = cycle.push_error {
-                    tracing::warn!(error = %e, "sync push failed");
-                    self.status.lock().unwrap().failed(&e);
-                    return Err(err(e));
+                match cycle.push_error {
+                    Some(e) => {
+                        tracing::warn!(error = %e, "sync push failed");
+                        self.status.lock().unwrap().failed(&e);
+                        Err(err(e))
+                    }
+                    None => Ok(cycle.report),
                 }
-                Ok(cycle.report)
             }
             Err(e) => {
                 tracing::warn!(error = %e, "sync failed");
                 self.status.lock().unwrap().failed(&e);
                 Err(err(e))
             }
+        };
+        // Signed out from elsewhere, or back: the screens say so (E-4).
+        if self.status.lock().unwrap().needs_sign_in != refused {
+            self.host.emit("sync-changed");
         }
+        outcome
     }
 
     /// The page's background sync (shortly after opening, then every two minutes while the

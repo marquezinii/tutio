@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { modal } from "#lib/a11y.ts";
+  import { accountPage } from "#lib/accountPage.ts";
+  import { api, listen } from "#lib/api.ts";
   import { closeOnBack } from "#lib/back.ts";
   import { pinInput, pinReady } from "#lib/pin.ts";
   import { answerPin, pinPrompt } from "#lib/pin.svelte.ts";
   import { isDesktopApp } from "#lib/platform.ts";
+  import { isKids } from "#lib/session.svelte.ts";
   import Avatar from "./Avatar.svelte";
 
   // Asks the PIN of the profile being chosen (lib/pin.svelte.ts); the backend checks it and
@@ -12,6 +15,7 @@
   let pin = $state("");
   let busy = $state(false);
   let now = $state(Date.now());
+  let field = $state<HTMLInputElement>();
 
   const profile = $derived(pinPrompt.profile);
   $effect(() => {
@@ -20,12 +24,25 @@
   const note = $derived(pinPrompt.note);
   const waitLeft = $derived(note?.kind === "wait" ? Math.max(0, Math.ceil((pinPrompt.at + note.seconds * 1000 - now) / 1000)) : 0);
 
-  // A new answer from the backend: the field empties for the next try.
+  // A new answer from the backend: the field empties for the next try, and has the focus again
+  // whichever button sent the last one.
   $effect(() => {
     void pinPrompt.at;
     pin = "";
     busy = false;
+    field?.focus({ preventScroll: true });
   });
+
+  // Another PIN, or none any more, came from the account's page: the backend says what holds now.
+  $effect(() => {
+    if (!profile) return;
+    const off = listen("sync-changed", () => {
+      if (!pin && !busy) answerPin("");
+    });
+    return () => void off.then((f) => f());
+  });
+  // A child is told who changes a PIN, and given no way there (R-PROF-10).
+  const child = $derived(pinPrompt.grownUp || isKids());
   // This has been here since the app opened: a pause counts from the answer, not from then.
   $effect.pre(() => {
     void pinPrompt.at;
@@ -52,7 +69,7 @@
     <div class="pin" role="dialog" aria-modal="true" aria-labelledby="pin-title" use:modal={{ onEscape: () => answerPin(null) }}>
     <form onsubmit={submit}>
       <Avatar name={profile.name} color={profile.color} avatar={profile.avatar} size={72} />
-      <h2 id="pin-title">{pinPrompt.grownUp ? t("kids.exitTitle") : t("pin.title", { name: profile.name })}</h2>
+      <h2 id="pin-title">{pinPrompt.grownUp ? (profile.locked ? t("kids.exitAsk", { name: profile.name }) : t("kids.exitTitle")) : t("pin.title", { name: profile.name })}</h2>
       <!-- svelte-ignore a11y_autofocus -->
       <input
         class="field"
@@ -63,19 +80,33 @@
         aria-label={t("pin.label")}
         aria-describedby="pin-note"
         autofocus
-        disabled={waitLeft > 0}
+        bind:this={field}
+        readonly={waitLeft > 0}
+        aria-disabled={waitLeft > 0}
         value={pin}
         oninput={(e) => (pin = e.currentTarget.value = pinInput(e.currentTarget.value))}
       />
-      <p id="pin-note" class:err={note?.kind !== "required"} role={note?.kind === "required" ? undefined : "alert"}>
-        {#if waitLeft > 0}
-          {t("pin.wait", { seconds: waitLeft })}
-        {:else if note?.kind === "wrong"}
-          {t("pin.wrong")}
-        {:else}
-          {t("pin.hint")}
-        {/if}
-      </p>
+      <!-- Each answer is said again, also the same one twice; a pause once, not every second. -->
+      {#key pinPrompt.at}
+        <p id="pin-note" class:err={note?.kind !== "required"} role={note?.kind === "required" ? undefined : "alert"}>
+          {#if note?.kind === "wait" && waitLeft > 0}
+            <span class="said">{t("pin.wait", { seconds: note.seconds })}</span>
+            <span aria-hidden="true">{t("pin.wait", { seconds: waitLeft })}</span>
+          {:else if note?.kind === "wrong"}
+            {t("pin.wrong")}
+          {:else}
+            {t("pin.hint")}
+          {/if}
+        </p>
+      {/key}
+      {#if note && note.kind !== "required"}
+        <p class="forgot">
+          {t("pin.forgot")}
+          {#if !child}
+            <button type="button" class="link" onclick={() => api.openLink(accountPage(locale())).catch(() => {})}>{t("profile.account")}</button>
+          {/if}
+        </p>
+      {/if}
       <div class="actions">
         <button type="button" class="btn" onclick={() => answerPin(null)}>{t("pin.cancel")}</button>
         <button class="btn primary" disabled={!pinReady(pin) || waitLeft > 0 || busy}>{t("pin.open")}</button>
@@ -130,6 +161,26 @@
   }
   p.err {
     color: var(--danger);
+  }
+  input:read-only {
+    opacity: 0.55;
+  }
+  .said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .forgot {
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .link {
+    color: var(--snow);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .actions {
     display: flex;

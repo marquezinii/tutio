@@ -124,7 +124,7 @@ impl Store {
             "DELETE FROM settings WHERE key LIKE ?1 || '%' OR key LIKE ?2 || '%'
                OR key LIKE ?3 || '%' OR key LIKE ?4 || '%'
                OR key LIKE ?5 || '%' OR key LIKE ?6 || '%' OR key = ?7 OR key LIKE ?8 || '%'
-               OR key IN (?9, ?10, ?11, ?12, ?13)",
+               OR key IN (?9, ?10, ?11, ?12, ?13, ?14)",
             [
                 keys::CURSOR_PREFIX,
                 keys::PENDING_ADDONS_PREFIX,
@@ -140,6 +140,7 @@ impl Store {
                 keys::SYNC_DEVICE,
                 keys::SYNC_SESSION,
                 keys::HOME,
+                keys::TRACKER_CODES,
             ],
         )?;
         tx.execute(

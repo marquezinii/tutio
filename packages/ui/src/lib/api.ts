@@ -1,5 +1,6 @@
 import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type EventCallback } from "@tauri-apps/api/event";
+import { linkOpened } from "./accountPage";
 import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
@@ -173,6 +174,7 @@ export const api = {
    * is sent away on purpose: Android doesn't swap in an update while they're there. */
   openLink: (url: string) => {
     holdUpdates(AWAY_MS);
+    linkOpened(url);
     return invoke("open_link", { url });
   },
   updateStatus: () => invoke("update_status"),

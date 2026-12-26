@@ -109,7 +109,7 @@ if (typeof window !== "undefined")
   window.addEventListener("mock:tmdb", (e) => (tmdbRests = !(e as CustomEvent<boolean>).detail));
 // `?refused`: signed in to an account whose server no longer takes this device's session, as after
 // deleting the account (or changing its password) somewhere else.
-const refused = typeof location !== "undefined" && new URLSearchParams(location.search).has("refused");
+let refused = typeof location !== "undefined" && new URLSearchParams(location.search).has("refused");
 if (refused) settings.set("mock.email", "ana@example.com");
 // `?calendar=`: `partial` and `down` lose one or all of the followed series until the person asks
 // again; `twice` follows the first one under two ids, as with two metadata add-ons.
@@ -194,6 +194,8 @@ export function changeProfiles(changed: (Partial<Profile> & { lang?: string })[]
   profiles = profiles.map((p) => {
     const { lang, ...fields } = changed.find((c) => c.id === p.id) ?? {};
     if (lang) layOver(prefsKey(p.id), { lang });
+    // Another PIN, or none: the wrong ones typed before don't count against it.
+    if ("locked" in fields) [wrongPins, pinPausedUntil] = [0, 0];
     return { ...p, ...fields };
   });
 }
@@ -221,6 +223,12 @@ type MockTracker = { user: string | null; needsReconnect: boolean; importedAt: n
 const trackers = new Map<string, MockTracker>();
 const trackerPolls = new Map<string, number>();
 const trackerKey = (service: string) => `${active}|${service}`;
+const mockCode = (service: string) => ({
+  userCode: service === "trakt" ? "5055CC52" : "ABCDE",
+  verificationUrl: service === "trakt" ? "https://trakt.tv/activate" : "https://simkl.com/pin",
+  interval: 1,
+  expiresIn: 600,
+});
 const TRACKER_USERS: Record<string, string> = { trakt: "felipe-trakt", simkl: "felipe-simkl" };
 /** The mock's stand-in for TMDB's ratings: a kids profile sees animation and family titles. */
 const forKids = (m: MetaPreview) =>
@@ -258,6 +266,10 @@ const desktopOnly = (cmd: string) => async (): Promise<never> => {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const signIn = (email: string): SyncInfo => {
   settings.set("mock.email", email);
+  if (refused) {
+    refused = false;
+    tell("sync-changed");
+  }
   if (family) {
     profiles = [
       { id: 2, uid: "a", name: "Felipe", color: "#8CB476", avatar: "a02", position: 0, locked: true },
@@ -750,17 +762,13 @@ const handlers: Handlers = {
             needsReconnect: c?.needsReconnect ?? false,
             importedAt: c?.importedAt ?? null,
             leftOut: c?.leftOut ?? 0,
+            connecting: trackerPolls.has(trackerKey(service)) ? mockCode(service) : null,
           };
         }),
   tracker_connect: ({ service }) => {
     if (isKids()) throw new Error("kids_profile");
     trackerPolls.set(trackerKey(service), 0);
-    return {
-      userCode: service === "trakt" ? "5055CC52" : "ABCDE",
-      verificationUrl: service === "trakt" ? "https://trakt.tv/activate" : "https://simkl.com/pin",
-      interval: 1,
-      expiresIn: 600,
-    };
+    return mockCode(service);
   },
   tracker_poll: async ({ service }) => {
     const key = trackerKey(service);

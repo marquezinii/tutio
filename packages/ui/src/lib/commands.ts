@@ -76,6 +76,8 @@ export interface TrackerInfo {
   importedAt: number | null;
   /** Older items that import left on the service, to keep the account under its sync caps. */
   leftOut: number;
+  /** A code already shown that still works: it goes on waiting to be typed. */
+  connecting: ConnectCode | null;
 }
 
 /** The code to type on the service's site while connecting. */

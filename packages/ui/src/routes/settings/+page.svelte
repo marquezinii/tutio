@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { chooseLanguage } from "#lib/savedLanguage.ts";
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri, inWeb, listen } from "#lib/api.ts";
@@ -30,6 +31,7 @@
   import { describeUpdate, tapInstalls } from "#lib/updateLine.ts";
   import { install, pwa } from "#lib/pwa.svelte.ts";
   import { SOUND_MODES, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
+  import { filmVolume } from "#lib/filmVolume.svelte.ts";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SoundMode, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
   import type { MessageKey } from "#lib/i18n/en.ts";
 
@@ -47,6 +49,8 @@
   let prefs = $derived({ ...playerPrefs });
   // Preview a drag locally. Only the value at release belongs in the device setting.
   let volume = $derived(prefs.volume);
+  /** How far along a slider is, for its groove. */
+  const fill = (at: number, min: number, max: number) => `${((Math.min(at, max) - min) / (max - min)) * 100}%`;
   let subScale = $derived(prefs.subScale);
   let subPos = $derived(prefs.subPos);
   let hidden = $state<string[]>([]);
@@ -364,6 +368,7 @@
     // Failed and "nothing saved" (the saved copy couldn't be read) read the same to the person.
     if (!(await saveUi(patch).catch(() => false))) flash(t("settings.notSaved"));
   }
+  const on = (e: Event) => (e.currentTarget as HTMLInputElement).checked;
   type Switch = { [K in keyof UiPrefs]: UiPrefs[K] extends boolean ? K : never }[keyof UiPrefs];
   async function saveSwitch(k: Switch, e: Event) {
     const box = e.currentTarget as HTMLInputElement;
@@ -395,8 +400,23 @@
     );
   }
 
-  function edit(p: Profile | null) {
+  let profilesEl = $state<HTMLElement>();
+  /** Opens the editor under the profile (a new one's under the list) and brings the two into view. */
+  async function edit(p: Profile | null) {
     editing = p ? p.id : 0;
+    await tick();
+    const editor = profilesEl?.querySelector<HTMLElement>(".editor");
+    // The editor itself, not its first field: that would raise a phone's keyboard over it.
+    editor?.focus({ preventScroll: true });
+    const top = editor?.closest("li")?.previousElementSibling ?? editor;
+    top?.scrollIntoView({ block: "start", behavior: calm() ? "auto" : "smooth" });
+  }
+  async function closeEditor() {
+    const opener = `#edit-${editing}`;
+    editing = null;
+    await tick();
+    // A profile just deleted has no button left, nor has "Add profile" once there are enough.
+    (profilesEl?.querySelector<HTMLElement>(opener) ?? profilesEl?.querySelector<HTMLElement>("#edit-0"))?.focus();
   }
 
   // What an export or a restore did, a folder's path or what stayed out: it stays on screen,
@@ -440,18 +460,23 @@
     side.scrollTo({ left: on.offsetLeft - side.clientWidth / 2 + on.offsetWidth / 2, behavior: calm() ? "auto" : "smooth" });
   });
 
-  const editingProfile = $derived(editing ? session.profiles.find((x) => x.id === editing) : undefined);
 </script>
 
 <svelte:head><title>{t("settings.title")} | Tutio</title></svelte:head>
 
-<!-- A look-and-feel switch with its name and what it does: the Home rows, titles in your language. -->
-{#snippet lookSwitch(k: Switch, label: MessageKey, hint: MessageKey)}
-  <label class="switch spaced">
-    <input type="checkbox" checked={ui[k]} onchange={(e) => saveSwitch(k, e)} />
+<!-- Every choice that is on or off: its name and what it does, and the switch at the end of the row. -->
+{#snippet option(label: MessageKey, hint: MessageKey | null, checked: boolean | undefined, onchange: (e: Event) => void)}
+  <label class="switch option">
+    <span class="option-text">
+      <b>{t(label)}</b>
+      {#if hint}<small id="{label}-hint">{t(hint)}</small>{/if}
+    </span>
+    <input type="checkbox" {checked} {onchange} aria-label={t(label)} aria-describedby={hint ? `${label}-hint` : undefined} />
     <span class="track" aria-hidden="true"></span>
-    <span class="row-name">{t(label)}<small>{t(hint)}</small></span>
   </label>
+{/snippet}
+{#snippet lookSwitch(k: Switch, label: MessageKey, hint: MessageKey)}
+  {@render option(label, hint, ui[k], (e) => saveSwitch(k, e))}
 {/snippet}
 
 <div class="page settings">
@@ -474,7 +499,7 @@
     <h2>{t("settings.groupAccount")}</h2>
     <p>{t("settings.groupAccountText")}</p>
   </header>
-  <section id="perfis">
+  <section id="perfis" bind:this={profilesEl}>
     <header>
       <h2>{t("settings.profiles")}</h2>
       <p>{t("settings.profilesText", { max: MAX_PROFILES })}</p>
@@ -482,7 +507,8 @@
     {#if kids}<p class="small kidsnote">{t("kids.note")}</p>{/if}
     <ul class="profiles">
       {#each session.profiles as p (p.id)}
-        <li class:current={p.id === session.active}>
+        {@const open = editing === p.id}
+        <li class:current={p.id === session.active} class:open>
           <Avatar name={p.name} color={p.color} avatar={p.avatar} size={46} />
           <div class="p-name">
             <b>{p.name}</b>
@@ -495,25 +521,24 @@
               <button class="btn small" onclick={() => switchProfile(p.id).then((done) => done && loadAccess(), () => flash(t("profile.switchFailed")))}>{t("settings.useProfile")}</button>
             {/if}
             {#if mayEdit(p.id)}
-              <button class="btn small" onclick={() => edit(p)}>{t("settings.edit")}</button>
+              <button class="btn small" id="edit-{p.id}" aria-expanded={open} onclick={() => (open ? closeEditor() : edit(p))}>{t("settings.edit")}</button>
             {/if}
           </div>
         </li>
+        {#if open}
+          <li class="editing">
+            <ProfileEditor profile={p} canDelete={session.profiles.length > 1 && mayDelete(p.id)} onclose={closeEditor} />
+          </li>
+        {/if}
       {/each}
     </ul>
 
-    {#if editing !== null && (editing === 0 || editingProfile)}
-      {#key editing}
-        <ProfileEditor
-          profile={editingProfile ?? null}
-          canDelete={!!editingProfile && session.profiles.length > 1 && mayDelete(editingProfile.id)}
-          onclose={() => (editing = null)}
-        />
-      {/key}
+    {#if editing === 0}
+      <ProfileEditor profile={null} onclose={closeEditor} />
     {:else if kids}
       <!-- Nothing to add or change from a kids profile. -->
     {:else if session.profiles.length < MAX_PROFILES}
-      <button class="btn" onclick={() => edit(null)}><Icon name="plus" size={18} />{t("settings.addProfile")}</button>
+      <button class="btn" id="edit-0" onclick={() => edit(null)}><Icon name="plus" size={18} />{t("settings.addProfile")}</button>
     {:else}
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
@@ -570,21 +595,11 @@
         {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
         {#if !isKnownLang(prefs.audioLangs)}<option value={prefs.audioLangs}>{prefs.audioLangs}</option>{/if}
       </select>
-      <span class="hint under-hint">{t("settings.audioLangHint")}</span>
+      <span class="hint under-hint">{t(inWeb ? "settings.audioLangWebHint" : "settings.audioLangHint")}</span>
 
-      <span class="grid-label">{t("settings.autoNext")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.autoNext !== false} onchange={(e) => setPref("autoNext", e.currentTarget.checked)} aria-label={t("settings.autoNext")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.autoNextHint")}</span>
-      </label>
+      {@render option("settings.autoNext", "settings.autoNextHint", prefs.autoNext !== false, (e) => setPref("autoNext", on(e)))}
 
-      <span class="grid-label">{t("settings.autoSkip")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.autoSkip ?? false} onchange={(e) => setPref("autoSkip", e.currentTarget.checked)} aria-label={t("settings.autoSkip")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.autoSkipHint")}</span>
-      </label>
+      {@render option("settings.autoSkip", "settings.autoSkipHint", prefs.autoSkip ?? false, (e) => setPref("autoSkip", on(e)))}
     </div>
   </section>
 
@@ -604,12 +619,7 @@
       >{t("settings.subSample")}</span>
     </div>
     <div class="grid">
-      <span class="grid-label">{t("settings.subsOff")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.subsOff ?? false} onchange={(e) => setPref("subsOff", e.currentTarget.checked)} aria-label={t("settings.subsOff")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.subsOffHint")}</span>
-      </label>
+      {@render option("settings.subsOff", "settings.subsOffHint", prefs.subsOff ?? false, (e) => setPref("subsOff", on(e)))}
 
       <label for="slang">{t("settings.subLang")}</label>
       <select id="slang" class="field select" value={langValue(prefs.subLangs)} onchange={(e) => setLang("subLangs", e)} disabled={prefs.subsOff}>
@@ -620,7 +630,7 @@
 
       <label for="sscale">{t("settings.subSize")}</label>
       <div class="range">
-        <input id="sscale" type="range" min="0.6" max="2" step="0.1" bind:value={subScale} onchange={(e) => setPref("subScale", e.currentTarget.valueAsNumber)} />
+        <input id="sscale" class="slider" style:--fill={fill(subScale ?? 1, 0.6, 2)} type="range" min="0.6" max="2" step="0.1" bind:value={subScale} onchange={(e) => setPref("subScale", e.currentTarget.valueAsNumber)} />
         <span>{Math.round((subScale ?? 1) * 100)}%</span>
       </div>
 
@@ -641,16 +651,12 @@
       {#if !inWeb}
       <label for="spos">{t("settings.subPos")}</label>
       <div class="range">
-        <input id="spos" type="range" min="70" max="100" step="1" bind:value={subPos} onchange={(e) => setPref("subPos", e.currentTarget.valueAsNumber)} />
+        <input id="spos" class="slider" style:--fill={fill(subPos ?? 100, 70, 100)} type="range" min="70" max="100" step="1" bind:value={subPos} onchange={(e) => setPref("subPos", e.currentTarget.valueAsNumber)} />
         <span>{(subPos ?? 100) >= 100 ? t("settings.subPosBottom") : `${100 - (subPos ?? 100)}`}</span>
       </div>
       {/if}
 
-      <span class="grid-label">{t("settings.subBold")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.subBold ?? false} onchange={(e) => setPref("subBold", e.currentTarget.checked)} aria-label={t("settings.subBold")} />
-        <span class="track" aria-hidden="true"></span>
-      </label>
+      {@render option("settings.subBold", null, prefs.subBold ?? false, (e) => setPref("subBold", on(e)))}
     </div>
   </section>
 
@@ -672,12 +678,7 @@
       <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
       {#if linksShown}
         <div class="grid">
-          <span class="grid-label">{t("settings.addonLinks")}</span>
-          <label class="switch">
-            <input type="checkbox" checked={links} onchange={setLinks} aria-label={t("settings.addonLinks")} />
-            <span class="track" aria-hidden="true"></span>
-            <span class="hint">{t("settings.addonLinksHint")}</span>
-          </label>
+          {@render option("settings.addonLinks", "settings.addonLinksHint", links, setLinks)}
         </div>
       {/if}
     </section>
@@ -723,12 +724,7 @@
       </select>
       <label for="exclude">{t("settings.excludeWords")}</label>
       <input id="exclude" class="field" value={prefs.excludeWords ?? ""} onchange={(e) => setPref("excludeWords", e.currentTarget.value)} placeholder={t("settings.excludeWordsPlaceholder")} />
-      <span class="grid-label">{t("settings.hideCam")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={prefs.hideCam ?? false} onchange={(e) => setPref("hideCam", e.currentTarget.checked)} aria-label={t("settings.hideCam")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.hideCamHint")}</span>
-      </label>
+      {@render option("settings.hideCam", "settings.hideCamHint", prefs.hideCam ?? false, (e) => setPref("hideCam", on(e)))}
     </div>
     <div class="row top">
       <button class="btn small" onclick={clearSourceHistory}>{t("settings.clearSourceHistory")}</button>
@@ -742,28 +738,18 @@
       <p>{t("settings.videoText")}</p>
     </header>
     <div class="grid">
-      <!-- Android always plays full screen, chooses the decoder itself and what a receiver gets:
-           those options would do nothing there. The same goes for a browser's <video>, whose
-           full screen also needs a click. -->
-      {#if !isAndroid && !inWeb}
-        <span class="grid-label">{t("settings.startFullscreen")}</span>
-        <label class="switch">
-          <input type="checkbox" checked={prefs.startFullscreen ?? false} onchange={(e) => setPref("startFullscreen", e.currentTarget.checked)} aria-label={t("settings.startFullscreen")} />
-          <span class="track" aria-hidden="true"></span>
-          <span class="hint">{t("settings.startFullscreenHint")}</span>
-        </label>
-      {/if}
-
       <label for="seekstep">{t("settings.seekStep")}</label>
       <select id="seekstep" class="field select" value={String(prefs.seekStep ?? 10)} onchange={(e) => setPref("seekStep", Number(e.currentTarget.value))}>
         {#each [5, 10, 15, 30] as n (n)}<option value={String(n)}>{t("settings.seconds", { n })}</option>{/each}
       </select>
 
-      <label for="volume">{t("settings.startVolume")}</label>
-      <div class="range">
-        <input id="volume" type="range" min="10" max={MAX_VOLUME} step="5" bind:value={volume} onchange={(e) => setPref("volume", e.currentTarget.valueAsNumber)} />
-        <span>{Math.min(volume ?? 100, MAX_VOLUME)}%</span>
-      </div>
+      {#if !filmVolume.fixed}
+        <label for="volume">{t("settings.startVolume")}</label>
+        <div class="range">
+          <input id="volume" class="slider" style:--fill={fill(volume ?? 100, 10, MAX_VOLUME)} type="range" min="10" max={MAX_VOLUME} step="5" bind:value={volume} onchange={(e) => setPref("volume", e.currentTarget.valueAsNumber)} />
+          <span>{Math.min(volume ?? 100, MAX_VOLUME)}%</span>
+        </div>
+      {/if}
 
       <label for="soundmode">{t("sound.title")}</label>
       <div class="explained">
@@ -773,36 +759,20 @@
         <span class="hint" id="soundmode-hint">{t(SOUND_MODES.find(([m]) => m === sound)![2])}{#if inWeb}{" "}{t("sound.webHint")}{/if}</span>
       </div>
 
+      <!-- Android always plays full screen, chooses the decoder itself and what a receiver gets:
+           those options would do nothing there. The same goes for a browser's <video>, whose
+           full screen also needs a click. -->
       {#if !isAndroid && !inWeb}
-        <span class="grid-label">{t("sound.passthrough")}</span>
-        <label class="switch">
-          <input type="checkbox" checked={prefs.passthrough ?? false} onchange={(e) => setPref("passthrough", e.currentTarget.checked)} aria-label={t("sound.passthrough")} />
-          <span class="track" aria-hidden="true"></span>
-          <span class="hint">{t("sound.passthroughHint")}</span>
-        </label>
+        {@render option("settings.startFullscreen", "settings.startFullscreenHint", prefs.startFullscreen ?? false, (e) => setPref("startFullscreen", on(e)))}
+        {@render option("sound.passthrough", "sound.passthroughHint", prefs.passthrough ?? false, (e) => setPref("passthrough", on(e)))}
 
-        <span class="grid-label">{t("settings.hwdec")}</span>
-        <label class="switch">
-          <input type="checkbox" checked={prefs.hwdec} onchange={(e) => setPref("hwdec", e.currentTarget.checked)} aria-label={t("settings.hwdec")} />
-          <span class="track" aria-hidden="true"></span>
-          <span class="hint">{t("settings.hwdecHint")}</span>
-        </label>
+        {@render option("settings.hwdec", "settings.hwdecHint", prefs.hwdec, (e) => setPref("hwdec", on(e)))}
       {/if}
 
-      <span class="grid-label">{t("player.skipAniSkip")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={aniskip} onchange={setAniskip} aria-label={t("player.skipAniSkip")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t(inWeb ? "player.skipAniSkipWebHint" : "player.skipAniSkipHint")}</span>
-      </label>
+      {@render option("player.skipAniSkip", inWeb ? "player.skipAniSkipWebHint" : "player.skipAniSkipHint", aniskip, setAniskip)}
 
       {#if discordOffered && !kids}
-        <span class="grid-label">{t("settings.discord")}</span>
-        <label class="switch">
-          <input type="checkbox" checked={discord} onchange={setDiscord} aria-label={t("settings.discord")} />
-          <span class="track" aria-hidden="true"></span>
-          <span class="hint">{t("settings.discordHint")}</span>
-        </label>
+        {@render option("settings.discord", "settings.discordHint", discord, setDiscord)}
       {/if}
     </div>
   </section>
@@ -820,26 +790,14 @@
         {/each}
       </div>
 
-      <span class="grid-label">{t("settings.heroAutoplay")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={ui.heroAutoplay} onchange={(e) => saveSwitch("heroAutoplay", e)} aria-label={t("settings.heroAutoplay")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.heroAutoplayHint")}</span>
-      </label>
+      {@render lookSwitch("heroAutoplay", "settings.heroAutoplay", "settings.heroAutoplayHint")}
 
-      <span class="grid-label">{t("settings.reduceMotion")}</span>
-      <label class="switch">
-        <input type="checkbox" checked={ui.reduceMotion} onchange={(e) => saveSwitch("reduceMotion", e)} aria-label={t("settings.reduceMotion")} />
-        <span class="track" aria-hidden="true"></span>
-        <span class="hint">{t("settings.reduceMotionHint")}</span>
-      </label>
+      {@render lookSwitch("reduceMotion", "settings.reduceMotion", "settings.reduceMotionHint")}
+      {#if !kids}
+        {@render lookSwitch("hideSeen", "settings.hideSeen", "settings.hideSeenHint")}
+        {#if canLocalize()}{@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}{/if}
+      {/if}
     </div>
-    {#if !kids}
-      <div class="after">{@render lookSwitch("hideSeen", "settings.hideSeen", "settings.hideSeenHint")}</div>
-    {/if}
-    {#if !kids && canLocalize()}
-      <div class="after">{@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}</div>
-    {/if}
   </section>
 
   <section id="inicio">
@@ -1076,9 +1034,6 @@
     color: var(--slate-2);
     font-size: 14px;
   }
-  .after {
-    margin-top: 20px;
-  }
   @media (max-width: 900px) {
     /* minmax: no word or row of buttons, in any language, makes the page wider than the screen. */
     .layout {
@@ -1110,6 +1065,8 @@
       gap: 12px;
     }
     .settings section,
+    .settings .profiles li:not(.editing),
+    .settings :global(.editor),
     .anchor,
     .sections :global(:is(a, button, input, select, textarea)) {
       scroll-margin-top: 60px;
@@ -1187,9 +1144,6 @@
     background: var(--snow);
     color: var(--ink);
   }
-  .spaced {
-    margin-bottom: 16px;
-  }
   .maint {
     display: flex;
     align-items: center;
@@ -1206,9 +1160,6 @@
   .maint small {
     color: var(--slate-2);
     font-size: 13px;
-  }
-  .links {
-    margin-top: 12px;
   }
   .modes {
     display: grid;
@@ -1299,18 +1250,30 @@
     padding: 0;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+    /* The next profile takes the place beside the one whose editor is open. */
+    grid-auto-flow: dense;
     gap: 8px;
   }
-  .profiles li {
+  .profiles li:not(.editing) {
     display: flex;
     align-items: center;
     gap: 14px;
     padding: 10px 12px;
     border-radius: var(--radius-m);
     background: var(--ink-3);
+    scroll-margin-top: 8px;
   }
   .profiles li.current {
     box-shadow: inset 0 0 0 1px rgba(245, 245, 245, 0.25);
+  }
+  .profiles li.open {
+    box-shadow: inset 0 0 0 2px var(--snow);
+  }
+  .editing {
+    grid-column: 1 / -1;
+  }
+  section :global(.editor) {
+    scroll-margin-top: 8px;
   }
   .p-name {
     flex: 1;
@@ -1347,6 +1310,9 @@
   .row.wrap {
     flex-wrap: wrap;
     margin: 0;
+  }
+  .row.wrap.links {
+    margin-top: 18px;
   }
   .ver {
     margin-left: 6px;
@@ -1396,7 +1362,6 @@
   }
   .range input {
     width: 220px;
-    accent-color: var(--snow);
   }
   .range span {
     font-variant-numeric: tabular-nums;
@@ -1408,6 +1373,41 @@
     align-items: center;
     gap: 12px;
     cursor: pointer;
+  }
+  .option {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 24px;
+    min-height: 56px;
+    padding: 12px 0;
+  }
+  .grid > .option {
+    /* Its own padding stands for the grid's gap. */
+    margin: -7px 0;
+  }
+  .option + .option {
+    border-top: 1px solid var(--line);
+  }
+  .option-text {
+    display: grid;
+    gap: 2px;
+  }
+  .option-text b {
+    font-weight: 600;
+  }
+  .option-text small {
+    max-width: 62ch;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--slate-2);
+  }
+  .option + .rows {
+    margin-top: 12px;
+  }
+  .rows .switch {
+    flex-direction: row-reverse;
+    justify-content: space-between;
   }
   .switch input {
     position: absolute;
@@ -1531,7 +1531,7 @@
       flex-wrap: wrap;
     }
     /* The buttons go under the name when there isn't room for both. */
-    .profiles li {
+    .profiles li:not(.editing) {
       flex-wrap: wrap;
       gap: 8px 10px;
     }

@@ -5,7 +5,8 @@ import type { PinAnswer } from "./pin";
 import type { Profile } from "./types";
 
 /** The profile asked for, and what the last try said (`required` on the first ask).
- * `grownUp`: leaving a kids profile, the PIN asked is the main profile's (R-PROF-10). */
+ * `grownUp`: leaving a kids profile, the PIN asked is the main profile's (R-PROF-10); `profile` is
+ * then that one, or, when it isn't known to have a PIN, the one being chosen. */
 export const pinPrompt = $state<{ profile: Profile | null; note: PinAnswer | null; at: number; grownUp: boolean }>({
   profile: null,
   note: null,

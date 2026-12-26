@@ -13,6 +13,7 @@
   import { keepsMenu, wheelNotches, windowKey, zoomed, type Zoom } from "#lib/windowInput.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import Welcome from "#lib/components/Welcome.svelte";
+  import { accountPageVisited } from "#lib/accountPage.ts";
   import { api, inTauri, inWeb, listen } from "#lib/api.ts";
   import { cacheClear, cacheExpire } from "#lib/cache.ts";
   import { web } from "#lib/web.svelte.ts";
@@ -25,12 +26,14 @@
   import { errorTextOr, locale, setLocale, systemLocale, t } from "#lib/i18n/index.svelte.ts";
   import { showSavedLanguage, startLanguage } from "#lib/savedLanguage.ts";
   import { idle, watchIdle } from "#lib/idle.svelte.ts";
-  import { answerPin } from "#lib/pin.svelte.ts";
-  import { activeProfile, askWhoIsWatching, gateNeeded, loadProfiles, session, viewer } from "#lib/session.svelte.ts";
+  import { answerPin, pinPrompt } from "#lib/pin.svelte.ts";
+  import { activeProfile, askWhoIsWatching, gateNeeded, loadProfiles, pageWaits, session, viewer } from "#lib/session.svelte.ts";
   import { refreshSeen } from "#lib/seenTitles.svelte.ts";
-  import { onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
+  import { nameDefaultProfile, notSetUp, onboarding, openOnboarding } from "#lib/onboarding.svelte.ts";
   import { loadPlayerPrefs } from "#lib/playerPrefs.svelte.ts";
   import { noticeDue, syncNotice, watchUpdates } from "#lib/updater.svelte.ts";
+  import { readSignIn, signInNoticeDue, snoozeSignIn } from "#lib/signIn.svelte.ts";
+  import HomeNotice from "#lib/components/HomeNotice.svelte";
   import UpdateNotice from "#lib/components/UpdateNotice.svelte";
   import { calm, loadUi } from "#lib/ui.svelte.ts";
   import { loadLocalize } from "#lib/localize.svelte.ts";
@@ -63,30 +66,14 @@
   // First launch opens the guide for whoever sets Tutio up (add-ons, profiles, account).
   let welcomeChecked = $state(false);
 
-  async function checkWelcome() {
-    // A setting that can't be read counts as done: the welcome is never forced on someone who
-    // may have used the app for months. A real first launch still gets the home's own guide
-    // (no catalogs, nothing plays yet), so nobody is left without a way in.
-    const [done, sync] = await Promise.all([
-      api.setting("welcome_done").catch(() => "1"),
-      api.syncStatus().catch(() => null),
-    ]);
-    if (!done && !sync?.email) openOnboarding(true);
+  async function checkWelcome(fresh: Promise<boolean>) {
+    if (await fresh) openOnboarding(true);
     welcomeChecked = true;
   }
 
-  // The database seeds one profile called "Principal"; on first launch give it a name in
-  // the person's language. Its avatar is drawn at random until somebody picks one.
-  async function nameDefaultProfile() {
-    const { profiles } = await api.profiles();
-    const first = profiles.find((p) => p.id === 1);
-    if (first && first.name === "Principal" && !first.avatar) {
-      await api.updateProfile(1, t("profile.default"), first.color, null);
-    }
-  }
-
-  async function initLocale() {
-    if (await startLanguage()) await nameDefaultProfile().catch(() => {});
+  // A start cut short, or one whose texts didn't load, leaves the name to the next one.
+  async function initLocale(fresh: Promise<boolean>) {
+    if ((await startLanguage()) && (await fresh)) await nameDefaultProfile().catch(() => {});
     localeReady = true;
   }
 
@@ -118,10 +105,13 @@
     api.openLink(a.href).catch(() => {});
   }
 
+  // A page nobody sees doesn't move: the guide, "who's watching?" or a PIN is asked over it.
+  const covered = $derived(onboarding.open || gateNeeded() || !!pinPrompt.profile);
+
   // "/" or Ctrl+K (Ctrl+F too: the WebView's find bar is no use here) opens search from anywhere
   // but the player and text fields; on the search page it focuses the box.
   function searchShortcut(e: KeyboardEvent) {
-    if (e.defaultPrevented || !ready || onboarding.open || showGate || page.url.pathname.startsWith("/player")) return;
+    if (e.defaultPrevented || !ready || covered || page.url.pathname.startsWith("/player")) return;
     const typing = (e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
     // Not while typing: an add-on address or a profile name half written would be lost.
     if (typing) return;
@@ -147,6 +137,7 @@
       const action = windowKey(e);
       if (!action) return;
       e.preventDefault();
+      if (covered && (action === "back" || action === "forward")) return;
       if (action === "back") history.back();
       else if (action === "forward") history.forward();
       else zoom(action);
@@ -212,8 +203,9 @@
 
   function start() {
     api.appReady("ui");
-    initLocale().then(loadProfiles).catch(() => {});
-    checkWelcome();
+    const fresh = notSetUp();
+    initLocale(fresh).then(loadProfiles).catch(() => {});
+    void checkWelcome(fresh);
     loadPlayerPrefs();
     loadUi();
     loadLocalize();
@@ -224,7 +216,9 @@
       void refreshSeen(true);
       void loadPersonal();
       loadProfiles().catch(() => {});
+      void readSignIn();
     });
+    void readSignIn();
     const offAddons = listen("addons-changed", cacheClear);
     // Leaving the app (Home on a phone, minimising on a PC) uploads where the person stopped, and
     // coming back pulls what other devices did meanwhile. Phones rarely get a clean exit: the
@@ -237,12 +231,19 @@
       leaving = setTimeout(() => api.syncNow().catch(() => {}), delay);
     };
     document.addEventListener("visibilitychange", onVisibility);
+    // On Windows the page only counts as hidden while the window is minimised. A profile, a PIN or a
+    // kids mark set on the account's page is looked for as the person comes back from it (R-SYNC-1).
+    const onFocus = () => {
+      if (accountPageVisited()) api.syncNow().catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
     const stopUpdates = phone ? watchUpdates() : undefined;
     return () => {
       stopUpdates?.();
       offSync.then((f) => f(), () => {});
       offAddons.then((f) => f(), () => {});
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
       clearTimeout(leaving);
     };
   }
@@ -283,6 +284,13 @@
     void syncNotice();
   });
   const showGate = $derived(ready && gateNeeded());
+
+  // One notice at a time over Home. Signing in again takes the internet: the offline one goes first.
+  const homeNotice = $derived.by(() => {
+    if (page.url.pathname !== "/") return null;
+    if (phone && noticeDue()) return "update";
+    return net.online && signInNoticeDue() ? "signIn" : null;
+  });
 
   // Reading the profile list again on sync must not restart the inactivity timer.
   const canAsk = $derived(session.profiles.length > 1 || !!activeProfile()?.locked);
@@ -367,23 +375,33 @@
   <TitleBar {solid} bare={onboarding.open || showGate} />
   {#if onboarding.open}
     <Welcome />
-  {:else if showGate}
-    <ProfileGate />
   {:else}
     <!-- Keyed by who is watching so every page reloads its data after a switch, and when a sync
          makes the profile in use a kids one (or no longer). -->
-    {@const notice = phone && page.url.pathname === "/" && noticeDue()}
-    {#key viewer()}
-      <!-- Room below the last row for the update notice, which floats over the page. -->
-      <main class:with-notice={notice} class:came-back={cameBack}>
-        {@render children()}
-      </main>
-    {/key}
-    {#if layout.mobile}<BottomNav />{/if}
-    {#if notice}<UpdateNotice />{/if}
-    {#if linkRefused}<p class="toast" role="alert">{linkRefused}</p>{/if}
-    <!-- Kept in the browser, Tutio opens without internet: what is on this device is all there is. -->
-    {#if inWeb && !net.online}<p class="offline" role="status">{t("net.offline")}</p>{/if}
+    <!-- Asked again in the middle of a page, "who's watching?" leaves it there, out of sight:
+         whoever comes back finds it as it was, scroll included (R-PROF-11). -->
+    {#if !showGate || pageWaits()}
+      {#key viewer()}
+        <!-- Room below the last row for the notice, which floats over the page. -->
+        <main class:with-notice={homeNotice} class:came-back={cameBack} class:waits={showGate}>
+          {@render children()}
+        </main>
+      {/key}
+    {/if}
+    <!-- After the page: it is in sight again, and can take the focus back, as this leaves. -->
+    {#if showGate}
+      <ProfileGate />
+    {:else}
+      {#if layout.mobile}<BottomNav />{/if}
+      {#if homeNotice === "update"}
+        <UpdateNotice />
+      {:else if homeNotice === "signIn"}
+        <HomeNotice text={t("sync.endedNotice")} action={t("sync.signInAgain")} onaction={() => goto("/settings#conta")} onlater={snoozeSignIn} />
+      {/if}
+      {#if linkRefused}<p class="toast" role="alert">{linkRefused}</p>{/if}
+      <!-- What is on this device still opens; what add-ons give waits for the internet (R-UPD-6). -->
+      {#if !net.online && !homeNotice}<p class="offline" role="status">{t("net.offline")}</p>{/if}
+    {/if}
   {/if}
   <PinPrompt />
 {:else if slow}
@@ -417,6 +435,14 @@
   }
   main.came-back {
     overflow-anchor: none;
+  }
+  main.waits {
+    visibility: hidden;
+  }
+  /* Nor does it scroll under the question. */
+  :global(html:has(main.waits)) {
+    overflow: hidden;
+    scrollbar-gutter: stable;
   }
   main.with-notice {
     padding-bottom: calc(var(--bottomnav-h) + 84px);

@@ -44,7 +44,8 @@
   import { layout, touchPlayer } from "#lib/layout.svelte.ts";
   import { net, onBack } from "#lib/net.svelte.ts";
   import { type Controls, showToSystem } from "#lib/webMedia.ts";
-  import { webFullscreenVideo, webVideoGoesFull } from "#lib/webPlayer.ts";
+  import { soundTaken, webFullscreenVideo, webVideoGoesFull } from "#lib/webPlayer.ts";
+  import { filmVolume } from "#lib/filmVolume.svelte.ts";
   import Icon from "#lib/components/Icon.svelte";
   import CastPanel from "#lib/components/CastPanel.svelte";
   import EpisodesPanel from "#lib/components/EpisodesPanel.svelte";
@@ -1561,8 +1562,8 @@
     const dy = drag.y - e.clientY;
     if (!drag.moved && (Math.abs(dy) < 14 || Math.abs(e.clientX - drag.x) > Math.abs(dy))) return;
     drag.moved = true;
-    // A page can't change the screen's brightness: that half does nothing there.
-    if (drag.edge || (drag.left && inWeb)) return;
+    // A page can't change the screen's brightness, nor an iPhone's volume: that half does nothing there.
+    if (drag.edge || (drag.left ? inWeb : filmVolume.fixed && !soundTaken())) return;
     const delta = dy / (innerHeight * 0.6);
     if (drag.left) {
       brightness = Math.min(1, Math.max(0.02, drag.base + delta));

@@ -96,7 +96,7 @@ fn auth_error(body: &str) -> Error {
                 .or_else(|| v.get("error"))
                 .and_then(Value::as_str)
         })
-        .unwrap_or("sync_failed");
+        .unwrap_or("sync_auth_failed");
     Error::Invalid(code.to_owned())
 }
 
@@ -411,6 +411,8 @@ impl Cloud {
         read_session(url, res).await
     }
 
+    /// Only the sync cycle asks, and it tries again by itself: an answer nobody knows says that,
+    /// not the "try again" of the forms.
     pub async fn refresh(&self, http: &reqwest::Client, s: &Session) -> Result<Session> {
         self.token(
             http,
@@ -418,6 +420,12 @@ impl Cloud {
             serde_json::json!({ "refresh_token": s.refresh_token }),
         )
         .await
+        .map_err(|e| match e {
+            Error::Invalid(code) if code == "sync_auth_failed" => {
+                Error::Invalid("sync_failed".into())
+            }
+            e => e,
+        })
     }
 
     /// Ends this device's session only. GoTrue's default (`global`) revokes every device's
@@ -508,7 +516,7 @@ mod tests {
             code(r#"{"code":429,"error_code":"over_email_send_rate_limit","msg":"x"}"#),
             "sync_too_many_emails"
         );
-        assert_eq!(code("not json"), "sync_failed");
+        assert_eq!(code("not json"), "sync_auth_failed");
     }
 
     /// A sign-in code for an address without an account answers "sent" like any other; the

@@ -10,7 +10,7 @@ use super::{
 use crate::addon::STOCK_ADDONS;
 use crate::error::Result;
 use crate::keys::PROFILE_PREFS_PREFIX;
-use crate::store::{CARRIED_OVER, Store};
+use crate::store::{CARRIED_OVER, PinTries, Store};
 
 impl Store {
     /// When this device deleted `key`, if it did (a pulled row older than that stays deleted).
@@ -171,13 +171,19 @@ impl Store {
 
     /// Take the account's PIN and kids mark for local profile `id`. Changes nothing else.
     fn adopt_profile_lock(&self, id: i64, r: &ProfileRow) -> Result<usize> {
+        let pin = Self::readable_pin(r);
+        if self.profile_pin(id)?.as_deref() != pin {
+            // The wrong tries were at the PIN before this one: whoever set another on the
+            // account's page, having forgotten it, waits out no pause for it (R-PROF-9).
+            self.set_pin_tries(id, &PinTries::default())?;
+        }
         Ok(self
             .conn
             .prepare_cached(
                 "UPDATE profiles SET pin = ?2, kids = ?3
                  WHERE id = ?1 AND NOT (pin IS ?2 AND kids = ?3)",
             )?
-            .execute(params![id, Self::readable_pin(r), r.kids])?)
+            .execute(params![id, pin, r.kids])?)
     }
 
     /// Apply pulled library rows and return how many changed here. Rows of a profile this
@@ -1322,6 +1328,28 @@ mod tests {
         st.remove_from_library(SEEDED_PROFILE, "tt1").unwrap();
         let out = st.outbox().unwrap().library;
         assert!(out[0].deleted && out[0].updated_at > far);
+    }
+
+    /// Forgotten, and another set on the account's page: the pause the old one's wrong tries
+    /// started doesn't refuse the new one (R-PROF-9). Nothing else from the account ends a pause.
+    #[test]
+    fn a_new_pin_starts_with_no_wrong_tries() {
+        let st = Store::open_in_memory().unwrap();
+        let row = |pin: &str, kids: bool| ProfileRow {
+            pin: Some(crate::store::hash_pin(pin, &[1; 16], 1_000)),
+            kids,
+            ..st.outbox().unwrap().profiles[0].clone()
+        };
+        let tries = || st.pin_tries(SEEDED_PROFILE).unwrap();
+        let (old, new) = (row("1234", false), row("5678", false));
+        st.apply_profiles(std::slice::from_ref(&old)).unwrap();
+        let mut paused = tries();
+        while paused.wrong(crate::clock::now()).is_none() {}
+        st.set_pin_tries(SEEDED_PROFILE, &paused).unwrap();
+        st.apply_profiles(&[old, row("1234", true)]).unwrap();
+        assert_eq!(tries(), paused, "the same PIN pulled again, or only marked");
+        st.apply_profiles(&[new]).unwrap();
+        assert_eq!(tries(), PinTries::default());
     }
 
     /// The PIN comes from the account even while this device has a newer change of its own

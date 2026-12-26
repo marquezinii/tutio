@@ -118,6 +118,10 @@ pub fn pin_tries(profile: i64) -> String {
     format!("{PIN_TRIES_PREFIX}{profile}")
 }
 
+/// The codes of Trakt and SIMKL being typed on their sites (`store::trackers`, R-TRK-1), which
+/// outlive the app until they run out: Android may close it while the browser is in front.
+pub const TRACKER_CODES: &str = "trackers.codes";
+
 /// The interface's look-and-feel preferences (JSON, written by the interface). The core reads
 /// one field: `localizedArt`, the "Titles and posters in your language" switch a kids profile
 /// needs (`kids::tmdb_switch_on`).
@@ -186,6 +190,7 @@ pub fn is_device_secret(key: &str) -> bool {
         || key == ACTIVE_PROFILE
         || key.starts_with(PIN_TRIES_PREFIX)
         || key.starts_with(LANGUAGE_RATING_PREFIX)
+        || key == TRACKER_CODES
 }
 
 /// Whether a setting goes into a backup file and comes back from one. Not this device's
@@ -197,7 +202,8 @@ pub fn is_device_secret(key: &str) -> bool {
 /// Discord's switch: nothing goes out to another service unless asked for on that device. Nor
 /// the viewing log, which goes inside each profile too (`ProfileData::viewing`). Nor what this
 /// device's system said its language was: taken for another device's, a restored language would be
-/// dropped at the next start.
+/// dropped at the next start. Nor that the guide was gone through: each device's own (R-SET-5), and a
+/// restore cut short in the middle of the guide must find it open again.
 pub fn travels_in_backup(key: &str) -> bool {
     !is_device_secret(key)
         && !key.starts_with(SUBS_CHOICE_PREFIX)
@@ -207,6 +213,7 @@ pub fn travels_in_backup(key: &str) -> bool {
         && !is_viewing(key)
         && key != DISCORD_PRESENCE
         && key != LANGUAGE_SYSTEM
+        && key != WELCOME_DONE
 }
 
 /// Whether a backup's setting is restored here: only what travels in backups
@@ -272,6 +279,8 @@ mod tests {
         assert!(set_on_account_page(FAMILY_LOCK) && !set_on_account_page(MAIN_PROFILE));
         // Wrong PINs stay on the device and out of the interface's reach (see `store::pin`).
         assert!(is_device_secret(&pin_tries(3)) && !travels_in_backup(&pin_tries(3)));
+        assert_eq!(TRACKER_CODES, "trackers.codes");
+        assert!(is_device_secret(TRACKER_CODES) && !travels_in_backup(TRACKER_CODES));
     }
 
     /// Settings tied to this device's sign-in never go into backups or sync.
@@ -308,6 +317,7 @@ mod tests {
             &profile_prefs("u"),
             &subs_choice(2),
             DISCORD_PRESENCE,
+            WELCOME_DONE,
             &viewing_row("0a1b2c3d", 2027, 0),
         ] {
             assert!(!travels_in_backup(key), "{key}");
@@ -334,6 +344,8 @@ mod tests {
             "subs.choice.3",
             "account.owner",
             "account.prefs.u",
+            // Older files carry it.
+            "welcome_done",
             // Written by a version from before the log, which copied every account setting.
             "account.viewing.0a1b2c3d.2027.0",
         ] {

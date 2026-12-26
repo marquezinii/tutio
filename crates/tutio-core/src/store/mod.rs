@@ -41,6 +41,7 @@ pub(crate) use prefs::{CARRIED_OVER, split_old_player};
 pub use taste::MAX_TASTE_MARKS;
 pub use trackers::{
     IMPORT_HEADROOM, Imported, MAX_MARK_TRIES, MAX_QUEUED_MARKS, QueuedMark, TrackerAccount,
+    WaitingCode,
 };
 pub use viewing::ViewingStatus;
 pub use watched::SeenSeries;

@@ -8,7 +8,8 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{FINISHED_AT, Progress, SeenMark, Store, now};
 use crate::error::Result;
-use crate::trackers::SCROBBLE_AT;
+use crate::keys;
+use crate::trackers::{DeviceCode, SCROBBLE_AT};
 
 /// The most seen marks waiting for one service of one profile: past it the oldest go. A device
 /// offline for months must not grow the database without end.
@@ -84,7 +85,61 @@ pub struct QueuedMark {
     pub tries: i64,
 }
 
+/// A code `profile` is connecting `service` with, until it is typed there or runs out. No `Debug`:
+/// once approved, `device_code` is what the tokens are asked with.
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingCode {
+    pub profile: i64,
+    pub service: String,
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_url: String,
+    /// Seconds between polls.
+    pub interval: u64,
+    pub expires_at: i64,
+}
+
 impl Store {
+    /// The codes still good, whoever they are of. A deleted profile's just runs out: no other
+    /// profile ever gets its id.
+    fn waiting_codes(&self) -> Result<Vec<WaitingCode>> {
+        let saved = self.setting(keys::TRACKER_CODES)?;
+        let mut codes: Vec<WaitingCode> = saved
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        codes.retain(|c| c.expires_at > now());
+        Ok(codes)
+    }
+
+    /// The code `profile` is connecting `service` with, if it still works.
+    pub fn tracker_code(&self, profile: i64, service: &str) -> Result<Option<WaitingCode>> {
+        let mut codes = self.waiting_codes()?.into_iter();
+        Ok(codes.find(|c| c.profile == profile && c.service == service))
+    }
+
+    /// `profile` starts connecting `service` with `code`, in place of the one before; `None`:
+    /// connected, refused, or given up.
+    pub fn set_tracker_code(
+        &self,
+        profile: i64,
+        service: &str,
+        code: Option<&DeviceCode>,
+    ) -> Result<()> {
+        let mut codes = self.waiting_codes()?;
+        codes.retain(|c| c.profile != profile || c.service != service);
+        codes.extend(code.map(|c| WaitingCode {
+            profile,
+            service: service.to_owned(),
+            device_code: c.device_code.clone(),
+            user_code: c.user_code.clone(),
+            verification_url: c.verification_url.clone(),
+            interval: c.interval,
+            expires_at: now().saturating_add_unsigned(c.expires_in),
+        }));
+        self.set_setting(keys::TRACKER_CODES, &serde_json::to_string(&codes)?)
+    }
+
     /// `profile`'s connection to `service`, if any.
     pub fn tracker_account(&self, profile: i64, service: &str) -> Result<Option<TrackerAccount>> {
         Ok(self
@@ -521,6 +576,41 @@ mod tests {
         )
         .unwrap();
         s
+    }
+
+    /// Android closed the app with the browser in front: the code typed there still connects,
+    /// until it runs out, is given up or the device leaves the account.
+    #[test]
+    fn a_code_waits_for_its_profile_until_it_runs_out() {
+        let s = Store::open_in_memory().unwrap();
+        let code = |device: &str, expires_in| DeviceCode {
+            device_code: device.into(),
+            user_code: "ABCDE".into(),
+            verification_url: "https://service.example/pin".into(),
+            interval: 5,
+            expires_in,
+        };
+        let waiting = |profile, service| {
+            let code = s.tracker_code(profile, service).unwrap();
+            code.map(|c| c.device_code)
+        };
+        s.set_tracker_code(P, "simkl", Some(&code("a", 900)))
+            .unwrap();
+        s.set_tracker_code(P, "trakt", Some(&code("b", 900)))
+            .unwrap();
+        s.set_tracker_code(P + 1, "trakt", Some(&code("c", 0)))
+            .unwrap();
+        assert_eq!(waiting(P, "simkl").as_deref(), Some("a"));
+        assert_eq!(waiting(P, "trakt").as_deref(), Some("b"));
+        assert_eq!(waiting(P + 1, "simkl"), None, "another profile's");
+        assert_eq!(waiting(P + 1, "trakt"), None, "it ran out");
+        s.set_tracker_code(P, "simkl", Some(&code("d", 900)))
+            .unwrap();
+        s.set_tracker_code(P, "trakt", None).unwrap();
+        assert_eq!(waiting(P, "simkl").as_deref(), Some("d"));
+        assert_eq!(waiting(P, "trakt"), None);
+        s.forget_account("Me", &[]).unwrap();
+        assert_eq!(s.setting(keys::TRACKER_CODES).unwrap(), None);
     }
 
     fn mark(id: &str, at: i64) -> SeenMark {

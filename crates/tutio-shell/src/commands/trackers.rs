@@ -3,7 +3,8 @@
 //! only read arguments, call it and say how it went. No command ever returns a token.
 
 use tauri::{AppHandle, Emitter, Manager};
-use tutio_core::store::SeenMark;
+use tutio_core::clock;
+use tutio_core::store::{SeenMark, WaitingCode};
 use tutio_core::trackers::{Connecting, ImportCounts, Playback, Service};
 
 use super::{CmdResult, err};
@@ -23,6 +24,8 @@ pub struct TrackerInfo {
     pub imported_at: Option<i64>,
     /// Older items that import left on the service to keep the account under its sync caps.
     pub left_out: i64,
+    /// A code already shown that still works: it goes on waiting to be typed.
+    pub connecting: Option<ConnectCode>,
 }
 
 /// The code to show while connecting.
@@ -35,6 +38,17 @@ pub struct ConnectCode {
     pub interval: u64,
     /// Seconds before the code stops working.
     pub expires_in: u64,
+}
+
+impl From<WaitingCode> for ConnectCode {
+    fn from(c: WaitingCode) -> Self {
+        Self {
+            user_code: c.user_code,
+            verification_url: c.verification_url,
+            interval: c.interval,
+            expires_in: c.expires_at.saturating_sub(clock::now()).max(0) as u64,
+        }
+    }
 }
 
 fn service(name: &str) -> CmdResult<Service> {
@@ -63,6 +77,10 @@ pub fn trackers_status(state: Shared<'_>) -> CmdResult<Vec<TrackerInfo>> {
             needs_reconnect: account.as_ref().is_some_and(|a| a.needs_reconnect),
             imported_at: account.as_ref().and_then(|a| a.imported_at),
             left_out: account.as_ref().map_or(0, |a| a.left_out),
+            connecting: store
+                .tracker_code(profile, s.as_str())
+                .map_err(err)?
+                .map(Into::into),
         });
     }
     Ok(out)
@@ -83,11 +101,13 @@ pub async fn tracker_connect(state: Shared<'_>, service: String) -> CmdResult<Co
         return Err("kids_profile".into());
     }
     let code = state.trackers.device_code(service).await.map_err(err)?;
+    // For the profile that asked: a switch meanwhile can't connect the wrong one.
     state
-        .connecting
+        .store
         .lock()
         .unwrap()
-        .insert((profile, service), code.device_code.clone());
+        .set_tracker_code(profile, service.as_str(), Some(&code))
+        .map_err(err)?;
     Ok(ConnectCode {
         user_code: code.user_code,
         verification_url: code.verification_url,
@@ -102,27 +122,34 @@ pub async fn tracker_connect(state: Shared<'_>, service: String) -> CmdResult<Co
 pub async fn tracker_poll(state: Shared<'_>, service: String) -> CmdResult<Connecting> {
     let service = self::service(&service)?;
     let profile = state.profile();
-    let Some(code) = state
-        .connecting
+    let waiting = state
+        .store
         .lock()
         .unwrap()
-        .get(&(profile, service))
-        .cloned()
-    else {
+        .tracker_code(profile, service.as_str())
+        .map_err(err)?;
+    let Some(code) = waiting else {
         return Ok(Connecting::Expired);
     };
     let outcome = state
         .trackers
-        .poll(&state.store, profile, service, &code)
+        .poll(&state.store, profile, service, &code.device_code)
         .await
         .map_err(err)?;
     if matches!(
         outcome,
         Connecting::Connected | Connecting::Expired | Connecting::Denied
     ) {
-        state.connecting.lock().unwrap().remove(&(profile, service));
+        stop_waiting(&state, profile, service)?;
     }
     Ok(outcome)
+}
+
+fn stop_waiting(state: &AppState, profile: i64, service: Service) -> CmdResult<()> {
+    let store = state.store.lock().unwrap();
+    store
+        .set_tracker_code(profile, service.as_str(), None)
+        .map_err(err)
 }
 
 /// Stop waiting for a code (the person closed the dialog).
@@ -130,8 +157,7 @@ pub async fn tracker_poll(state: Shared<'_>, service: String) -> CmdResult<Conne
 pub fn tracker_cancel(state: Shared<'_>, service: String) -> CmdResult<()> {
     let service = self::service(&service)?;
     let profile = state.profile();
-    state.connecting.lock().unwrap().remove(&(profile, service));
-    Ok(())
+    stop_waiting(&state, profile, service)
 }
 
 /// Just connected, or "Import now": what waits to be sent goes, then the service's whole
@@ -168,7 +194,7 @@ pub(crate) fn imported(app: &AppHandle, profile: i64, brought: &ImportCounts) {
 pub async fn tracker_disconnect(state: Shared<'_>, service: String) -> CmdResult<()> {
     let service = self::service(&service)?;
     let profile = state.profile();
-    state.connecting.lock().unwrap().remove(&(profile, service));
+    stop_waiting(&state, profile, service)?;
     state
         .trackers
         .disconnect(&state.store, profile, service)

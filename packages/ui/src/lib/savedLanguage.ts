@@ -27,18 +27,17 @@ export const chooseLanguage = (code: Locale) => run(() => switchLanguage(code, l
 
 /**
  * The language at the start (R-SET-1). Whoever chose one has it. Everybody else has the device's,
- * which follows the system's at every start (English when Tutio doesn't speak it). Whether this
- * was the first launch.
+ * which follows the system's at every start (English when Tutio doesn't speak it). Whether it is
+ * the language on screen: its texts may not have loaded.
  */
 export const startLanguage = () =>
   run(async () => {
     const system = systemLocale();
     try {
-      const first = !(await saved());
       // A kids profile may not change the device's (R-PROF-10): what is saved stays then.
       await followSystem(system).catch(() => {});
       await setLocale((await saved()) ?? system);
-      return first;
+      return true;
     } catch {
       await setLocale(system).catch(() => {});
       return false;

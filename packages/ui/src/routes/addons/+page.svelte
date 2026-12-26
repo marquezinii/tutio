@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { tick } from "svelte";
+  import { afterNavigate } from "$app/navigation";
   import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
-  import { setupPage } from "#lib/addonSetup.ts";
-  import { api, listen } from "#lib/api.ts";
+  import { needsApp, setupPage } from "#lib/addonSetup.ts";
+  import { api, inWeb, listen } from "#lib/api.ts";
   import { addonLink } from "#lib/addonLink.svelte.ts";
   import { CINEMETA } from "#lib/catalogs.ts";
   import Icon from "#lib/components/Icon.svelte";
@@ -17,6 +19,10 @@
   // Removing needs a second click: the URL often holds a personal key that is hard to find again.
   let armed = $state<string | null>(null);
   const editable = $derived(access?.editable ?? true);
+
+  // Sent here by a title that found nothing to play: the way back to it.
+  let fromTitle = $state(false);
+  afterNavigate(({ from }) => (fromTitle = /^\/(detail\/|player)/.test(from?.url.pathname ?? "")));
 
   // Set once the list has answered: an empty list before that is "not here yet", not "none".
   let loaded = $state(false);
@@ -71,7 +77,13 @@
   let tried = $state("");
   // The add-on just refused isn't set up yet: the page where that is done (R-ADD-11).
   const toSetUp = $derived(error?.includes("addon_needs_setup") ? setupPage(tried) : null);
-  const add = (address: string) => ((tried = address), api.installAddon(address));
+  const unreachable = $derived(inWeb && !!error?.includes("request_failed") && needsApp(tried, location.protocol));
+  let installed = $state<Addon | null>(null);
+  async function add(address: string) {
+    tried = address;
+    installed = null;
+    installed = await api.installAddon(address);
+  }
 
   async function install(e: SubmitEvent) {
     e.preventDefault();
@@ -97,6 +109,7 @@
       return;
     }
     armed = null;
+    if (installed?.transportUrl === a.transportUrl) installed = null;
     attempt(() => api.removeAddon(a.transportUrl));
   }
 
@@ -121,7 +134,9 @@
     api.openLink(url).catch((e) => (error = String(e)));
   }
 
-  function move(i: number, dir: -1 | 1) {
+  // Where the add-on just moved is now, read out.
+  let place = $state("");
+  async function move(button: HTMLButtonElement, i: number, dir: -1 | 1) {
     const j = i + dir;
     if (j < 0 || j >= addons.length) return;
     const next = [...addons];
@@ -134,12 +149,20 @@
       .finally(() => {
         if (--ordering === 0) load();
       });
+    place = t("addons.place", { name: next[j].manifest.name, place: j + 1, total: next.length });
+    // The row that moves takes the focus out of its button, and so does the end of the list.
+    const focused = document.activeElement === button;
+    await tick();
+    if (focused) (button.disabled ? button.parentElement?.querySelector<HTMLElement>("button:enabled") : button)?.focus();
   }
 </script>
 
 <svelte:head><title>{t("addons.title")} | Tutio</title></svelte:head>
 
 <div class="page addons">
+  {#if fromTitle}
+    <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
+  {/if}
   <h1 class="page-title">{t("addons.title")}</h1>
   <p class="muted lead">
     {t("addons.lead")} <a class="inline" href="/import">{t("addons.importLink")}</a>
@@ -172,8 +195,14 @@
     </div>
   </form>
   {/if}
+  <div role="status">
+    {#if installed && !error}<p class="done"><Icon name="check" size={16} />{t("addons.installed", { name: installed.manifest.name })}</p>{/if}
+  </div>
   {#if error}
-    <p class="err" role="alert">{errorTextOr(error, "err.unexpected")}</p>
+    <p class="err" role="alert">{unreachable ? t("addons.needsApp") : errorTextOr(error, "err.unexpected")}</p>
+    {#if unreachable}
+      <a class="btn small" href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
+    {/if}
     {#if toSetUp}
       {@const page = toSetUp}
       <button class="btn small" onclick={() => configure(page)} title={t("addons.configureHint")}>
@@ -196,15 +225,16 @@
     <h2 class="yours">{t("addons.yours")}</h2>
     {#if editable && addons.length > 1}<p class="muted order-hint">{t("addons.orderHint")}</p>{/if}
   {/if}
+  <p class="said" role="status">{place}</p>
   <ul>
     {#each addons as a, i (a.transportUrl)}
       <li class:off={!a.enabled} class:wraps={armed === a.transportUrl}>
         {#if editable}
         <div class="order">
-          <button class="icon-btn mini" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t("addons.moveUp", { name: a.manifest.name })}>
+          <button class="icon-btn mini" onclick={(e) => move(e.currentTarget, i, -1)} disabled={i === 0} aria-label={t("addons.moveUp", { name: a.manifest.name })}>
             <Icon name="left" size={16} />
           </button>
-          <button class="icon-btn mini" onclick={() => move(i, 1)} disabled={i === addons.length - 1} aria-label={t("addons.moveDown", { name: a.manifest.name })}>
+          <button class="icon-btn mini" onclick={(e) => move(e.currentTarget, i, 1)} disabled={i === addons.length - 1} aria-label={t("addons.moveDown", { name: a.manifest.name })}>
             <Icon name="right" size={16} />
           </button>
         </div>
@@ -372,6 +402,27 @@
   }
   .err {
     color: var(--danger);
+  }
+  .back {
+    margin: 0 0 12px -8px;
+  }
+  .done {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 14px 0 0;
+    color: var(--ok);
+    overflow-wrap: anywhere;
+  }
+  /* Read out, not drawn: the list shows it. */
+  .said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   ul {
     list-style: none;
