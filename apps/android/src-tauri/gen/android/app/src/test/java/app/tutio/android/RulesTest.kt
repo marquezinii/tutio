@@ -161,6 +161,7 @@ class RulesTest {
       "android.content.DialogInterface",
       "android.content.Intent",
       "android.media.AudioManager",
+      "android.net.Uri",
       "android.os.Handler",
       "android.view.View",
       "android.webkit.WebView",

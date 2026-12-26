@@ -104,12 +104,15 @@ describe("arguments sent to the backend", () => {
     ]);
   });
 
-  it("opening_a_link_holds_quiet_updates_for_ten_minutes_first", async () => {
+  it("opening_a_link_or_choosing_where_a_backup_goes_holds_quiet_updates_for_ten_minutes_first", async () => {
     await api.openLink("https://tutio.online");
+    await api.exportBackup();
     expect(AWAY_MS).toBe(600_000);
     expect(calls()).toEqual([
       ["update_hold", { ms: 600_000 }],
       ["open_link", { url: "https://tutio.online" }],
+      ["update_hold", { ms: 600_000 }],
+      ["backup_export", undefined],
     ]);
   });
 });
