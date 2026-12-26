@@ -90,6 +90,23 @@ test.describe("the next episode", () => {
     await expect.poll(() => places(core).at(-1)).toEqual(["tt5000:1:2", 0]);
   });
 
+  test("the card at the end is announced, and Esc calls it off without leaving the film", async ({ page, context }) => {
+    const core = await webVersion(context, EPISODES);
+    await playSeries(page, core);
+    await toCredits(page);
+    const told = page.getByRole("status").filter({ hasText: "Next episode: S1 E2 Part 2." });
+    await expect(told).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await expect(upNext(page)).toBeVisible();
+    await expect(told).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(upNext(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/player/);
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/detail\//);
+    await expect.poll(() => overTheNext(core, 0.92 * 80)).toEqual([]);
+  });
+
   test("rewound from the Up next card, finished again and cancelled, it still waits", async ({ page, context }) => {
     const core = await webVersion(context, EPISODES);
     await playSeries(page, core);

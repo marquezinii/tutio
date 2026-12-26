@@ -157,6 +157,21 @@ test.describe("in the Windows app", () => {
     expect(await mutes()).toBe(2);
   });
 
+  test("in full screen too, Esc calls off the next episode", async ({ page }) => {
+    await page.clock.install();
+    await playSeries(page);
+    await page.keyboard.press("f");
+    await expect(page.getByRole("button", { name: "Exit full screen" })).toBeVisible();
+    await page.keyboard.press("9");
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+    const card = page.getByRole("dialog", { name: "Next episode" });
+    await expect(card).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await page.clock.runFor(10_000);
+    await expect(page).toHaveURL(/\/player$/);
+  });
+
   test("with no source that works, the media keys are another app's again", async ({ page }) => {
     await playSeries(page);
     // Each source drops in its turn.

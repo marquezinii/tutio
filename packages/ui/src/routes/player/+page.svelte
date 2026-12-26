@@ -1125,6 +1125,13 @@
     upNext = null;
   }
 
+  /** Esc and Android's Back on the next episode's card: it goes, and the film stays. */
+  function closeCard() {
+    if (upNext) resumeAfterEnd();
+    // Nor does the one over the credits take the place of the one at the end.
+    creditsChosen = true;
+  }
+
   function cancelUpNext() {
     callOffUpNext();
     upNext = null;
@@ -1605,7 +1612,7 @@
       step,
       duration,
       menuOpen: !!menu,
-      cardOpen: !!nextInCredits,
+      cardOpen: !!nextInCredits || !!upNext,
       fullscreen,
       onButton: e.target instanceof HTMLButtonElement,
       f11: isDesktopApp,
@@ -1654,7 +1661,7 @@
         stepBack();
         break;
       case "closeCard":
-        creditsChosen = true;
+        closeCard();
         break;
       case "back":
         exit();
@@ -1713,11 +1720,7 @@
     const unback = inTauri && isAndroid
       ? onBackButtonPress(() => {
           if (menu) stepBack();
-          else if (upNext) {
-            resumeAfterEnd();
-            // Nor does the one over the credits take its place.
-            creditsChosen = true;
-          } else if (nextInCredits) creditsChosen = true;
+          else if (upNext || nextInCredits) closeCard();
           else exit();
         }).catch(() => null)
       : Promise.resolve(null);
@@ -2159,8 +2162,10 @@
       <Icon name="next" size={18} />
     </button>
   {/if}
-  <!-- Neither takes the focus: a screen reader hears of them here. -->
+  <!-- None of them takes the focus: a screen reader hears of them here. The countdown is left out,
+       or it would be read every second. -->
   <div class="sr" role="status">
+    {#if upNext}{t("player.upNext")}: {epCode(upNext.video)} {upNext.video.title ?? ""}.{/if}
     {#if nextInCredits}{t("player.upNext")}: {epCode(nextInCredits)} {nextInCredits.title ?? ""}.{/if}
     {#if scene && !creditsChosen}{t("player.sceneAfter")}{/if}
   </div>
