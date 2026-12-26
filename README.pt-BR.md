@@ -25,8 +25,8 @@
   <img src="docs/screenshots/home.png" alt="Tela inicial do Tutio" width="900" />
 </p>
 
-> **Alfa.** O Tutio é novo e está evoluindo rápido. Ele já reproduz, retoma e sincroniza, mas
-> ainda pode ter arestas. Relatos de bugs são muito bem-vindos em [Issues](https://github.com/marquezinii/tutio/issues).
+> **Beta.** O Tutio já serve para o dia a dia e continua evoluindo rápido: alguma coisa ainda pode
+> falhar de vez em quando. Relatos de bugs são muito bem-vindos em [Issues](https://github.com/marquezinii/tutio/issues).
 
 ## Baixar
 
@@ -91,7 +91,7 @@ menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória n
 | **Importar** | Um clique a partir do **Nuvio** (lê os dados locais, sem login) e do **Stremio** (addons e biblioteca da conta) |
 | **Player** | mpv por dentro: todos os codecs, 4K/HDR com decodificação por hardware, faixas de áudio e legenda, modos de som (vozes mais claras, noite), o elenco durante o filme, próximo episódio sozinho, atalhos de teclado |
 | **Ajustes** | Idioma, tamanho, cor, estilo e posição da legenda com prévia ao vivo; volume inicial, tempo do pulo, tela cheia; filtros de fonte (tamanho máximo, torrents, palavras a evitar, sem gravações de cinema); tamanho das capas e animações |
-| **Torrents** | Motor embutido no próprio app, com avanço e retrocesso; nada fica exposto fora do seu PC |
+| **Torrents** | Motor embutido no próprio app, com avanço e retrocesso; o vídeo só é servido ao seu PC. Como em qualquer app de torrent, assistir também compartilha partes dele com outras pessoas (no máximo 2 Mbit/s) |
 | **Idiomas** | English, Português (Brasil), Español, Français, Deutsch; segue o idioma do sistema |
 | **Atualizações** | Atualização automática assinada, ligada por padrão; ou atualize quando quiser |
 | **Seus dados** | Exportação e restauração completas em JSON. Sem anúncios, sem rastreamento, sem telemetria |
@@ -99,7 +99,7 @@ menos de um segundo. No celular, um app de 20 MB; a meta é 150 MB de memória n
 ## Como o modo automático decide
 
 Para cada título, o Tutio consulta todos os seus addons ativos em paralelo e espera um pouco
-pelos lentos (no máximo 12 segundos; respostas atrasadas entram na tentativa seguinte). Cada
+pelos lentos (no máximo 12 segundos quando já há o que tocar; respostas atrasadas entram na tentativa seguinte). Cada
 fonte recebe uma nota:
 
 - **Imagem**: a resolução que você pediu ganha; gravações de cinema (CAM/TS) vão para o fim da fila.
@@ -117,8 +117,8 @@ não gaste todas as tentativas.
 
 | Status | Etapa |
 |:-:|---|
-| ✅ | **Windows alfa**: navegação, player, torrents, perfis, importação, sincronização, atualização automática, fontes automáticas |
-| ✅ | **Celulares Android alfa**: o mesmo app, vídeo com Media3, se atualiza sozinho sem loja |
+| ✅ | **Windows beta**: navegação, player, torrents, perfis, importação, sincronização, atualização automática, fontes automáticas |
+| ✅ | **Celulares Android beta**: o mesmo app, vídeo com Media3, se atualiza sozinho sem loja |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), o mesmo app com os mesmos recursos |
 | 📺 | **TVs**: Android TV e Google TV (incluindo o Chromecast com Google TV), depois Samsung (Tizen) e LG (webOS). Interface pensada para controle remoto |
 | 👪 | **Compartilhamento familiar entre contas**: parentes com conta própria herdam os seus addons |
@@ -139,7 +139,7 @@ usam filmes abertos da Blender Foundation (CC-BY).
 ## Privacidade
 
 - Tudo fica salvo primeiro no seu computador (SQLite na sua pasta de usuário) e funciona offline.
-- A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcas de visto, os
+- A sincronização é opcional. Só viajam perfis, biblioteca, progresso, marcas de visto, tempo assistido, os
   endereços dos addons e as configurações da conta (o perfil principal, a trava); as fontes nunca
   saem do seu aparelho. Cada linha é protegida por segurança por usuário (RLS).
 - Os endereços dos addons viajam como são. Alguns addons põem uma chave pessoal no endereço (uma
@@ -149,7 +149,7 @@ usam filmes abertos da Blender Foundation (CC-BY).
 - Apague sua conta na nuvem em Ajustes quando quiser; isso apaga tudo que estava guardado nela.
 - O app não tem analytics, anúncios nem rastreadores de terceiros. A verificação de atualização é
   contada por dia e por plataforma, e só isso (sem IP, sem aparelho). Nomes, capas e trailers no
-  seu idioma, e o elenco, vêm do TMDB, que recebe o código do título e o idioma (e, como qualquer site, o
+  seu idioma, o elenco e a saga de um filme vêm do TMDB, que recebe o código do título e o idioma (e, como qualquer site, o
   pedido do seu aparelho); dá para desligar. O gosto de cada perfil, para as sugestões do Descobrir,
   é calculado no aparelho e nunca é enviado: o TMDB recebe os códigos de alguns títulos de que ele
   gostou, gêneros e pessoas para procurar e, em Para hoje, uma duração máxima, com a mesma opção.

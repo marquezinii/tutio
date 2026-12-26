@@ -14,11 +14,12 @@ interface LibraryBackend {
  * title, or one asked before a click, can't overwrite what the screen shows now.
  */
 export class LibraryButton {
-  /** In the library? `null`: not known yet, or it couldn't be read. */
-  saved = $state<boolean | null>(null);
+  /** Which of the title's ids the library has it under. `null`: not known yet, or it couldn't
+   * be read. */
+  #under = $state.raw<string[] | null>(null);
   /** The library couldn't be read for this title: the button can ask again (`refresh`). */
   failed = $state(false);
-  #title: string | null = null;
+  #ids: string[] = [];
   #rev = 0;
   // Titles with a save still out: a double click can't send add and remove in a race.
   #saving = new Set<string>();
@@ -32,34 +33,41 @@ export class LibraryButton {
     private options: { remember?: boolean } = {},
   ) {}
 
+  /** In the library? `null`: not known yet, or it couldn't be read. */
+  get saved(): boolean | null {
+    return this.#under && this.#under.length > 0;
+  }
+
   /** A title came on screen: its state is unknown until the library answers (or, with
-   * `remember`, known from the last read). */
-  open(metaId: string) {
-    this.#title = metaId;
-    if (this.#known) {
+   * `remember`, known from the last read). `alsoKnownAs`: the id its card had, when its page
+   * answered with another; it may have been saved under either. */
+  open(metaId: string, alsoKnownAs?: string) {
+    this.#ids = alsoKnownAs ? [metaId, alsoKnownAs] : [metaId];
+    const known = this.#known;
+    if (known) {
       ++this.#rev;
       this.failed = false;
-      this.saved = this.#known.has(metaId);
+      this.#under = this.#ids.filter((id) => known.has(id));
       return;
     }
-    this.saved = null;
+    this.#under = null;
     this.refresh();
   }
 
   /** Reads the library again (another device changed it, or the last read failed). */
   refresh() {
-    const title = this.#title;
-    if (title === null) return;
+    const ids = this.#ids;
+    if (!ids.length) return;
     const rev = ++this.#rev;
     this.failed = false;
     this.backend.list().then(
       (l) => {
         if (rev !== this.#rev) return;
-        this.saved = l.some((x) => x.metaId === title);
+        this.#under = ids.filter((id) => l.some((x) => x.metaId === id));
         if (this.options.remember) this.#known = new Set(l.map((x) => x.metaId));
       },
       (e) => {
-        if (rev !== this.#rev || this.saved !== null) return;
+        if (rev !== this.#rev || this.#under !== null) return;
         this.failed = true;
         this.onReadFailed(e);
       },
@@ -76,20 +84,29 @@ export class LibraryButton {
     await this.toggle(m);
   }
 
-  /** Adds or removes `m`, the title on screen. The button flips at once; if the save fails it
-   * goes back (unless something newer landed meanwhile) and the error is passed on. */
+  /** Adds `m`, the title on screen, or removes it (under every id it was saved by). The button
+   * flips at once; if the save fails it goes back (unless something newer landed meanwhile) and
+   * the error is passed on. */
   async toggle(m: MetaPreview): Promise<void> {
-    if (this.saved === null || this.#saving.has(m.id)) return;
-    const next = !this.saved;
-    this.saved = next;
+    if (this.#under === null || this.#saving.has(m.id)) return;
+    const adding = !this.#under.length;
+    // Still in the library if a save fails.
+    const left = [...this.#under];
+    this.#under = adding ? [m.id] : [];
     const rev = ++this.#rev;
     this.#saving.add(m.id);
     try {
-      await (next ? this.backend.add(m) : this.backend.remove(m.id));
-      if (next) this.#known?.add(m.id);
-      else this.#known?.delete(m.id);
+      if (adding) {
+        await this.backend.add(m);
+        this.#known?.add(m.id);
+      }
+      while (left.length) {
+        await this.backend.remove(left[0]);
+        this.#known?.delete(left[0]);
+        left.shift();
+      }
     } catch (e) {
-      if (rev === this.#rev) this.saved = !next;
+      if (rev === this.#rev) this.#under = left;
       throw e;
     } finally {
       this.#saving.delete(m.id);

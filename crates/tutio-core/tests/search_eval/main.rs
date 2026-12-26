@@ -17,6 +17,9 @@
 //!   "Seven". "jurassic" counts as wrong for the same reason (a colon in the name). Don't tune
 //!   with these: a new idea needs new searches.
 //!
+//! A sequel typed by its number ("gladiator 2") and an "and" of another language are neither here
+//! nor there: their rows are written by hand in `src/relevance/tests.rs`.
+//!
 //! In both files `titles` is id → [name, year, TMDB popularity], `searches` the first eight
 //! films and series Cinemeta gave for each, in its order. The popularity is the copy of TMDB's
 //! number that Cinemeta keeps (the build has no TMDB token to sample with): `null` when it has

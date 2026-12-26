@@ -91,6 +91,25 @@ const FACTS: &[&str] = &[
     "url",
     "web",
     "webdl",
+    "fullhd",
+    "ultrahd",
+    "bdrip",
+    "brrip",
+    "hdrip",
+    "uhdrip",
+    "bdremux",
+    "hdcam",
+    "hdts",
+    "hdtc",
+    "telesync",
+    "telecine",
+    "tsrip",
+    "screener",
+    "scr",
+    "dovi",
+    "dolbyvision",
+    "sbs",
+    "hsbs",
     "dolby",
     "vision",
     "truehd",
@@ -263,6 +282,24 @@ mod tests {
         ]);
         assert_eq!(found[..3], [["server 1"], ["server 2"], ["vidcloud"]]);
         assert!(found[5].is_empty(), "a word for any server names none");
+    }
+
+    #[test]
+    fn a_picture_or_a_rip_is_no_server() {
+        let label = |quality: &str, server: &str| {
+            serde_json::from_value::<Stream>(serde_json::json!({
+                "name": format!("Site\n{quality}"), "title": server, "url": format!("https://x/{quality}{server}")
+            }))
+            .unwrap()
+        };
+        let streams = [
+            label("FullHD 1080p", "Nyx"),
+            label("BDRip 720p", "Nyx"),
+            label("FullHD 1080p", "Apollo"),
+            label("HDTS", "Apollo"),
+        ];
+        let found = servers(&streams.iter().collect::<Vec<_>>());
+        assert_eq!(found, [["nyx"], ["nyx"], ["apollo"], ["apollo"]]);
     }
 
     /// The same server gets the same name whatever the title, the episode and the file.

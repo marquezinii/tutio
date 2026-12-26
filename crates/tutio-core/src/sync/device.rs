@@ -229,8 +229,10 @@ pub async fn run_cycle(
         other => other?,
     };
     let mut installed = 0;
-    for row in &outcome.install {
-        let Ok(addon) = client.install(&row.transport_url).await else {
+    let urls = outcome.install.iter().map(|row| &row.transport_url);
+    let fetched = futures::future::join_all(urls.map(|url| client.install(url))).await;
+    for (row, addon) in outcome.install.iter().zip(fetched) {
+        let Ok(addon) = addon else {
             continue;
         };
         let st = store.lock().unwrap();
@@ -442,6 +444,97 @@ mod tests {
         assert_eq!(saved_session(&store), Some(session));
         save_session(&store, None);
         assert_eq!(saved_session(&store), None);
+    }
+
+    /// The first sync on a device installs every add-on of the account, and the screens wait for
+    /// it: slow servers are waited for together, not one after another.
+    #[tokio::test]
+    async fn slow_addons_are_fetched_together_and_keep_their_order() {
+        use std::time::{Duration, Instant};
+        use wiremock::matchers::{method, path, path_regex};
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+        const SLOW: Duration = Duration::from_secs(1);
+        let server = MockServer::start().await;
+        let url = |n: usize| format!("{}/addon{n}/manifest.json", server.uri());
+        let rows: Vec<_> = (0..4)
+            .map(|n| {
+                serde_json::json!({
+                    "transport_url": url(n),
+                    "position": 10 - n,
+                    "enabled": true,
+                    "updated_at": 1,
+                    "deleted": false,
+                    "synced_at": format!("2026-12-01T00:00:0{n}Z")
+                })
+            })
+            .collect();
+        Mock::given(method("GET"))
+            .and(path("/rest/v1/addons"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(rows))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex("^/rest/v1/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path_regex("^/rest/v1/"))
+            .respond_with(ResponseTemplate::new(201))
+            .mount(&server)
+            .await;
+        let asked: std::sync::Arc<Mutex<Vec<Instant>>> = Default::default();
+        let log = asked.clone();
+        Mock::given(path_regex("^/addon"))
+            .respond_with(move |req: &Request| {
+                log.lock().unwrap().push(Instant::now());
+                let manifest = serde_json::json!({
+                    "id": req.url.path(), "name": "Example", "version": "1.0.0",
+                    "resources": ["catalog"], "types": ["movie"], "catalogs": []
+                });
+                // One that answers nothing useful doesn't hold back the others.
+                let status = if req.url.path().contains("addon2") {
+                    500
+                } else {
+                    200
+                };
+                ResponseTemplate::new(status)
+                    .set_body_json(manifest)
+                    .set_delay(SLOW)
+            })
+            .mount(&server)
+            .await;
+        let cloud = Cloud {
+            url: server.uri(),
+            anon_key: "anon".into(),
+        };
+        let mut session = Session {
+            access_token: "a".into(),
+            refresh_token: "r".into(),
+            expires_at: i64::MAX / 2,
+            user_id: "u".into(),
+            email: "e@example.com".into(),
+        };
+        let store = Mutex::new(Store::open_in_memory().unwrap());
+        let cycle = run_cycle(&AddonClient::default(), &cloud, &mut session, &store)
+            .await
+            .unwrap();
+        assert_eq!(cycle.installed, 3, "{cycle:?}");
+        let asked = asked.lock().unwrap();
+        let (first, last) = (asked.iter().min().unwrap(), asked.iter().max().unwrap());
+        assert!(*last - *first < SLOW, "{:?}", *last - *first);
+        let st = store.lock().unwrap();
+        let here: Vec<String> = st
+            .addons()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.transport_url)
+            .collect();
+        assert_eq!(here, [url(3), url(1), url(0)]);
+        let waiting = st.pending_addons("u").unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].transport_url, url(2));
     }
 
     /// A cycle with a session about to expire refreshes it first, saves the new one, and

@@ -11,6 +11,7 @@ pub mod localize;
 pub mod people;
 pub mod playback;
 pub mod profiles;
+pub mod saga;
 pub mod settings;
 pub mod sources;
 pub mod sync;

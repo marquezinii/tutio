@@ -33,6 +33,7 @@ import type {
   SkipSegment,
   Profile,
   Progress,
+  Saga,
   SeenMark,
   Stream,
   SyncInfo,
@@ -44,6 +45,22 @@ import type {
 
 /** What the player is doing when it saves a position, for Trakt and SIMKL. */
 export type Playback = "playing" | "paused" | "stopped";
+
+/** What was watched since the last save, for the viewing log (crates/tutio-core/src/viewing.rs). */
+export interface Played {
+  /** Seconds the person spent: without pauses or stalls, and half the film's at 2x. */
+  secs: number;
+  /** Minutes this device's clock is ahead of UTC, for the person's own day. */
+  utcOffset: number;
+}
+
+/** The viewing log of the profile in use, as Settings shows it. */
+export interface ViewingStatus {
+  on: boolean;
+  empty: boolean;
+  /** This device is in an account, which keeps a copy. */
+  account: boolean;
+}
 
 export type TrackerService = "trakt" | "simkl";
 
@@ -183,6 +200,7 @@ export type Commands = {
   app_ready: Cmd<{ stage: string }, void>;
   start_error: Cmd<None, string | null>;
   auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null }, Candidate[]>;
+  addons_answer: Cmd<None, boolean>;
   prefetch_sources: Cmd<{ kind: string; id: string }, number>;
   source_report: Cmd<
     { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; sourceKey: string | null; servers: string[] | null },
@@ -197,6 +215,7 @@ export type Commands = {
   trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;
   title_cast: Cmd<{ title: LocalizeItem; episode: EpisodeRef | null }, TitleCast | null>;
   person: Cmd<{ name: string; personId: number | null; title: LocalizeItem; locale: string }, Person | null>;
+  saga: Cmd<{ title: LocalizeItem; locale: string }, Saga | null>;
   for_you: Cmd<{ refresh: boolean }, ForYou>;
   tonight: Cmd<{ minutes: number | null; mood: Mood | null; evening: number; refresh: boolean }, Tonight>;
   taste_starters: Cmd<None, MetaPreview[]>;
@@ -211,8 +230,14 @@ export type Commands = {
   kids_status: Cmd<None, KidsStatus>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
-  progress_save: Cmd<{ progress: Progress; playback?: Playback | null; profile?: string | null }, void>;
+  /** `unmoved`: the film is where it was last saved. The row stays as it is; the connected services
+   * hear what that changes for them (the apps only: a browser has none, and doesn't ask). */
+  progress_save: Cmd<{ progress: Progress; playback?: Playback | null; profile?: string | null; played?: Played | null; unmoved?: boolean | null }, void>;
   progress_remove: Cmd<{ metaId: string }, void>;
+  viewing_add: Cmd<{ title: { metaId: string; metaType: string; name: string }; played: Played; profile?: string | null }, void>;
+  viewing_status: Cmd<None, ViewingStatus>;
+  viewing_set: Cmd<{ on: boolean }, void>;
+  viewing_erase: Cmd<None, void>;
   library_list: Cmd<None, LibraryItem[]>;
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
   library_remove: Cmd<{ metaId: string }, void>;
@@ -226,6 +251,7 @@ export type Commands = {
   list_remove: Cmd<{ uid: string; metaId: string }, void>;
   watched_for: Cmd<{ metaId: string }, string[]>;
   watched_set: Cmd<{ items: SeenMark[]; seen: boolean }, void>;
+  seen_titles: Cmd<None, string[]>;
   setting_get: Cmd<{ key: string }, string | null>;
   setting_set: Cmd<{ key: string; value: string }, void>;
   player_prefs_get: Cmd<None, unknown>;
@@ -247,6 +273,8 @@ export type Commands = {
   player_stop: Cmd<None, void>;
   /** `null`: no torrent plays, or it isn't live yet (before its metadata arrives). */
   torrent_stats: Cmd<None, LiveStats | null>;
+  torrent_rest: Cmd<None, void>;
+  torrent_resume: Cmd<None, void>;
   skip_segments: Cmd<{ kind: string; videoId: string; chapters: Chapter[]; duration: number }, SkipSegment[]>;
   sync_status: Cmd<None, SyncInfo>;
   sync_sign_up: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo | null>;
@@ -310,6 +338,7 @@ const names: { [K in CommandName]: true } = {
   app_ready: true,
   start_error: true,
   auto_sources: true,
+  addons_answer: true,
   prefetch_sources: true,
   source_report: true,
   source_stats_clear: true,
@@ -321,6 +350,7 @@ const names: { [K in CommandName]: true } = {
   trailers: true,
   title_cast: true,
   person: true,
+  saga: true,
   for_you: true,
   tonight: true,
   taste_starters: true,
@@ -337,6 +367,10 @@ const names: { [K in CommandName]: true } = {
   progress_get: true,
   progress_save: true,
   progress_remove: true,
+  viewing_add: true,
+  viewing_status: true,
+  viewing_set: true,
+  viewing_erase: true,
   library_list: true,
   library_add: true,
   library_remove: true,
@@ -350,6 +384,7 @@ const names: { [K in CommandName]: true } = {
   list_remove: true,
   watched_for: true,
   watched_set: true,
+  seen_titles: true,
   setting_get: true,
   setting_set: true,
   player_prefs_get: true,
@@ -367,6 +402,8 @@ const names: { [K in CommandName]: true } = {
   player_set: true,
   player_stop: true,
   torrent_stats: true,
+  torrent_rest: true,
+  torrent_resume: true,
   skip_segments: true,
   sync_status: true,
   sync_sign_up: true,

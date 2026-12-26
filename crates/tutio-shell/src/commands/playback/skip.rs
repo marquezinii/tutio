@@ -1,5 +1,5 @@
 //! "Skip intro / recap / credits": the parts of the file playing to offer skipping. The rules
-//! (chapter names, AniSkip for anime, merging, the setting, caching) are `tutio_core::skip`.
+//! (chapter names, AniSkip for anime, IntroDB for films and series, merging, the setting, caching) are `tutio_core::skip`.
 
 use tutio_core::skip::{Chapter, Segment, SkipTimes};
 
@@ -7,8 +7,9 @@ use crate::commands::CmdResult;
 use crate::state::Shared;
 
 /// The parts to offer for the video `video_id` (an add-on id) of this `kind`, from the file's
-/// `chapters` (mpv's `chapter-list`; none on Android) and, for anime, AniSkip. `duration`: the
-/// file's length in seconds. Never fails: no answer is an empty list.
+/// `chapters` (mpv's `chapter-list`; none on Android) and the community's times: AniSkip's for
+/// anime, IntroDB's for films and series. `duration`: the file's length in seconds. Never fails:
+/// no answer is an empty list.
 #[tauri::command]
 pub async fn skip_segments(
     state: Shared<'_>,

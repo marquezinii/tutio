@@ -70,15 +70,17 @@ interface HomeOptions {
   noSource?: boolean;
   /** The connected services hold more history than the account can still sync (R-TRK-4). */
   fullHistory?: boolean;
+  /** The sources are torrents. */
+  torrents?: boolean;
 }
 
 /** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
 async function openHome(
   page: Page,
-  { wide = false, episodes = false, fail = "", touch = false, noSource = false, fullHistory = false }: HomeOptions = {},
+  { wide = false, episodes = false, fail = "", touch = false, noSource = false, fullHistory = false, torrents = false }: HomeOptions = {},
 ) {
   await fixedCinemeta(page, wide, episodes);
-  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory"]
+  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory", torrents && "torrents"]
     .filter(Boolean)
     .join("&");
   await page.goto(`/?${query}`);
@@ -280,9 +282,9 @@ test("a link that drops mid-film is replaced, and the player says so", async ({ 
 
 /** A film on the stand-in player (mockPlayer.ts), whose clock, waits and tracks the test drives: half
  * a minute of a dead source takes no time. */
-async function playMock(page: Page) {
+async function playMock(page: Page, options?: HomeOptions) {
   await page.clock.install();
-  await openHome(page);
+  await openHome(page, options);
   await page.locator('a.card[href*="/movie/"]').first().click();
   await page.getByRole("button", { name: "Watch", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
@@ -292,6 +294,43 @@ type Mock = { tutioMock: MockControls };
 const film = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.now());
 const filmWaits = (page: Page, on = true) => page.evaluate((on) => (window as unknown as Mock).tutioMock.wait(on), on);
 const tracksAgain = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.tracks());
+
+/** Just into the credits of the mock's film (from 40:00; its scene is at 41:10), the controls gone again. */
+async function filmsCredits(page: Page) {
+  await playMock(page);
+  await page.keyboard.press("9");
+  for (const key of ["Shift+ArrowRight", "Shift+ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
+  await page.clock.runFor(4000);
+  const { time } = await film(page);
+  expect(time).toBeGreaterThanOrEqual(2400);
+  expect(time).toBeLessThan(2406);
+}
+const toScene = (page: Page) => page.getByRole("button", { name: /There's a scene after the credits/ });
+
+test("the way out of the credits is said as they start, and leaves them alone after that", async ({ page }) => {
+  await filmsCredits(page);
+  await expect(toScene(page)).toBeVisible();
+  await page.clock.runFor(10_000);
+  await expect(toScene(page)).toHaveCount(0);
+  // It is back with the controls, and gone with them.
+  await page.mouse.move(300, 300);
+  await expect(toScene(page)).toBeVisible();
+  await page.clock.runFor(4000);
+  await expect(toScene(page)).toHaveCount(0);
+  // S works without the button.
+  await page.keyboard.press("s");
+  expect((await film(page)).time).toBeGreaterThanOrEqual(2470);
+});
+
+test("controls that come up while the film waits for data don't end up under the button", async ({ page }) => {
+  await filmsCredits(page);
+  await filmWaits(page);
+  const edges = async () => {
+    const [button, bar] = [await toScene(page).boundingBox(), await page.getByRole("slider", { name: "Position" }).boundingBox()];
+    return bar!.y - (button!.y + button!.height);
+  };
+  await expect.poll(edges).toBeGreaterThan(0);
+});
 
 test("a source that stops sending gives way after 30 seconds, at the same moment of the film", async ({ page }) => {
   await playMock(page);
@@ -317,6 +356,25 @@ test("a pause in the middle of the wait neither blames the source nor forgets it
   await expect.poll(async () => (await film(page)).starts.length).toBe(2);
 });
 
+// The connection dropped, not the source: it is opened again before another takes its place.
+test("a source that played well for a while is opened again once when it drops", async ({ page }) => {
+  await playMock(page);
+  const fail = () => page.evaluate(() => (window as unknown as Mock).tutioMock.fail());
+  await page.clock.runFor(125_000);
+  const { time } = await film(page);
+  await fail();
+  await expect(page.getByRole("status").filter({ hasText: "Going back to where it stopped" })).toBeVisible();
+  await page.clock.runFor(3000);
+  await expect.poll(async () => (await film(page)).starts).toEqual([0, time]);
+  await expect(page.getByText("Preview · 1080p")).toBeVisible();
+  // Once: the next time another one goes on.
+  await page.clock.runFor(125_000);
+  await fail();
+  await expect(page.getByRole("status").filter({ hasText: "Trying another" })).toBeVisible();
+  await page.clock.runFor(3000);
+  await expect(page.getByText("Preview · 720p")).toBeVisible();
+});
+
 test("without a network the film waits for it instead of trying other sources", async ({ page, context }) => {
   await playMock(page);
   await context.setOffline(true);
@@ -327,6 +385,28 @@ test("without a network the film waits for it instead of trying other sources", 
   await filmWaits(page, false);
   await page.clock.runFor(120_000);
   expect((await film(page)).starts).toHaveLength(1);
+});
+
+// The peers lost with the network sleep for minutes, longer than the player waits.
+test("back on the network, the player says so and its torrent looks for its peers anew", async ({ page, context }) => {
+  await playMock(page, { torrents: true });
+  await context.setOffline(true);
+  await filmWaits(page);
+  await expect(page.getByRole("status").filter({ hasText: "You're offline" })).toBeVisible();
+  expect((await film(page)).torrent).toEqual([]);
+  await context.setOffline(false);
+  await expect(page.getByText("You're offline")).toHaveCount(0);
+  await expect.poll(async () => (await film(page)).torrent).toEqual(["resume"]);
+});
+
+test("a web source has no torrent to wake", async ({ page, context }) => {
+  await playMock(page);
+  await context.setOffline(true);
+  await filmWaits(page);
+  await expect(page.getByRole("status").filter({ hasText: "You're offline" })).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText("You're offline")).toHaveCount(0);
+  expect((await film(page)).torrent).toEqual([]);
 });
 
 // mpv stays paused on the last frame: seeking back from there means "keep watching".
@@ -345,6 +425,25 @@ test("going back from the Up next card plays the film on", async ({ page }) => {
   await expect(pause).toBeVisible();
   const at = (await film(page)).time;
   await expect.poll(async () => (await film(page)).time).toBeGreaterThan(at);
+});
+
+test("credits somebody chose to watch go on without the card on another source too", async ({ page }) => {
+  await openHome(page, { episodes: true });
+  await page.locator('a.card[href="/detail/series/tt2005"]').first().click();
+  await page.getByRole("button", { name: /^Watch/ }).first().click();
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  await expect(pause).toBeVisible();
+  await page.keyboard.press("9");
+  for (const key of ["Shift+ArrowRight", "Shift+ArrowRight", "ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
+  const card = page.getByRole("region", { name: "Next episode" });
+  await card.getByRole("button", { name: "Watch the credits" }).click();
+  await expect(card).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as Mock).tutioMock.fail());
+  await expect.poll(async () => (await film(page)).starts.length).toBe(2);
+  // Its parts are known, and the film is in the credits again.
+  await expect(page.locator('[data-part="credits"]')).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Skip credits" })).toBeVisible();
+  await expect(card).toHaveCount(0);
 });
 
 // Off screen, the Android player opens a source paused and says nothing of it: a deadline
@@ -375,6 +474,24 @@ test.describe("in the Android app", () => {
     expect((await film(page)).starts).toHaveLength(1);
     await page.clock.runFor(15_000);
     await expect.poll(async () => (await film(page)).starts.length).toBe(2);
+  });
+
+  test("the torrent rests while the app is off screen, and goes on when it is back", async ({ page }) => {
+    await playMock(page, { torrents: true });
+    await offScreen(page, true);
+    await expect.poll(async () => (await film(page)).torrent).toEqual(["rest"]);
+    await offScreen(page, false);
+    await expect.poll(async () => (await film(page)).torrent).toEqual(["rest", "resume"]);
+  });
+
+  test("a torrent that opens while the app is off screen rests too", async ({ page }) => {
+    await openHome(page, { torrents: true });
+    await page.locator('a.card[href*="/movie/"]').first().click();
+    await page.getByRole("button", { name: "Watch", exact: true }).click();
+    await expect.poll(async () => (await film(page)).starts.length).toBe(1);
+    // Leaving says so once; the source, once it opened, says it again.
+    await offScreen(page, true);
+    await expect.poll(async () => (await film(page)).torrent).toEqual(["rest", "rest"]);
   });
 });
 
@@ -536,6 +653,12 @@ test("a name in the cast opens the person's page, and their titles open", async 
   await expect(page).toHaveURL(/\/detail\/series\/tt200\d$/);
 });
 
+test("settings say that watching a torrent also shares it", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(page.getByLabel("Torrents")).toHaveAccessibleDescription(/also shares it.*your IP address/);
+});
+
 test("settings change the subtitle size", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
@@ -606,15 +729,42 @@ test("settings connect Trakt with a code, show who is connected, and disconnect"
   // The first question fails (on a phone, the network can go while the browser is in front):
   // it says so and asks again.
   await expect(trakt.getByText("Trying again")).toBeVisible();
-  // The mock approves on its second poll.
-  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
+  // The mock approves on its second poll. The history there comes in by itself, and says when it
+  // is in.
+  await expect(trakt.getByText("Your history there is coming in.")).toBeVisible({ timeout: 10_000 });
+  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible();
   await expect(trakt.getByText("5055CC52")).toHaveCount(0);
+  await expect(trakt.getByText("Brought in: 12 watched, 2 in progress.")).toBeVisible();
+  await expect(trakt.getByText(/History brought in/)).toBeVisible();
   await trakt.getByRole("button", { name: "Import now" }).click();
+  await expect(trakt.getByRole("button", { name: "Importing…" })).toBeDisabled();
   await expect(trakt.getByText("Brought in: 12 watched, 2 in progress.")).toBeVisible();
   await expect(trakt.getByText(/older items stayed on Trakt/)).toHaveCount(0);
   await trakt.getByRole("button", { name: "Disconnect" }).click();
   await expect(trakt.getByRole("button", { name: "Connect" })).toBeVisible();
   await expect(trakt.getByText("Not connected")).toBeVisible();
+});
+
+// Its yes can come as the person leaves: nothing else would ask for the history for hours.
+test("a service that confirms as Settings is left brings its history in all the same", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const trakt = page.locator("section#servicos li", { hasText: "Trakt" });
+  await expect(trakt.getByRole("button", { name: "Connect" })).toBeVisible();
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await trakt.getByRole("button", { name: "Connect" }).click();
+  await expect(trakt.getByText("5055CC52")).toBeVisible();
+  // Three questions, a second apart: no answer, not yet, and the yes, still on its way.
+  for (let i = 0; i < 3; i++) await page.clock.runFor(1000);
+  await expect(trakt.getByText("5055CC52")).toBeVisible();
+  await page.getByRole("link", { name: "Home" }).first().click();
+  await page.clock.runFor(300);
+  await expect(trakt).toHaveCount(0);
+  await page.clock.runFor(5000);
+  await page.clock.resume();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(trakt.getByText(/History brought in/)).toBeVisible();
 });
 
 // A build that can't reach Trakt says nothing about it.
@@ -633,9 +783,7 @@ test("an import too long for the account's sync room says how much stayed on the
   await page.getByRole("link", { name: "Settings" }).first().click();
   const trakt = page.locator("section#servicos li", { hasText: "Trakt" });
   await trakt.getByRole("button", { name: "Connect" }).click();
-  await expect(trakt.getByText("Connected as felipe-trakt")).toBeVisible({ timeout: 10_000 });
-  await trakt.getByRole("button", { name: "Import now" }).click();
-  await expect(trakt.getByText(/4,?210 older items stayed on Trakt/)).toBeVisible();
+  await expect(trakt.getByText(/4,?210 older items stayed on Trakt/)).toBeVisible({ timeout: 10_000 });
 });
 
 /** Errors the page didn't handle (an unhandled rejection included) while `run` ran. */
@@ -1033,6 +1181,115 @@ test("typing on keeps the results on screen until the next ones arrive", async (
   expect(await row.boundingBox()).toEqual(before);
 });
 
+// The rows outlive the search they were built for: the next one's best titles are at their start.
+test("a new search starts its rows from the beginning", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await search(page, "show");
+  const row = page.locator(".results .scroll-x").first();
+  const scrolled = () => row.evaluate((el) => el.scrollLeft);
+  await row.evaluate((el) => el.scrollTo({ left: 400, behavior: "instant" }));
+  expect(await scrolled()).toBeGreaterThan(200);
+  await page.getByRole("textbox", { name: "Search" }).fill("show 1");
+  await expect(page.getByRole("status").filter({ hasText: "“show 1”" })).toBeAttached();
+  await expect.poll(scrolled).toBe(0);
+});
+
+// Typing already brought the results: Enter only says the words are the ones meant.
+test("Enter keeps the results that are there, offline too, and puts a phone's keyboard away", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await search(page, "show 3");
+  let asked = 0;
+  await page.route(/\/catalog\/.*search=/, (route) => {
+    asked++;
+    return route.abort();
+  });
+  const box = page.getByRole("textbox", { name: "Search" });
+  await expect(box).toHaveAttribute("enterkeyhint", "search");
+  await box.press("Enter");
+  await expect(box).not.toBeFocused();
+  await expect(topResult(page)).toBeVisible();
+  expect(asked).toBe(0);
+  // It is kept among the recent ones.
+  await page.getByRole("button", { name: "Clear" }).first().click();
+  await expect(page.getByRole("button", { name: "show 3", exact: true })).toBeVisible();
+  // With a mouse and a keyboard the box keeps the focus, to go on typing.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await box.fill("film");
+  await box.press("Enter");
+  await expect(page.getByText("Your add-ons couldn't be reached")).toBeVisible();
+  await expect(box).toBeFocused();
+});
+
+// An Android keyboard still holds the last word when its search key is pressed: that key is meant
+// all the same. One that a keyboard keeps for itself (picking a Japanese word) comes as code 229.
+test("a phone's search key counts with the last word still underlined", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openHome(page);
+  await page.getByRole("link", { name: "Search" }).locator("visible=true").first().click();
+  const box = page.getByRole("textbox", { name: "Search" });
+  await expect(box).toBeFocused();
+  const keyboard = await page.context().newCDPSession(page);
+  await keyboard.send("Input.imeSetComposition", { text: "show 3", selectionStart: 6, selectionEnd: 6 });
+  await expect(topResult(page)).toBeVisible();
+  await keyboard.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 });
+  await expect(box).toBeFocused();
+  await box.press("Enter");
+  await expect(box).not.toBeFocused();
+  await expect(box).toHaveValue("show 3");
+  await expect(topResult(page)).toBeVisible();
+});
+
+// Half of the search never answered: said under what was found, and under "nothing found".
+test("a catalog that fails in a search is said, with a way to try again", async ({ page }) => {
+  await openHome(page);
+  let down = true;
+  await page.route(/\/catalog\/(movie|series)\/.*search=/, (route) => {
+    const films = route.request().url().includes("/movie/");
+    if (down && !films) return route.abort();
+    return down && route.request().url().includes("zzz") ? route.fulfill({ json: { metas: [] } }) : route.fallback();
+  });
+  await search(page, "film 2");
+  const failed = page.getByText("Couldn't load this catalog from Cinemeta.");
+  await expect(failed).toHaveCount(1);
+  await expect(page.locator(".results h2").filter({ hasText: "Series" })).toHaveCount(0);
+  // Offline by the time it is tried again: what was found stays.
+  const offline = /\/catalog\/.*search=/;
+  await page.route(offline, (route) => route.abort());
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".box.busy")).toHaveCount(0);
+  await expect(topResult(page).getByRole("link", { name: /Film 2/ })).toBeVisible();
+  await expect(failed).toHaveCount(1);
+  await page.unroute(offline);
+  const box = page.getByRole("textbox", { name: "Search" });
+  await box.fill("zzz");
+  await expect(page.getByText("Nothing found for “zzz”")).toBeVisible();
+  await expect(failed).toHaveCount(1);
+  down = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".results h2").filter({ hasText: "Series" })).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
+// The popular titles under the empty box are a way out of Search like the results.
+for (const touch of [false, true]) {
+  test(`going back from a popular title finds its card${touch ? " on a phone" : ""}`, async ({ page }) => {
+    await page.setViewportSize(touch ? { width: 390, height: 500 } : { width: 1280, height: 420 });
+    await openHome(page);
+    await page.getByRole("link", { name: "Search" }).locator("visible=true").first().click();
+    const card = page.getByRole("region", { name: "Popular right now" }).getByRole("link", { name: /Film 8/ });
+    await card.scrollIntoViewIfNeeded();
+    const left = await page.evaluate(() => scrollY);
+    expect(left).toBeGreaterThan(50);
+    await card.click();
+    await expect(page.getByRole("heading", { name: "Film 8", level: 1 })).toBeVisible();
+    await page.goBack();
+    await expect(card).toBeFocused();
+    await expect.poll(() => page.evaluate((y) => Math.abs(scrollY - y), left)).toBeLessThan(3);
+  });
+}
+
 // The page offers only what the backend allows: another profile can't edit the main one,
 // and the family lock's switch is the main profile's alone.
 test("settings offer another profile no edit of the main one", async ({ page }) => {
@@ -1149,12 +1406,25 @@ test.describe("first launch on a phone", () => {
     const guide = await openFirstLaunch(page);
     const skip = guide.getByRole("button", { name: "Skip setup" });
     await skip.scrollIntoViewIfNeeded();
-    const box = await guide.getByRole("button", { name: /Import from Stremio or Nuvio/ }).boundingBox();
+    // Nuvio is read from a folder on a computer: a phone is offered Stremio alone.
+    const box = await guide.getByRole("button", { name: /^Import from Stremio Your/ }).boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     await skip.tap();
     await expect(guide).toHaveCount(0);
     await expect(page.locator("a.card").first()).toBeVisible();
+  });
+
+  test("importing is from Stremio alone, and the keyboard's Go starts it", async ({ page }) => {
+    await openHome(page);
+    await page.getByRole("link", { name: "Settings", exact: true }).last().tap();
+    await page.getByRole("link", { name: "Import from Stremio", exact: true }).tap();
+    await expect(page.getByRole("heading", { name: "Sign in with your Stremio account" })).toBeVisible();
+    await expect(page.getByText("Nuvio")).toHaveCount(0);
+    await page.getByLabel("Email").fill("ana@example.com");
+    await page.getByLabel("Password").fill("a long password");
+    await page.getByLabel("Password").press("Enter");
+    await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
   });
 });
 
@@ -1283,6 +1553,23 @@ test("signing out of an account that refuses this device can keep what is here",
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
 });
 
+// The copy Tutio keeps by itself is where nobody can pick it (Android) or finds it (Windows): the
+// warning doesn't promise it, and a backup the person can restore is one press away (R-SYNC-5).
+test("signing out with changes that weren't sent offers a backup right there", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed&refused");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const account = page.locator("#sync");
+  await account.getByRole("button", { name: "Sign out", exact: true }).click();
+  await account.getByRole("button", { name: "Sign out of this device" }).click();
+  await expect(account.getByRole("alert")).toContainText("If you sign out now, they are lost");
+  await expect(account.getByRole("alert")).not.toContainText("Restore backup");
+  await account.getByRole("button", { name: "Export backup" }).click();
+  await expect(account.getByRole("status")).toHaveText("Backup saved to Documents/tutio-backup.json");
+  await expect(account.getByRole("button", { name: "Sign out anyway" })).toBeEnabled();
+});
+
 test("deleting the profile in use asks who is watching", async ({ page }) => {
   await fixedCinemeta(page);
   await page.goto("/?seed");
@@ -1314,6 +1601,41 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.getByRole("checkbox", { name: "Show what I'm watching on Discord" })).toHaveCount(0);
   // Nor to Trakt or SIMKL.
   await expect(page.getByRole("heading", { name: "Connected services" })).toHaveCount(0);
+});
+
+// Names in the app's language are asked for as a card comes near the screen (mock.ts knows one).
+async function homeAlone(page: Page, at: string) {
+  await fixedCinemeta(page);
+  await page.route(/\/catalog\/movie\//, (route) =>
+    route.fulfill({ json: { metas: [{ id: "tt0099785", type: "movie", name: "Home Alone", genres: ["Comedy"] }] } }),
+  );
+  await page.goto(at);
+  await page.getByRole("dialog").getByRole("button", { name: /Felipe/ }).click();
+  const card = page.locator('a.card[href="/detail/movie/tt0099785"]').first();
+  await expect(card).toHaveAttribute("title", "Home Alone");
+  return card;
+}
+
+test("cards on screen follow the language another device chose", async ({ page }) => {
+  const card = await homeAlone(page, "/?seed");
+  await page.evaluate(() =>
+    dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 1, lang: "pt-BR" }] })),
+  );
+  await expect(page.getByRole("link", { name: "Biblioteca" }).first()).toBeVisible();
+  await expect(card).toHaveAttribute("title", "Esqueceram de Mim");
+});
+
+test.describe("in Portuguese", () => {
+  test.use({ locale: "pt-BR" });
+  test("a card shown without internet gets its name once TMDB answers", async ({ page }) => {
+    await page.clock.install();
+    const card = await homeAlone(page, "/?seed&kidsblocked");
+    await page.clock.runFor(70_000);
+    await expect(card).toHaveAttribute("title", "Home Alone");
+    await page.evaluate(() => dispatchEvent(new CustomEvent("mock:tmdb", { detail: true })));
+    await page.clock.runFor(70_000);
+    await expect(card).toHaveAttribute("title", "Esqueceram de Mim");
+  });
 });
 
 // A profile's own lists: made from a title's page, then found in the library.
@@ -1396,10 +1718,12 @@ test("Settings follows the account: the family lock, and signing in and out", as
   await page.keyboard.press("Escape");
   const open = page.getByText("Anyone can change add-ons. The lock is switched on your account's page.");
   await expect(open).toBeVisible();
+  // Only the lock makes the main profile their manager (R-ADD-4).
+  await expect(page.locator("#perfis").getByText(/managed by/)).toHaveCount(0);
   // Switched on the account's page, and it just synced.
   await page.evaluate(() => dispatchEvent(new CustomEvent("mock:family-lock", { detail: true })));
   await expect(open).toHaveCount(0);
-  await expect(page.locator("#perfis .lockinfo")).toBeVisible();
+  await expect(page.locator("#perfis .lockinfo")).toHaveText("Add-ons are managed by Felipe.");
   await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
   await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
   await expect(manage).toHaveCount(0);

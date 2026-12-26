@@ -5,6 +5,8 @@ release is published; each GitHub release also lists every commit.
 
 ## December 2026 (next release)
 
+**Tutio is now in beta.** It is ready for every day; bug reports are as welcome as ever.
+
 ### Updates
 - Tutio now updates itself silently in the background: no cards or pop-ups about a new
   version where it can install by itself. On Windows the new version installs when you close
@@ -93,11 +95,20 @@ release is published; each GitHub release also lists every commit.
   title's page, so pressing Watch finds them ready, with your slowest add-on heard too.
 - **A better first choice.** Automatic mode reads many more add-ons' labels (Brazilian ones
   above all), learns which of an add-on's servers work for you instead of blaming the whole add-on, and
-  after a failure chooses again among everything that has arrived. Torrents with almost nobody
-  sharing no longer go ahead of a direct source.
+  after a failure chooses again among everything that has arrived, so an add-on that is down can't
+  use up every try. Subtitles in your language no longer pass for a dub, and torrents with almost
+  nobody sharing no longer go ahead of a direct source.
 - **A film that stops halfway doesn't leave you waiting.** When a source sends nothing for
   30 seconds, Tutio moves on to another one from the same second. It never does while you're
   paused or offline, nor with a source you picked yourself.
+- **When it won't play, Tutio says what is wrong.** On a Wi-Fi with no internet behind it (a hotel's
+  login page, a dead line) it waits and goes on by itself, instead of running through every
+  source and blaming them all. Add-ons that didn't answer are no longer reported as "no source":
+  you can try again on the spot. A device short of space is told so.
+- A film that had been playing well and loses its connection goes back to the same source, where it
+  stopped, before any other is tried. The screen after a failure has a Try again button.
+- "Pick a source myself" starts with what the title's page already found, without asking those
+  add-ons twice.
 - **The right Portuguese.** Many files carry a Brazilian and a European dub under the same code:
   Tutio now reads the track's name too and plays yours. An audio track you pick by hand is kept
   when the source changes and in the next episode, and a director's commentary or an audio
@@ -326,6 +337,9 @@ release is published; each GitHub release also lists every commit.
   device can't play.
 - A subtitle you pick, or turn off, while others are still downloading is no longer replaced
   when they arrive.
+- Marking a season as seen leaves out the episodes without a date that come after one still to air.
+- Making a child's profile on the account page keeps the family's language, in Spanish, French and
+  German homes too.
 - After clicking a player button with the mouse, Space pauses or plays instead of pressing
   that button again. On Windows, going back from the "Up next" card keeps the film playing.
 - Live TV opens at the live point: on Android no longer at the oldest moment the server keeps,

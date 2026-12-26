@@ -1,5 +1,6 @@
 //! Starting and stopping a title (torrent or web link) and the player controls the page uses.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
@@ -122,7 +123,8 @@ async fn release_torrent(state: &Shared<'_>) {
     close_torrent(state, previous).await;
 }
 
-/// The add-on's request headers for this stream (`behaviorHints.proxyHeaders.request`).
+/// The add-on's request headers for this stream (`behaviorHints.proxyHeaders.request`), without
+/// those that are no header ([`header`]).
 fn request_headers(stream: &Stream) -> Vec<(String, String)> {
     stream
         .behavior_hints
@@ -133,10 +135,23 @@ fn request_headers(stream: &Stream) -> Vec<(String, String)> {
         .map(|headers| {
             headers
                 .iter()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .filter_map(|(k, v)| header(k, v.as_str()?))
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// One header as HTTP allows it, or none. mpv sends them as they are written: a line break in one
+/// would end the request and start whatever the add-on wrote after it, to any address on the home
+/// network.
+fn header(name: &str, value: &str) -> Option<(String, String)> {
+    let value = value.trim();
+    let named = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c));
+    let one_line = !value.chars().any(|c| c.is_control() && c != '\t');
+    (named && one_line).then(|| (name.to_owned(), value.to_owned()))
 }
 
 /// mpv expects `Key: Value` pairs, comma separated. A backslash at the end of a value would
@@ -226,17 +241,8 @@ pub async fn play(
         return Err("cancelled".into());
     }
 
-    // The file's name (or what the add-on calls the link) tells a local dub apart.
-    let name = file_name
-        .clone()
-        .or_else(|| stream.behavior_hints.filename.clone())
-        .or_else(|| {
-            let parts: Vec<&str> = [stream.name.as_deref(), stream.title.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect();
-            (!parts.is_empty()).then(|| parts.join(" "))
-        });
+    // Tells a local dub apart.
+    let name = file_name.clone().or_else(|| stream.label());
     let load_result: Result<(), String> = {
         // Still the current attempt? Checked together with prefs and load, under the lock a
         // stop also takes, so neither a stale attempt overwrites a newer title's prefs nor a
@@ -395,18 +401,70 @@ pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
 
 #[tauri::command]
 pub fn torrent_stats(state: Shared<'_>) -> Option<tutio_stream::LiveStats> {
+    let (engine, hash) = playing_torrent(&state)?;
+    engine.stats(&hash)
+}
+
+fn playing_torrent(state: &AppState) -> Option<(Arc<tutio_stream::StreamEngine>, String)> {
     let hash = state.active_torrent.lock().unwrap().clone()?;
-    state.running_engine()?.stats(&hash)
+    Some((state.running_engine()?, hash))
+}
+
+/// How long the player screen may be out of sight before its torrent stops: a glance at a
+/// message costs it nothing, a film left paused in a pocket doesn't use up the data plan.
+const REST_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The player screen went out of sight with the film paused (Android): its torrent stops, both
+/// ways, unless the person is back within [`REST_AFTER`]. Answers once that time is over.
+#[tauri::command]
+pub async fn torrent_rest(state: Shared<'_>) -> CmdResult<()> {
+    let Some(_turn) = still_gone_after(&state, REST_AFTER).await else {
+        return Ok(());
+    };
+    match playing_torrent(&state) {
+        Some((engine, hash)) => engine.rest(&hash).await.map_err(err),
+        None => Ok(()),
+    }
+}
+
+/// The player screen is back, or this device's network is: the torrent goes on, looking for
+/// peers anew when it has none.
+#[tauri::command]
+pub async fn torrent_resume(state: Shared<'_>) -> CmdResult<()> {
+    let mut turn = state.torrent_turn.lock().await;
+    *turn += 1;
+    match playing_torrent(&state) {
+        Some((engine, hash)) => engine.resume(&hash).await.map_err(err),
+        None => Ok(()),
+    }
+}
+
+/// Waits this long; then the turn, when nobody came back, left again or played anything else
+/// meanwhile.
+async fn still_gone_after(
+    state: &AppState,
+    wait: std::time::Duration,
+) -> Option<tokio::sync::MutexGuard<'_, u64>> {
+    let playing = state.play_gen.load(Ordering::SeqCst);
+    let mine = {
+        let mut turn = state.torrent_turn.lock().await;
+        *turn += 1;
+        *turn
+    };
+    tokio::time::sleep(wait).await;
+    let turn = state.torrent_turn.lock().await;
+    (*turn == mine && state.play_gen.load(Ordering::SeqCst) == playing).then_some(turn)
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     use tutio_core::Store;
 
-    use super::{header_fields, make_room};
+    use super::{header_fields, make_room, request_headers, still_gone_after};
     use crate::player::{FakePlayer, SharedPlayer};
     use crate::state::AppState;
 
@@ -440,6 +498,32 @@ mod tests {
         assert_eq!(try_room(Some(&old), 5, None), kept(&old));
     }
 
+    /// The torrent stops only for whoever is still away when the time is over.
+    #[tokio::test]
+    async fn coming_back_or_playing_something_calls_the_rest_off() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let wait = Duration::from_millis(50);
+        assert!(still_gone_after(&state, wait).await.is_some());
+
+        let back = async { *state.torrent_turn.lock().await += 1 };
+        assert!(
+            tokio::join!(still_gone_after(&state, wait), back)
+                .0
+                .is_none()
+        );
+
+        let played = async { state.play_gen.fetch_add(1, Ordering::SeqCst) };
+        assert!(
+            tokio::join!(still_gone_after(&state, wait), played)
+                .0
+                .is_none()
+        );
+
+        // Left, back and left again: one rest, not two.
+        let left = || async { still_gone_after(&state, wait).await.is_some() };
+        assert_eq!(tokio::join!(left(), left()), (false, true));
+    }
+
     #[test]
     fn header_list_for_mpv_escapes_commas() {
         let h = vec![
@@ -456,5 +540,37 @@ mod tests {
             ("X-B".to_owned(), "b".to_owned()),
         ];
         assert_eq!(header_fields(&h), r"X-A: C:\a,X-B: b");
+    }
+
+    /// mpv puts these on the wire as they are: a line break would end the request and start
+    /// another, to any address on the home network a source may name.
+    #[test]
+    fn headers_that_could_carry_another_request_are_dropped() {
+        let kept = |name: &str, value: &str| {
+            let stream = serde_json::from_value(serde_json::json!({
+                "url": "https://a.example/f.mkv",
+                "behaviorHints": {"proxyHeaders": {"request": {name: value}}}
+            }))
+            .unwrap();
+            request_headers(&stream).pop().map(|(_, v)| v)
+        };
+        let same = |name, value: &str| assert_eq!(kept(name, value).as_deref(), Some(value));
+        same("Referer", "https://a.example/?x=1,2");
+        same("Authorization", "Bearer k:\t\"é\"");
+        same("X-Empty", "");
+        // A line break after a value is only sloppy.
+        assert_eq!(
+            kept("Referer", " https://a \r\n").as_deref(),
+            Some("https://a")
+        );
+        assert_eq!(
+            kept("X", "a\r\n\r\nPOST /set HTTP/1.1\r\nHost: 192.168.1.1"),
+            None
+        );
+        assert_eq!(kept("X", "a\nY: b"), None);
+        assert_eq!(kept("X", "a\0b"), None);
+        for name in ["", "X: a\r\nY", "X Y", "X,Y", "X:", "Ç"] {
+            assert_eq!(kept(name, "a"), None, "{name:?}");
+        }
     }
 }

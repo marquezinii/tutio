@@ -36,6 +36,8 @@ const ANDROID_RULES = "apps/android/src-tauri/gen/android/app/src/main/java/app/
 const READ_HERE = [
   "packages/ui/src/lib/episodes.ts",
   "packages/ui/src/lib/playback.svelte.ts",
+  "packages/ui/src/lib/localize.svelte.ts",
+  "crates/tutio-core/src/tmdb_service.rs",
   "crates/tutio-core/src/store/model.rs",
   "crates/tutio-core/src/store/mod.rs",
   "crates/tutio-core/src/store/household.rs",
@@ -78,6 +80,12 @@ test("the core's sync caps on seen marks and positions are the server's", () => 
     );
     assert.equal(server, mine, `the server's ${table} cap differs from ${core}`);
   }
+});
+
+test("the interface asks for as many titles per call as the core asks TMDB about at once", () => {
+  const ui = one("packages/ui/src/lib/localize.svelte.ts", /const BATCH = (\d+);/);
+  const core = one("crates/tutio-core/src/tmdb_service.rs", /pub const PARALLEL: usize = (\d+);/);
+  assert.equal(ui, core, "BATCH (interface) differs from PARALLEL (core): the first cards wait for more rounds");
 });
 
 test("a profile name fits the server's column", () => {

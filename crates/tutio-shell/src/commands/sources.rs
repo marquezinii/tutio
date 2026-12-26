@@ -43,10 +43,18 @@ pub async fn auto_sources(
     };
     let history = sources::history(&state.store.lock().unwrap());
     let exclude = exclude.unwrap_or_default();
-    Ok(state
+    state
         .sources
         .auto_batch(ask, &exclude, &history, in_background)
-        .await)
+        .await
+        .map_err(err)
+}
+
+/// Whether anything answers out there: asked when a source fails, before it is blamed.
+#[tauri::command]
+pub async fn addons_answer(state: Shared<'_>) -> CmdResult<bool> {
+    let addons = state.enabled_addons().await;
+    Ok(state.client.any_answers(&addons).await)
 }
 
 /// Gather `id`'s links ahead of time (the title whose page is open, or the next episode during

@@ -22,6 +22,11 @@ pub fn title_page_key(kind: &str, id: &str, addons: &[Addon]) -> String {
     format!("meta|{kind}|{id}|{}", order.join(","))
 }
 
+/// The title a key of [`title_page_key`] is about, as the page was asked for.
+pub fn title_of_page_key(key: &str) -> Option<&str> {
+    key.strip_prefix("meta|")?.split('|').nth(1)
+}
+
 /// The followed series' episodes of the last week and the next month. With `retry` (the person
 /// asked again), a series that couldn't be loaded a moment ago is asked for once more.
 pub async fn calendar(from: Sources<'_>, profile: i64, retry: bool) -> Result<Calendar> {

@@ -100,7 +100,8 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
 /// What a playlist may point at. The app checks the address an add-on gives, but the HLS
 /// playlist behind it names more (segments, keys, other playlists), and a `file://host/share`
 /// among them makes Windows connect to that host and hand it the person's password hash. A file
-/// opened by itself (a downloaded subtitle) isn't a playlist's, and still opens.
+/// opened by itself (a downloaded subtitle) isn't a playlist's, and still opens. This only binds
+/// ffmpeg: mpv's own lists of files (EDL, CUE) are kept out of subtitles by `sub-demuxer`.
 const PLAYLIST_PROTOCOLS: &str = "http,https,httpproxy,tcp,tls,crypto,data";
 
 /// What [`Desk`] listens to besides the volume, mute and speed: the sound as decoded, as the
@@ -301,6 +302,10 @@ impl Player {
             // Links come from add-ons: never hand them to youtube-dl/yt-dlp if one is installed.
             ("ytdl", "no"),
             ("demuxer-lavf-o", &web_only),
+            // A downloaded subtitle opens as a local file, which may name any other: read only by
+            // ffmpeg, never as one of mpv's lists of files (or YouTube's srv3, which no add-on
+            // is known to send).
+            ("sub-demuxer", "lavf"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
             ("terminal", "no"),

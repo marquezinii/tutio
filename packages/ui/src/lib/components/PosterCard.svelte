@@ -1,37 +1,46 @@
 <script lang="ts">
   import type { MetaPreview } from "#lib/types.ts";
   import Icon from "./Icon.svelte";
+  import SeenCheck from "./SeenCheck.svelte";
   import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
   import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
   import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
+  import { showsSeen } from "#lib/seenTitles.svelte.ts";
   import { onBack } from "#lib/net.svelte.ts";
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
 
-  let { meta }: { meta: MetaPreview } = $props();
+  let {
+    meta,
+    current = false,
+    about,
+  }: {
+    meta: MetaPreview;
+    /** The title whose page this is: shown among others, and no link. */
+    current?: boolean;
+    /** The id of the element that says more about it here (its place in a saga). */
+    about?: string;
+  } = $props();
   let loaded = $state(false);
   let failed = $state(false);
   let attempt = $state(0);
   // In the app's language when there is an official version; the add-on's poster stays as the
   // fallback. The art waits a moment for the answer so it doesn't switch under the eyes.
   const loc = $derived(localized(meta));
-  let gaveUp = $state(false);
+  /** The language it stopped waiting for. */
+  let gaveUp = $state("");
   // The loading shimmer only once the card is near the screen: a row's cards past its edge
   // wait there for a scroll, and an endless animation each kept the page drawing frames.
   let seen = $state(false);
-  const hold = $derived(loc === undefined && !gaveUp);
+  const hold = $derived(loc === undefined && gaveUp !== locale());
   const sources = $derived([...(loc?.poster ? [loc.poster] : []), ...artCandidates(meta.poster, meta.id)]);
   const name = $derived(loc?.name ?? meta.name);
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  $effect(() => () => {
-    clearTimeout(holdTimer);
-    clearTimeout(retryTimer);
-  });
+  $effect(() => () => clearTimeout(retryTimer));
   function shown() {
     seen = true;
     request(meta);
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => (gaveUp = true), HOLD_MS);
+    const timer = setTimeout(() => (gaveUp = locale()), HOLD_MS);
+    return () => clearTimeout(timer);
   }
   function retry() {
     if (attempt + 1 < sources.length) {
@@ -44,10 +53,21 @@
   });
   const landscape = $derived(meta.posterShape === "landscape");
   const year = $derived(meta.releaseInfo?.split(/[–-]/)[0]?.trim());
+  // A saga's row says it itself, on the line above the poster.
+  const watched = $derived(!about && showsSeen(meta.id));
   const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
-<a class="card" class:landscape href={link} title={name} use:onVisible={shown}>
+<a
+  class="card"
+  class:landscape
+  href={current ? undefined : link}
+  aria-current={current ? "page" : undefined}
+  aria-describedby={about}
+  title={name}
+  aria-label={watched ? `${name}, ${t("action.seen")}` : undefined}
+  use:onVisible={shown}
+>
   <div class="art" class:skeleton={seen && !loaded && !failed && sources.length > 0}>
     {#if hold}
       <!-- Waiting for the title in the app's language (a few milliseconds when known). -->
@@ -67,11 +87,12 @@
     {#if hasNewEpisode(meta.id)}<span class="new-ep">{t("badge.newEpisode")}</span>{/if}
     {#if meta.imdbRating || year}
       <!-- Pointer hover: the rating and year rise over the artwork's foot. -->
-      <div class="peek" aria-hidden="true">
+      <div class="peek" class:beside={watched} aria-hidden="true">
         {#if meta.imdbRating}<span class="rating"><Icon name="star" size={12} fill />{meta.imdbRating}</span>{/if}
         {#if year}<span>{year}</span>{/if}
       </div>
     {/if}
+    {#if watched}<SeenCheck />{/if}
   </div>
   <div class="name">{name}</div>
 </a>
@@ -190,6 +211,10 @@
       opacity var(--t-med) var(--ease-out),
       transform var(--t-med) var(--ease-out);
     pointer-events: none;
+  }
+  /* The seen check has that corner. */
+  .peek.beside {
+    padding-right: 34px;
   }
   .rating {
     display: inline-flex;

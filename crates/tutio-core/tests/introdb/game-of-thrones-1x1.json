@@ -1,0 +1,22 @@
+{
+  "imdb_id": "tt0944947",
+  "media_type": "tv",
+  "is_movie": false,
+  "season": 1,
+  "episode": 1,
+  "intro": null,
+  "recap": null,
+  "outro": {
+    "start_sec": 3631.5,
+    "end_sec": 3699.5,
+    "start_ms": 3631500,
+    "end_ms": 3699500,
+    "confidence": 1,
+    "submission_count": 2,
+    "updated_at": "2026-04-08T18:48:22.562Z"
+  },
+  "post_credits": null,
+  "no_intro": false,
+  "no_recap": true,
+  "no_outro": false
+}

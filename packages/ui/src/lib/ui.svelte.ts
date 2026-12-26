@@ -26,6 +26,8 @@ export interface UiPrefs {
   showTop10: boolean;
   /** Titles, synopses, posters and logos in the app's language when an official one exists. */
   localizedArt: boolean;
+  /** Leave out of Home's rows and Explore what the profile has seen (R-LIB-12). */
+  hideSeen: boolean;
 }
 
 const DEFAULTS: UiPrefs = {
@@ -39,6 +41,7 @@ const DEFAULTS: UiPrefs = {
   showMyList: true,
   showTop10: true,
   localizedArt: true,
+  hideSeen: false,
 };
 
 const READERS: Readers<UiPrefs> = {
@@ -52,6 +55,7 @@ const READERS: Readers<UiPrefs> = {
   showMyList: flag,
   showTop10: flag,
   localizedArt: flag,
+  hideSeen: flag,
 };
 
 export const ui = $state<UiPrefs>({ ...DEFAULTS });

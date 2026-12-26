@@ -81,7 +81,7 @@ impl Store {
         }))
     }
 
-    fn uid_of(&self, profile: i64) -> Result<Option<String>> {
+    pub(super) fn uid_of(&self, profile: i64) -> Result<Option<String>> {
         Ok(self
             .conn
             .prepare_cached("SELECT uid FROM profiles WHERE id = ?1")?

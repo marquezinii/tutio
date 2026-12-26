@@ -6,8 +6,9 @@
 //! above the series. Three signals decide, none of them the kind of title:
 //!
 //! - **the name**: the same as what was typed, opening with it, holding it ([`Fit`]). Accents,
-//!   punctuation and a leading article never count against a title; a typo is forgiven only when
-//!   nothing matches what was typed;
+//!   punctuation and a leading article never count against a title, nor does how it writes a
+//!   number or an "and" ("gladiator 2" is Gladiator II); a typo is forgiven only when nothing
+//!   matches what was typed;
 //! - **the add-on's own order** in its row: it knows other names of a title ("la casa de papel"
 //!   gives Money Heist first) and usually puts the best known first;
 //! - **how well known it is** ([`Renown`], from TMDB), when that could be asked.
@@ -115,6 +116,40 @@ const ARTICLES: [&str; 21] = [
     "les", "une", "der", "die", "das", "il",
 ];
 
+/// Words that only say a number follows: "The Godfather Part II" is typed "the godfather 2".
+const PARTS: [&str; 12] = [
+    "part", "parte", "partie", "teil", "chapter", "capitulo", "chapitre", "kapitel", "vol",
+    "volume", "episode", "episodio",
+];
+
+/// Numbers as titles write them, from 1: the roman one, then the word in the app's languages.
+const NUMBERS: [&[&str]; 10] = [
+    &["i", "one", "um", "uno", "un", "eins"],
+    &["ii", "two", "dois", "dos", "deux", "zwei"],
+    &["iii", "three", "tres", "trois", "drei"],
+    &["iv", "four", "quatro", "cuatro", "quatre", "vier"],
+    &["v", "five", "cinco", "cinq", "funf"],
+    &["vi", "six", "seis", "sechs"],
+    &["vii", "seven", "sete", "siete", "sept", "sieben"],
+    &["viii", "eight", "oito", "ocho", "huit", "acht"],
+    &["ix", "nine", "nove", "nueve", "neuf", "neun"],
+    &["x", "ten", "dez", "diez", "dix", "zehn"],
+];
+
+/// "And" in the app's languages ("&" is read as the English one).
+const ANDS: [&str; 5] = ["and", "e", "y", "et", "und"];
+
+/// The digits for a word that is a number: in roman from II on; right after a [`PARTS`] word also
+/// a 1, or written out.
+fn number(word: &str, after_part: bool) -> Option<String> {
+    if word.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(word.to_owned());
+    }
+    let is_it = |names: &&[&str]| names[0] == word || (after_part && names.contains(&word));
+    let n = NUMBERS.iter().position(is_it)? + 1;
+    (n > 1 || after_part).then(|| n.to_string())
+}
+
 /// A name as it is compared: its words in lower case, without accents or punctuation.
 #[derive(Debug, Clone, Default)]
 struct Name {
@@ -125,6 +160,10 @@ struct Name {
 
 fn words(text: &str) -> Vec<String> {
     text.replace('&', " and ")
+        // Joined letters are typed apart.
+        .replace(['æ', 'Æ'], "ae")
+        .replace(['œ', 'Œ'], "oe")
+        .replace(['ß', 'ẞ'], "ss")
         // Inside a word, not between two: "It's" is typed "its".
         .replace(['\'', '’'], "")
         .split(|c: char| !c.is_alphanumeric())
@@ -148,6 +187,32 @@ impl Name {
         Self {
             words: words(name),
             subtitle: split.map(|at| words(&name[..at]).len()),
+        }
+    }
+
+    /// The one spelling the ways of writing a name come to: "Gladiator II" ends in "2", and so do
+    /// "Dune: Part Two" and "Kill Bill: Vol. 2"; "e" between two words is "and". Compared besides
+    /// the name itself, never instead: "american v" may be the start of "American Vandal". The
+    /// subtitle is left to the name itself ("2" doesn't open "Dune: Part Two").
+    fn respelled(&self) -> Name {
+        let mut words: Vec<String> = Vec::with_capacity(self.words.len());
+        for (i, word) in self.words.iter().enumerate() {
+            // The first word is the name's own ("V for Vendetta", "Part of Me").
+            let after_part = i > 1 && PARTS.contains(&self.words[i - 1].as_str());
+            let number = (i > 0).then(|| number(word, after_part)).flatten();
+            let between = i > 0 && i + 1 < self.words.len();
+            if number.is_some() && after_part {
+                words.pop();
+            }
+            words.push(match number {
+                Some(n) => n,
+                None if between && ANDS.contains(&word.as_str()) => "and".to_owned(),
+                None => word.clone(),
+            });
+        }
+        Name {
+            words,
+            subtitle: None,
         }
     }
 
@@ -210,6 +275,17 @@ impl Name {
             return Fit::Scattered;
         }
         Fit::Unlike
+    }
+
+    /// [`Self::fit`] in the second spelling, which `typed` already is in. A number is typed whole:
+    /// "saw 1" is not the start of "Saw X".
+    fn fit_respelled(&self, typed: &Name) -> Fit {
+        let fit = self.respelled().fit(typed);
+        let number = |w: &String| w.ends_with(|c: char| c.is_ascii_digit());
+        if fit == Fit::Typing && typed.words.last().is_some_and(number) {
+            return Fit::Unlike;
+        }
+        fit
     }
 
     /// The fit once a slip or two of the keyboard is forgiven (none in a short word: "dark" and
@@ -333,7 +409,11 @@ fn fame(m: &MetaPreview, r: &Renown) -> f64 {
 /// Every title of every row with its score, in the rows' order.
 fn measure<'a>(query: &str, rows: &'a [SearchRow], known: &Known) -> Vec<Entry<'a>> {
     let typed = Name::new(query);
+    let typed_respelled = typed.respelled();
     let typed_len = Name::joined(typed.bare()).chars().count() as f64;
+    // Whether some name opens with what was typed: as it is written, in either spelling, and
+    // whether one is just that once respelled.
+    let (mut as_written, mut opened, mut once_respelled) = (false, false, false);
     let mut entries: Vec<Entry> = Vec::new();
     let mut lengths: Vec<f64> = Vec::new();
     let mut names: Vec<Vec<Name>> = Vec::new();
@@ -355,12 +435,17 @@ fn measure<'a>(query: &str, rows: &'a [SearchRow], known: &Known) -> Vec<Entry<'
                 .rev()
                 .max_by_key(|(fit, _)| *fit)
                 .expect("a title has a name");
+            let respelled = all.iter().map(|n| n.fit_respelled(&typed_respelled));
+            let respelled = respelled.max().unwrap_or(Fit::Unlike);
+            as_written |= fit >= Fit::Typing;
+            opened |= fit.max(respelled) >= Fit::Typing;
+            once_respelled |= respelled.whole();
             lengths.push(Name::joined(best.bare()).chars().count().max(1) as f64);
             entries.push(Entry {
                 row,
                 at,
                 meta,
-                fit,
+                fit: fit.max(respelled),
                 fame: renown.map(|r| fame(meta, r)),
                 score: 0.0,
             });
@@ -374,8 +459,27 @@ fn measure<'a>(query: &str, rows: &'a [SearchRow], known: &Known) -> Vec<Entry<'
             e.fit = e.fit.max(forgiven.unwrap_or(Fit::Unlike));
         }
     }
+    let typed_whole = Name::joined(typed_respelled.bare());
+    // What was typed before its number: the "star wars" of "star wars 3".
+    let is_number = |w: &String| w.bytes().all(|b| b.is_ascii_digit());
+    let at = typed_respelled.words.iter().skip(1).position(is_number);
+    let saga = at.map(|at| Name::joined(bare(&typed_respelled.words[..=at])));
     for i in 0..entries.len() {
         if entries[i].at > 0 || entries[i].fit != Fit::Unlike {
+            continue;
+        }
+        // The sequel that was typed is there: the first film, whose name the others continue, is
+        // no other name of it. When a title is written as typed that is only sure of the names
+        // the typed one goes on from ("rocky iv" from "Rocky") and of the other parts ("Star
+        // Wars: Episode IV" for "star wars 3"): another film is called "Cidade de Deus" too, and
+        // City of God still is what most people mean by it.
+        let same_saga = names[i].iter().any(|n| {
+            let name = Name::joined(n.respelled().bare());
+            !name.is_empty()
+                && (typed_whole.starts_with(&name)
+                    || saga.as_ref().is_some_and(|s| name.starts_with(s)))
+        });
+        if (opened && same_saga) || (once_respelled && !as_written) {
             continue;
         }
         let next = (i + 1..entries.len()).take(2);

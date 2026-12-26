@@ -5,14 +5,15 @@
 // labels didn't name) ends with an error and the player moves on, as with any broken source.
 //
 // Subtitles come from the worker already as WebVTT (`web_subtitles`) and go on as text tracks.
-// HLS plays natively where the browser can (Safari, newer Chromium), else through hls.js, loaded
-// only then. The `<video>` carries no `crossorigin`: video hosts rarely send CORS headers. Only a
-// sound mode changes that, and only for a host that turned out to send them (`Way`, webSound.ts).
+// HLS plays natively where the browser can (Safari, newer Chromium), else, or when it then doesn't,
+// through hls.js, loaded only then. The `<video>` carries no `crossorigin`: video hosts rarely
+// send CORS headers. Only a sound mode changes that, and only for a host that turned out to send
+// them (`Way`, webSound.ts).
 import { soundMode } from "./player/sound";
 import type { SoundShape } from "./player/soundDsp";
 import { readPlayerPrefs } from "./saved";
 import type { PlaybackInfo, PlayerEvent, PlayerPrefs, SoundMode, Stream } from "./types";
-import { emitWeb } from "./webEvents";
+import { emitWeb, webListen } from "./webEvents";
 import { allowsCors, isTaken, releaseSound, setTakenVolume, shapeSound, soundCapable, wakeSound } from "./webSound";
 
 type Ask = (cmd: string, args: unknown) => Promise<unknown>;
@@ -39,14 +40,30 @@ let hls: Hls | null = null;
 /** Bumped by every play and stop: a late answer about an older title is dropped. */
 let generation = 0;
 let subs: { track: HTMLTrackElement; lang: string; title: string; url: string }[] = [];
-/** Which of them is on, counted from 1 (0: none). */
+/** A playlist's own subtitles, which hls.js keeps, are numbered from here: whatever else arrives
+ * later, none changes its number. */
+const PLAYLIST_SUBS = 1000;
+/** The subtitle that is on: one of `subs`, counted from 1, or of the playlist's own (0: none). */
 let subOn = 0;
 /** Picks made in the subtitle menu: what was picked while others downloaded stays (R-PLAY-10). */
 let subPicks = 0;
+/** Until when a track switched on or off is the browser's own doing (`newTracks`). */
+let oursUntil = 0;
+let subtitlesAsked = 0;
 /** The subtitles' delay for the title playing, in seconds. */
 let subDelay = 0;
 /** Each cue's own times, before a subtitle delay moved it. */
 const cueTimes = new WeakMap<VTTCue, [number, number]>();
+/** How tall a subtitle's letters are at 100%, as a part of the window's smaller side: about what mpv
+ * and Android make them, so the size a person chose looks the same everywhere (R-SET-6). */
+const SUB_SIZE = 0.053;
+let subScale = 1;
+/** How much of the window's foot the controls take, in pixels: the same on every screen. */
+const CONTROLS = 110;
+/** The controls are on screen: subtitles stay above them. */
+let controlsUp = false;
+/** The cues that go at the bottom, wherever they are now. Others were written for another place. */
+const atBottom = new WeakSet<VTTCue>();
 let startingVolumeSet = false;
 let atEnd = false;
 let shownPicture = false;
@@ -59,9 +76,11 @@ let mode: SoundMode = "original";
  * Only in the last two does the browser let its sound be shaped. */
 type Way = "plain" | "cors" | "hls";
 let url = "";
-/** The film is an HLS playlist: its address says so, or it turned out to be one (`secretPlaylist`). */
+/** The film is an HLS playlist: its address says so, or it turned out to be one (`asPlaylist`). */
 let playlist = false;
 let way: Way = "plain";
+/** The ways this film didn't play by: none is tried again. */
+const failed = new Set<Way>();
 /** The way this film's sound could be shaped, once known to work. Null: the page offers no mode. */
 let shaped: Way | null = null;
 /** The same film is being loaded another way: until it is there, the page hears nothing of it. */
@@ -135,6 +154,8 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
   way = how;
   hls?.destroy();
   hls = null;
+  // The playlist's own subtitles went with it.
+  if (subOn >= PLAYLIST_SUBS) subOn = 0;
   if (how === "cors") v.crossOrigin = "anonymous";
   else v.removeAttribute("crossorigin");
   if (how !== "hls") {
@@ -150,9 +171,18 @@ async function load(v: HTMLVideoElement, how: Way, at: number, mine: number) {
   h.on(Hls.Events.ERROR, (_e, data) => {
     if (mine !== generation || hls !== h) return;
     // A piece that can't be had is asked for again for half a minute, longer than the page waits
-    // for a source. Not when the browser can play the film by itself: at the first no, it does.
-    if (data.fatal || (v.readyState === 0 && playsHls(v))) broke(v, data.details);
+    // for a source. Not when the browser may play the film by itself: at the first no, it does.
+    if (data.fatal || (v.readyState === 0 && playsHls(v) && !failed.has("plain"))) broke(v, data.details);
   });
+  // The playlist's own subtitles: none is on unless picked (hls.js starts with its default one).
+  h.on(Hls.Events.MANIFEST_PARSED, () => (h.subtitleTrack = -1));
+  h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+    if (mine !== generation || hls !== h) return;
+    newTracks();
+    prop("track-list", trackList());
+  });
+  h.on(Hls.Events.MEDIA_ATTACHED, newTracks);
+  h.on(Hls.Events.SUBTITLE_FRAG_PROCESSED, () => hls === h && arrangeCues());
   h.loadSource(url);
   h.attachMedia(v);
   hls = h;
@@ -197,7 +227,8 @@ async function swap(v: HTMLVideoElement, to: Way, mine: number) {
 /** The film stopped with an error. When only the way for its sound did (a server that allowed
  * the question and then not the film), it goes on as any other: the film matters more. */
 function broke(old: HTMLVideoElement, error: string) {
-  if (way === "plain" || (playlist && !playsHls(old))) {
+  failed.add(way);
+  if (failed.has("plain") || (playlist && !playsHls(old))) {
     swapping = false;
     swapFailed?.();
     emit({ type: "endFile", reason: "error", error });
@@ -217,18 +248,25 @@ function broke(old: HTMLVideoElement, error: string) {
 }
 
 /**
- * A file this browser can't make out: a playlist whose address doesn't end in `.m3u8` (a link
- * through an add-on's own server), where the browser has no HLS of its own? Its first bytes tell;
- * hls.js then plays it. Anything else is the broken source it looked like.
+ * What this browser couldn't play by itself may play through hls.js: a playlist its own HLS makes
+ * nothing of (Chromium says it plays them all), or one whose address doesn't end in `.m3u8` (a
+ * link through an add-on's own server) where it has none, which its first bytes tell. Anything
+ * else is the broken source it looked like.
  */
-async function secretPlaylist(v: HTMLVideoElement, error: string) {
+async function asPlaylist(v: HTMLVideoElement, error: string) {
   const mine = generation;
-  const found = !playlist && !shownPicture && feedsHls() && (await opensAsPlaylist(url));
+  const found = !shownPicture && feedsHls() && !failed.has("hls") && (playlist || (await opensAsPlaylist(url)));
   if (mine !== generation) return;
   if (!found) return broke(v, error);
+  failed.add("plain");
   playlist = true;
   offerSound(soundCapable() ? "hls" : null);
-  await load(v, "hls", startAt, mine).catch(() => {});
+  try {
+    await load(v, "hls", startAt, mine);
+  } catch {
+    if (mine === generation) broke(v, error);
+    return;
+  }
   await applySound(mine).catch(() => {});
   if (mine === generation) start(v, mine);
 }
@@ -348,9 +386,15 @@ function element(): HTMLVideoElement {
   });
   v.addEventListener("error", () => {
     if (v.dataset.generation !== String(generation) || !v.error) return;
-    if (way === "plain" && v.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) secretPlaylist(v, mediaError(v.error));
+    if (way === "plain" && (playlist || v.error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED)) asPlaylist(v, mediaError(v.error));
     else broke(v, mediaError(v.error));
   });
+  // Right after new tracks come the browser picks by itself: Chromium puts a second one on over
+  // ours, Safari switches ours off. Ours is put back, for that moment only: a later change can be
+  // the person's, in the system's own full-screen player.
+  v.textTracks.addEventListener("change", () => (performance.now() < oursUntil ? showSub(subOn) : pickedOutside()));
+  // How many lines the controls take depends on the window (a phone turned on its side).
+  addEventListener("resize", arrangeCues);
   v.addEventListener("enterpictureinpicture", () => prop("pip", true));
   v.addEventListener("leavepictureinpicture", () => prop("pip", false));
   document.body.prepend(v);
@@ -379,6 +423,7 @@ function replaceElement(old: HTMLVideoElement): HTMLVideoElement {
   const v = element();
   v.dataset.generation = String(generation);
   v.append(...subs.map((s) => s.track));
+  newTracks();
   v.volume = level;
   v.muted = muted;
   return v;
@@ -428,6 +473,10 @@ function trackList() {
     title: s.title,
     selected: s.track.track.mode === "showing",
   }));
+  hls?.subtitleTracks.forEach((s, i) => {
+    const id = PLAYLIST_SUBS + i;
+    list.push({ id, type: "sub", lang: s.lang, title: s.name, selected: id === subOn });
+  });
   return list;
 }
 
@@ -449,6 +498,7 @@ function unload(v: HTMLVideoElement) {
   }
   subs = [];
   subOn = 0;
+  oursUntil = 0;
   subDelay = 0;
   atEnd = false;
   shownPicture = false;
@@ -464,7 +514,7 @@ async function prefs(): Promise<PlayerPrefs> {
 
 /** Settings' subtitle look, as the cues' style (mpv's sub-scale, sub-color, sub-style, sub-bold). */
 function styleCues(p: PlayerPrefs) {
-  const scale = Math.min(2.5, Math.max(0.5, p.subScale ?? 1));
+  subScale = Math.min(2.5, Math.max(0.5, p.subScale ?? 1));
   const color = p.subColor && /^#[0-9a-f]{6}$/i.test(p.subColor) ? p.subColor : "#FFFFFF";
   const look =
     p.subStyle === "box"
@@ -478,7 +528,7 @@ function styleCues(p: PlayerPrefs) {
     tag.id = "web-player-cues";
     document.head.append(tag);
   }
-  tag.textContent = `video.web-player::cue { font-size: ${(scale * 1.6).toFixed(2)}rem; color: ${color}; font-weight: ${p.subBold ? 700 : 400}; ${look} }`;
+  tag.textContent = `video.web-player::cue { font-size: ${(subScale * SUB_SIZE * 100).toFixed(2)}vmin; color: ${color}; font-weight: ${p.subBold ? 700 : 400}; ${look} }`;
 }
 
 /** Starts `stream`, at `resumeAt` seconds; the title's events follow as "player" events. */
@@ -489,6 +539,7 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
   const mine = ++generation;
   url = stream.url;
   playlist = isPlaylist(url);
+  failed.clear();
   v.dataset.generation = String(mine);
   offerSound(null);
   startAt = resumeAt ?? 0;
@@ -531,60 +582,104 @@ function start(v: HTMLVideoElement, mine: number) {
   });
 }
 
-async function addSubtitles(stream: Stream, kind: string | null, videoId: string | null, mine: number) {
+/** Asks for the subtitles the source came with and for the add-ons' apart: neither waits for the
+ * other (R-PLAY-10). */
+function addSubtitles(stream: Stream, kind: string | null, videoId: string | null, mine: number) {
+  if (stream.subtitles?.length) bringSubtitles({ kind: null, videoId: null, stream }, mine);
+  if (kind && videoId) bringSubtitles({ kind, videoId, stream: { ...stream, subtitles: [] } }, mine);
+}
+
+/** The worker sends each subtitle as it is here, the best first, as a `subtitles` event under this
+ * request's own channel. */
+async function bringSubtitles(asked: object, mine: number) {
   const picked = subPicks;
-  const list = (await ask("web_subtitles", {
-    kind,
-    videoId,
-    fileName: stream.behaviorHints.filename ?? null,
-    streamSubtitles: stream.subtitles ?? [],
-  }).catch(() => [])) as WebSubtitle[];
-  const v = video;
-  if (!v || mine !== generation || !list.length) return;
-  for (const s of list) {
-    const track = document.createElement("track");
-    const url = URL.createObjectURL(new Blob([s.vtt], { type: "text/vtt" }));
-    track.kind = "subtitles";
-    track.label = s.title;
-    track.srclang = s.lang.slice(0, 3);
-    track.src = url;
-    // A browser reads a subtitle's lines only once it is switched on.
-    track.addEventListener("load", applySubDelay);
-    v.append(track);
-    subs.push({ track, lang: s.lang, title: s.title, url });
-  }
-  showSub(subPicks === picked ? list.findIndex((s) => s.select) + 1 : subOn);
-  // Right after new tracks come the browser picks by itself: Chromium puts a second one on over
-  // ours, Safari switches ours off. Ours is put back, for that moment only: a later change can be
-  // the person's, in the system's own full-screen player.
-  const until = performance.now() + 1000;
-  v.textTracks.addEventListener("change", function again() {
-    if (mine !== generation || performance.now() > until) v.textTracks.removeEventListener("change", again);
-    else showSub(subOn);
+  const channel = `t${++subtitlesAsked}`;
+  const off = await webListen<{ channel: string; subtitle: WebSubtitle }>("subtitles", ({ payload }) => {
+    if (payload.channel === channel && mine === generation) addSubtitle(payload.subtitle, picked);
   });
+  await ask("web_subtitles", { ...asked, channel }).catch(() => {});
+  off();
+}
+
+/** `picked` is `subPicks` as it was when this one was asked for. */
+function addSubtitle(s: WebSubtitle, picked: number) {
+  if (!video) return;
+  const track = document.createElement("track");
+  const url = URL.createObjectURL(new Blob([s.vtt], { type: "text/vtt" }));
+  track.kind = "subtitles";
+  track.label = s.title;
+  track.srclang = s.lang.slice(0, 3);
+  track.src = url;
+  // A browser reads a subtitle's lines only once it is switched on.
+  track.addEventListener("load", arrangeCues);
+  video.append(track);
+  subs.push({ track, lang: s.lang, title: s.title, url });
+  newTracks();
+  showSub(s.select && !subOn && subPicks === picked ? subs.length : subOn);
   prop("track-list", trackList());
+}
+
+/** Tracks were just put on the `<video>`: for a moment the browser picks among them by itself. */
+function newTracks() {
+  oursUntil = performance.now() + 1000;
 }
 
 /** Puts one subtitle on and the others off. */
 function showSub(id: number) {
   subOn = id;
   subs.forEach((s, i) => (s.track.track.mode = i + 1 === id ? "showing" : "disabled"));
-  applySubDelay();
+  if (hls) hls.subtitleTrack = id >= PLAYLIST_SUBS ? id - PLAYLIST_SUBS : -1;
+  arrangeCues();
 }
 
-/** Moves every cue there is (of the subtitles that were on so far) by the delay, from where it
- * was written. */
-function applySubDelay() {
-  for (const s of subs) {
-    const cues = s.track.track.cues;
+/** A subtitle switched in the system's own full-screen player (an iPhone's) is a pick as the menu's
+ * are: the subtitles that arrive after it leave it alone. (hls.js, never there, switches its own.) */
+function pickedOutside() {
+  const showing = (id: number) => subs[id - 1]?.track.track.mode === "showing";
+  if (hls || showing(subOn)) return;
+  const on = subs.findIndex((_, i) => showing(i + 1)) + 1;
+  if (on === subOn) return;
+  subOn = on;
+  subPicks++;
+  prop("track-list", trackList());
+}
+
+/** Every cue there is (of the subtitles that were on so far): moved by the delay, from the times it
+ * was written with, and out of the controls' way. */
+function arrangeCues() {
+  const playlists = hls?.subtitleTracks.map((s) => s.trackNode) ?? [];
+  for (const node of [...subs.map((s) => s.track), ...playlists]) {
+    const cues = node?.track.cues;
     if (!cues) continue;
     for (const cue of Array.from(cues) as VTTCue[]) {
       const own = cueTimes.get(cue) ?? [cue.startTime, cue.endTime];
       cueTimes.set(cue, own);
       cue.startTime = Math.max(0, own[0] + subDelay);
       cue.endTime = Math.max(0, own[1] + subDelay);
+      placeCue(cue);
     }
   }
+}
+
+/** Puts a cue that goes at the bottom above the controls while they are up, and back after. */
+function placeCue(cue: VTTCue) {
+  if (cue.line === "auto") atBottom.add(cue);
+  if (!atBottom.has(cue)) return;
+  const line = controlsUp ? -linesUp(cue) : "auto";
+  if (cue.line === line) return;
+  // Chromium doesn't draw the first move of a cue that is on screen, only those after it.
+  cue.line = 0;
+  cue.line = line;
+}
+
+/** On which line from the bottom a cue starts, to end above the controls. */
+function linesUp(cue: VTTCue): number {
+  const letter = subScale * SUB_SIZE * Math.min(innerWidth, innerHeight);
+  // A long line takes two on a narrow screen. Letters count as wide as capitals: a line too high can
+  // be read, one behind the controls can't.
+  const wraps = (line: string) => Math.max(1, Math.ceil((line.length * letter * 0.7) / innerWidth));
+  const own = cue.text.replace(/<[^>]*>/g, "").split("\n").reduce((n, line) => n + wraps(line), 0);
+  return own + Math.ceil(CONTROLS / (letter * 1.15));
 }
 
 /** mpv's commands the player screen sends: pause and mute toggles, seeks. */
@@ -611,9 +706,14 @@ export function seekTarget(now: number, length: number, n: number, how?: string)
   return Math.max(0, length ? Math.min(length, to) : to);
 }
 
-/** mpv's properties the player screen sets. Others (brightness, margins, audio delay) mean
- * nothing for a `<video>` and are ignored. */
+/** mpv's properties the player screen sets. Others (brightness, audio delay) mean nothing for a
+ * `<video>` and are ignored. */
 export async function webSet(name: string, value: string) {
+  if (name === "sub-margin-y") {
+    // Said in mpv's terms, and before there is a `<video>`: over mpv's own margin, the controls are up.
+    controlsUp = Number(value) > 22;
+    return arrangeCues();
+  }
   const v = video;
   if (!v) return;
   switch (name) {
@@ -641,7 +741,7 @@ export async function webSet(name: string, value: string) {
     }
     case "sub-delay":
       subDelay = Number(value) || 0;
-      applySubDelay();
+      arrangeCues();
       break;
     case "pip":
       if (value === "true" || value === "yes") {

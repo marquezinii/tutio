@@ -83,6 +83,7 @@ pub const COMMANDS: &[&str] = &[
     "catalog_page",
     "streams",
     "auto_sources",
+    "addons_answer",
     "prefetch_sources",
     "source_report",
     "skip_segments",
@@ -94,6 +95,7 @@ pub const COMMANDS: &[&str] = &[
     "trailers",
     "title_cast",
     "person",
+    "saga",
     "for_you",
     "tonight",
     "taste_starters",
@@ -110,6 +112,10 @@ pub const COMMANDS: &[&str] = &[
     "progress_get",
     "progress_save",
     "progress_remove",
+    "viewing_add",
+    "viewing_status",
+    "viewing_set",
+    "viewing_erase",
     "library_list",
     "library_add",
     "library_remove",
@@ -123,6 +129,7 @@ pub const COMMANDS: &[&str] = &[
     "list_remove",
     "watched_for",
     "watched_set",
+    "seen_titles",
     "setting_get",
     "setting_set",
     "player_prefs_get",
@@ -246,9 +253,17 @@ impl Web {
         tutio_core::sync::cloud_config(store, built)
     }
 
-    /// What runs once the state exists: the default add-ons still pending (R-ADD-1).
+    /// What runs once the state exists: the default add-ons still pending (R-ADD-1) and, a
+    /// little later, what the installed ones gained (R-ADD-10).
     pub fn start(self: &Rc<Self>) {
         self.offer_default_addons();
+        if !self.addons.lock().unwrap().is_empty() {
+            let web = self.clone();
+            self.host.spawn(Box::pin(async move {
+                tutio_core::rt::sleep(tutio_core::manifests::AFTER_START).await;
+                web.refresh_manifests().await;
+            }));
+        }
     }
 
     /// One command, as the interface calls it: its name and its arguments object. The answer
@@ -290,6 +305,7 @@ impl Web {
             // Playing.
             "streams" => ok(self.streams(a).await?),
             "auto_sources" => ok(self.auto_sources(a).await?),
+            "addons_answer" => ok(self.addons_answer().await),
             "prefetch_sources" => ok(self.prefetch_sources(a).await?),
             "source_report" => ok(self.source_report(a)?),
             "skip_segments" => ok(self.skip_segments(a).await?),
@@ -333,6 +349,11 @@ impl Web {
                     .tmdb
                     .person(&self.store, profile, &name, known, &title, &locale)
                     .await)
+            }
+            "saga" => {
+                let (title, locale): (TitleRef, String) = (arg(a, "title")?, arg(a, "locale")?);
+                let profile = self.profile();
+                ok(self.tmdb.saga(&self.store, profile, &title, &locale).await)
             }
             // For you (R-DESC-5, R-DESC-7 to R-DESC-10) and Tonight (R-DESC-16).
             "for_you" => ok(self.for_you(arg(a, "refresh")?).await?),
@@ -383,9 +404,18 @@ impl Web {
             "progress_get" => ok(self.progress_get(&arg::<String>(a, "videoId")?)?),
             "progress_save" => {
                 let profile: Option<String> = arg(a, "profile")?;
-                ok(self.progress_save(arg(a, "progress")?, profile.as_deref())?)
+                let played = arg(a, "played")?;
+                ok(self.progress_save(arg(a, "progress")?, profile.as_deref(), played)?)
             }
             "progress_remove" => ok(self.progress_remove(&arg::<String>(a, "metaId")?)?),
+            "viewing_add" => {
+                let profile: Option<String> = arg(a, "profile")?;
+                let title = arg(a, "title")?;
+                ok(self.viewing_add(&title, arg(a, "played")?, profile.as_deref())?)
+            }
+            "viewing_status" => ok(self.viewing_status()?),
+            "viewing_set" => ok(self.viewing_set(arg(a, "on")?)?),
+            "viewing_erase" => ok(self.viewing_erase()?),
             "library_list" => ok(self.library_list().await?),
             "library_add" => ok(self.library_add(a)?),
             "library_remove" => ok(self.library_remove(&arg::<String>(a, "metaId")?)?),
@@ -403,6 +433,9 @@ impl Web {
             }
             "watched_for" => ok(self.watched_for(&arg::<String>(a, "metaId")?)?),
             "watched_set" => ok(self.watched_set(arg(a, "items")?, arg(a, "seen")?)?),
+            "seen_titles" => {
+                ok(tutio_core::seen::seen_titles(&self.store, self.profile()).map_err(err)?)
+            }
             // Settings.
             "setting_get" => ok(self.setting_get(&arg::<String>(a, "key")?)?),
             "setting_set" => {

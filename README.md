@@ -25,8 +25,8 @@
   <img src="docs/screenshots/home.png" alt="Tutio home screen" width="900" />
 </p>
 
-> **Alpha.** Tutio is young and moving fast. It already plays, resumes and syncs, but expect
-> rough edges. Bug reports are very welcome in [Issues](https://github.com/marquezinii/tutio/issues).
+> **Beta.** Tutio is ready for every day and still moving fast: something may go wrong now and
+> then. Bug reports are very welcome in [Issues](https://github.com/marquezinii/tutio/issues).
 
 ## Download
 
@@ -93,7 +93,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 | **Import** | One click from **Nuvio** (reads its local data, no login) and **Stremio** (account add-ons and library) |
 | **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, sound modes (clearer voices, night), the cast during the film, next episode by itself, keyboard shortcuts |
 | **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
-| **Torrents** | Built-in, in-process engine with seeking; nothing exposed beyond your PC |
+| **Torrents** | Built-in, in-process engine with seeking; its stream is served to your PC only. As with any torrent app, watching one also shares parts of it with other people (at most 2 Mbit/s) |
 | **Languages** | English, Português (Brasil), Español, Français, Deutsch; follows your system |
 | **Updates** | Signed, silent updates: downloaded in the background, installed when you're not using Tutio |
 | **Your data** | Full JSON export and restore. No ads, no tracking, no telemetry |
@@ -101,7 +101,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 ## How the automatic mode decides
 
 For every title, Tutio queries all your enabled add-ons in parallel and waits a moment for the
-slow ones (12 seconds at most; later answers still join the next try). Each source gets a score:
+slow ones (12 seconds at most once there is something to play; later answers still join the next try). Each source gets a score:
 
 - **Picture**: the resolution you asked for wins; CAM/telesync rips are pushed to the bottom.
 - **Health**: direct sources start fast; torrents earn points for seeders and lose them when dead or huge.
@@ -118,8 +118,8 @@ broken add-on can't burn every try.
 
 | Status | Milestone |
 |:-:|---|
-| ✅ | **Windows alpha**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
-| ✅ | **Android phones alpha**: the same app, Media3 video, updates itself without a store |
+| ✅ | **Windows beta**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
+| ✅ | **Android phones beta**: the same app, Media3 video, updates itself without a store |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), same app and features |
 | 📺 | **TVs**: Android TV and Google TV (including Chromecast with Google TV), then Samsung (Tizen) and LG (webOS). Remote-first interface |
 | 👪 | **Family sharing across accounts**: let relatives with their own accounts inherit your add-ons |
@@ -140,7 +140,7 @@ open movies from the Blender Foundation (CC-BY).
 ## Privacy
 
 - Everything is stored locally first (SQLite in your user folder) and works offline.
-- Sync is opt-in. Only profiles, library, progress, seen marks, add-on addresses and the
+- Sync is opt-in. Only profiles, library, progress, seen marks, time watched, add-on addresses and the
   account settings (the main profile, the family lock) travel; sources never leave your device. Rows are protected by per-user row-level security.
 - Add-on addresses travel as they are. Some add-ons put a personal key in the address (a debrid
   key, for instance): with sync on, that key is stored in your cloud account, which only your
@@ -152,7 +152,7 @@ open movies from the Blender Foundation (CC-BY).
   directly (never through tutio.online), and the connection stays on that device only.
 - The app has no analytics, no ads and no third-party trackers. The update check is counted
   per day and platform, nothing else (no IP, no device). Names, posters and trailers in your
-  language, and the cast, come from TMDB, which gets the title's code and the language (and, like any
+  language, the cast and the saga a movie is part of come from TMDB, which gets the title's code and the language (and, like any
   website, your device's request); you can turn that off. Each profile's taste, for the suggestions in
   Discover, is worked out on the device and never sent: TMDB gets the codes of a few titles it liked,
   genres and people to look for and, for Tonight, a maximum length, under the same switch. (The
