@@ -777,6 +777,36 @@ test("a name in the cast opens the person's page, and their titles open", async 
   await expect(page).toHaveURL(/\/detail\/series\/tt200\d$/);
 });
 
+test("going back to a person's page finds it where it was left", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 600 });
+  await openHome(page);
+  await page.locator('a.card[href*="/movie/"]').first().click();
+  await page.getByRole("link", { name: "Ann Actor" }).click();
+  const titles = page.getByRole("region", { name: "Movies and series" }).locator("a.card");
+  const last = titles.last();
+  await last.scrollIntoViewIfNeeded();
+  const left = await page.evaluate(() => scrollY);
+  expect(left).toBeGreaterThan(100);
+  await last.click();
+  await expect(page).toHaveURL(/\/detail\//);
+  await page.goBack();
+  await expect(last).toBeInViewport();
+  expect(await page.evaluate(() => scrollY)).toBeCloseTo(left, -1);
+  // Somebody else's page is not that one.
+  await page.goBack();
+  await page.getByRole("link", { name: "Bo Actor" }).click();
+  await expect(page.getByRole("heading", { name: "Bo Actor", level: 1 })).toBeVisible();
+});
+
+test("the profile menu doesn't stay open over the page somebody went to", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("button", { name: /Switch profile/ }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("/");
+  await expect(page.getByRole("textbox", { name: "Search" })).toBeFocused();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
 test("settings say that watching a torrent also shares it", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
@@ -2225,6 +2255,17 @@ test.describe("after a while without use", () => {
     await page.getByRole("link", { name: "Library", exact: true }).first().click();
     await page.getByRole("button", { name: "Watch history" }).click();
     await expect(page.getByText(/Titles you play or mark/)).toBeVisible();
+  });
+
+  test("a menu left open isn't there afterwards", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: /Switch profile/ }).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.clock.runFor("05:10");
+    await gate(page).getByRole("button", { name: /Ana/ }).click();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+    await expect(page.getByRole("button", { name: /Ana/ })).toBeVisible();
+    await expect(page.getByRole("menu")).toHaveCount(0);
   });
 
   // The code is typed on another screen, which takes a while.
