@@ -95,6 +95,23 @@ pub fn date_secs(s: &str) -> Option<i64> {
     Some(day + h * 3600 + mi * 60 + se - offset)
 }
 
+/// A `Date` header (`Thu, 17 Dec 2026 10:20:00 GMT`) in Unix seconds.
+pub(crate) fn http_date_secs(s: &str) -> Option<i64> {
+    let mut parts = s.split_once(", ")?.1.split(' ');
+    let day = parts.next()?.parse().ok()?;
+    let month = parts.next()?;
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    .iter()
+    .position(|m| *m == month)?;
+    let year = parts.next()?.parse().ok()?;
+    let mut time = parts.next()?.split(':').map(|n| n.parse::<i64>().ok());
+    let (h, mi, se) = (time.next()??, time.next()??, time.next()??);
+    (parts.next()? == "GMT")
+        .then(|| days_from_civil(year, month as i64 + 1, day) * 86_400 + h * 3600 + mi * 60 + se)
+}
+
 /// UTC timestamp `secs` in the RFC 3339 form PostgREST accepts.
 pub(crate) fn iso_from_secs(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
@@ -126,6 +143,24 @@ mod tests {
         assert_eq!(iso8601_secs("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(iso8601_secs("2000-03-01T00:00:00.000Z"), Some(951_868_800));
         assert_eq!(iso8601_secs("nope"), None);
+    }
+
+    #[test]
+    fn http_dates() {
+        let at = |s| http_date_secs(s).map(iso_from_secs);
+        assert_eq!(
+            at("Thu, 17 Dec 2026 10:20:05 GMT").as_deref(),
+            Some("2026-12-17T10:20:05+00:00")
+        );
+        assert_eq!(http_date_secs("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        for bad in [
+            "",
+            "2026-12-17T10:20:05Z",
+            "Thu, 17 Dec 2026 10:20 GMT",
+            "Thu, 17 Dez 2026 10:20:05 GMT",
+        ] {
+            assert_eq!(http_date_secs(bad), None, "{bad}");
+        }
     }
 
     /// Episode dates come as bare dates or as timestamps, with or without a zone.

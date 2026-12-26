@@ -7,7 +7,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{Cloud, Session};
-use crate::clock::{iso_from_secs, iso8601_secs};
+use crate::clock::{http_date_secs, iso_from_secs, iso8601_secs};
 use crate::error::{Error, Result};
 use crate::rt::Limited;
 
@@ -30,7 +30,27 @@ const PUSH_LIMIT: Duration = Duration::from_secs(30);
 
 /// Pulls re-read this many seconds before the saved cursor: a server transaction that began
 /// earlier can commit after a later one was already pulled. Re-reads are recognised as repeats.
+/// Until a row has had them ([`settled`]): what came in one burst would otherwise be read again
+/// at every sync, for as long as nothing newer came.
 const OVERLAP_SECS: i64 = 120;
+
+/// The server's `Date` is when it answered; what it answered is a little older.
+const ANSWER_SECS: i64 = 10;
+
+/// The cursor once every row up to `newest` had its [`OVERLAP_SECS`] when the server answered
+/// (`answered_at`, by its own clock): the next pull asks for what is after `newest`. Never
+/// further than that, so a wrong clock there costs the overlap, not a newer row. `None`: too
+/// early, or the server didn't say (a browser may not let the page read it).
+fn settled(newest: &str, answered_at: Option<i64>) -> Option<String> {
+    (answered_at? >= iso8601_secs(newest)? + 1 + OVERLAP_SECS + ANSWER_SECS)
+        .then(|| moved(newest, OVERLAP_SECS))?
+}
+
+/// The server's timestamp `at`, `secs` later: its fraction of a second and its zone stay.
+fn moved(at: &str, secs: i64) -> Option<String> {
+    let to_the_second = iso_from_secs(iso8601_secs(at)? + secs);
+    Some(format!("{}{}", &to_the_second[..19], at.get(19..)?))
+}
 
 impl Cloud {
     pub(super) async fn pull<T: DeserializeOwned>(
@@ -42,9 +62,7 @@ impl Cloud {
         cursor: &str,
     ) -> Result<(Vec<T>, Option<String>)> {
         let mut all = Vec::new();
-        let since = iso8601_secs(cursor)
-            .map(|t| iso_from_secs(t - OVERLAP_SECS))
-            .unwrap_or_else(|| cursor.to_owned());
+        let since = moved(cursor, -OVERLAP_SECS).unwrap_or_else(|| cursor.to_owned());
         let enc =
             |t: &str| -> String { url::form_urlencoded::byte_serialize(t.as_bytes()).collect() };
         // Keyset paging: each page starts at the newest `synced_at` read so far, skipping the
@@ -53,6 +71,8 @@ impl Cloud {
         let mut lower = format!("gt.{}", enc(&since));
         let mut skip = 0usize;
         let mut last: Option<String> = None;
+        let mut answered_at: Option<i64> = None;
+        let mut read_to_the_end = false;
         let mut pages = 0usize;
         loop {
             pages += 1;
@@ -75,6 +95,10 @@ impl Cloud {
                 .map_err(|e| Error::http(url.clone(), e))?;
             if !res.status().is_success() {
                 return Err(Error::Status(url, res.status().as_u16()));
+            }
+            if pages == 1 {
+                let date = res.headers().get(reqwest::header::DATE);
+                answered_at = date.and_then(|d| http_date_secs(d.to_str().ok()?));
             }
             let bytes = crate::addon::read_capped(res, &url, MAX_SYNC_BODY).await?;
             let page: Vec<Value> =
@@ -103,6 +127,7 @@ impl Cloud {
             // pull got the same first rows back and the cursor never moved). The extra request
             // comes only after a page with rows, so a pull with nothing new is still one.
             if count == 0 {
+                read_to_the_end = true;
                 break;
             }
             // If no row advanced the cursor or offset, requesting again would repeat the same page.
@@ -116,6 +141,11 @@ impl Cloud {
                 Some(l) => lower = format!("gte.{}", enc(l)),
                 None => break,
             }
+        }
+        if let Some(newest) = last.as_deref().filter(|_| read_to_the_end)
+            && let Some(cursor) = settled(newest, answered_at)
+        {
+            last = Some(cursor);
         }
         // Never move the cursor backwards (an overlap-only pull has nothing newer).
         let last = last.filter(|l| l.as_str() > cursor);
@@ -268,8 +298,24 @@ mod tests {
                 .take(500)
                 .map(|s| serde_json::json!({ "synced_at": s }))
                 .collect();
-            wiremock::ResponseTemplate::new(200).set_body_json(page)
+            wiremock::ResponseTemplate::new(200)
+                .insert_header("date", "Thu, 17 Dec 2026 10:20:00 GMT")
+                .set_body_json(page)
         }
+    }
+
+    #[test]
+    fn a_cursor_settles_once_its_rows_had_their_two_minutes() {
+        let newest = "2026-12-17T10:00:07.250000+00:00";
+        let at = |date: &str| settled(newest, http_date_secs(date));
+        assert_eq!(settled(newest, None), None);
+        assert_eq!(at("Thu, 17 Dec 2026 10:02:17 GMT"), None);
+        let cursor = Some("2026-12-17T10:02:07.250000+00:00".to_owned());
+        assert_eq!(at("Thu, 17 Dec 2026 10:02:18 GMT"), cursor);
+        assert_eq!(at("Fri, 17 Dec 2027 10:02:18 GMT"), cursor, "never further");
+        // The next pull starts right there: nothing between the two is skipped.
+        let since = moved(&cursor.unwrap(), -OVERLAP_SECS);
+        assert_eq!(since.as_deref(), Some(newest));
     }
 
     #[tokio::test]

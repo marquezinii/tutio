@@ -23,6 +23,8 @@ struct Backend {
     /// The whole server is over its storage ceiling: batches with live rows are refused.
     server_full: bool,
     clock: u64,
+    /// The time it says it answers at (`Date`), in seconds after 10:00.
+    now: u64,
 }
 
 impl Backend {
@@ -92,7 +94,14 @@ impl Respond for Fake {
             .collect();
         page.sort_by(|a, b| a["synced_at"].as_str().cmp(&b["synced_at"].as_str()));
         let page: Vec<&Value> = page.into_iter().skip(offset).take(limit).collect();
-        ResponseTemplate::new(200).set_body_json(page)
+        let date = format!(
+            "Thu, 17 Dec 2026 10:{:02}:{:02} GMT",
+            db.now / 60,
+            db.now % 60
+        );
+        ResponseTemplate::new(200)
+            .insert_header("date", date)
+            .set_body_json(page)
     }
 }
 
@@ -449,10 +458,89 @@ async fn pulls_reread_two_minutes_before_the_cursor() {
         .unwrap();
     let q: Vec<(String, String)> = first_library_pull.url.query_pairs().into_owned().collect();
     let get = |k: &str| q.iter().find(|(n, _)| n == k).unwrap().1.clone();
-    assert_eq!(get("synced_at"), "gt.2026-12-17T10:03:00+00:00");
+    assert_eq!(get("synced_at"), "gt.2026-12-17T10:03:00.500000+00:00");
     assert_eq!(get("order"), "synced_at.asc,profile_uid,meta_id");
     assert_eq!(get("limit"), "1000");
     assert_eq!(get("offset"), "0");
+}
+
+/// What came in one burst (an import, a first sign-in) is read again only while a row dated
+/// before it may still show up: then a sync with nothing new is one request, and none of it.
+#[tokio::test]
+async fn an_old_burst_is_not_read_again() {
+    let (server, db, cloud, session) = backend().await;
+    {
+        let mut db = db.lock().unwrap();
+        db.add("profiles", profile_row("p-ana"));
+        for i in 0..3 {
+            db.add("library", library_row("p-ana", i));
+        }
+        db.now = 60;
+    }
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    let asked = async |now: u64| -> Vec<String> {
+        db.lock().unwrap().now = now;
+        let before = server.received_requests().await.unwrap().len();
+        sync_once(&http, &cloud, &session, &store).await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        requests[before..]
+            .iter()
+            .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/rest/v1/library")
+            .map(|r| {
+                let bound = r.url.query_pairs().find(|(k, _)| k == "synced_at");
+                bound.unwrap().1.into_owned()
+            })
+            .collect()
+    };
+    let films = || {
+        let st = store.lock().unwrap();
+        let ana = st.profiles().unwrap()[0].id;
+        st.library(ana).unwrap().len()
+    };
+    // The rows are from 10:00:02 to 10:00:04.
+    assert_eq!(asked(60).await.len(), 2);
+    let again = asked(100).await;
+    assert_eq!(again[0], "gt.2026-12-17T09:58:04.000004+00:00", "too early");
+    // This one still reads them, and settles.
+    assert_eq!(asked(600).await.len(), 2);
+    let after_them = "gt.2026-12-17T10:00:04.000004+00:00";
+    assert_eq!(asked(700).await, [after_them]);
+    assert_eq!(asked(800).await, [after_them]);
+
+    // Something newer comes as ever, and has its own two minutes.
+    {
+        let mut db = db.lock().unwrap();
+        db.clock = 850;
+        db.add("library", library_row("p-ana", 7));
+    }
+    assert_eq!(asked(900).await[0], after_them);
+    assert_eq!(films(), 4);
+    assert_eq!(asked(910).await[0], "gt.2026-12-17T10:12:11.000851+00:00");
+}
+
+/// A server whose clock is wrong: settling early loses the two minutes, never a newer row.
+#[tokio::test]
+async fn a_server_with_a_wrong_clock_loses_nothing_newer() {
+    let (_server, db, cloud, session) = backend().await;
+    {
+        let mut db = db.lock().unwrap();
+        db.add("profiles", profile_row("p-ana"));
+        db.add("library", library_row("p-ana", 1));
+        db.now = 3000;
+    }
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    for i in 2..5 {
+        sync_once(&http, &cloud, &session, &store).await.unwrap();
+        // A second after the last one, far behind the `Date`.
+        let mut db = db.lock().unwrap();
+        db.add("library", library_row("p-ana", i));
+    }
+    sync_once(&http, &cloud, &session, &store).await.unwrap();
+    let st = store.lock().unwrap();
+    let ana = st.profiles().unwrap()[0].id;
+    assert_eq!(st.library(ana).unwrap().len(), 4);
 }
 
 /// A table over its cap: its new rows are refused until it shrinks, so the person deletes

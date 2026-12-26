@@ -164,6 +164,10 @@ These exist only to move data between devices; people never see them.
 - **Dirty**: a row changed here since the last push (`dirty = 1`), cleared only if the row didn't
   change while the push was in flight.
 - **Cursor**: where the last pull of a table stopped, per account (`sync.cursor.<user>.<table>`).
+  A pull starts two minutes before it, for a row whose transaction began earlier and ended after
+  the last pull. Once the newest row read is older than that by the server's own clock, the cursor
+  is saved two minutes past it: the next pull starts right after that row, and what came in one
+  burst isn't read again at every sync (`core/sync/rest.rs` `settled`).
 - **Joined**: this device's data has already merged into that account once (`sync.joined.<user>`);
   the first sync on a used device merges same-name profiles, a pristine device adopts the
   account's.
