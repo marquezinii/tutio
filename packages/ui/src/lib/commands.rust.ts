@@ -33,6 +33,7 @@ export type InsetsOut = { top: number; bottom: number; left: number; right: numb
 export type KidsBlockOut = "no_tmdb" | "off" | "resting";
 export type KidsStatusOut = { kids: boolean; blocked: KidsBlockOut | null };
 export type KnowsOut = "cold" | "thin" | "enough";
+export type LibraryItemIn = { metaId: string; metaType: string; name: string; poster?: string | null; addedAt: number };
 export type LibraryItemOut = { metaId: string; metaType: string; name: string; poster: string | null; addedAt: number };
 export type LiveStatsOut = { peers: number; speed: string };
 export type LocalizedOut = { name: string | null; description: string | null; poster: string | null; logo: string | null };
@@ -41,6 +42,7 @@ export type ManifestCatalogOut = { type: string; id: string; name: string | null
 export type ManifestOut = { id: string; version: string; name: string; description: string | null; logo: string | null; background: string | null; types: string[]; resources: ManifestResourceOut[]; catalogs: ManifestCatalogOut[]; idPrefixes: string[] | null; behaviorHints: ManifestBehaviorHintsOut };
 export type ManifestResourceOut = string | { name: string; types: string[] | null; idPrefixes: string[] | null };
 export type MatchOut = { meta: MetaPreviewOut; reason: ReasonOut; shares: string[] };
+export type MediaPanelIn = { title: string; show?: string | null; poster?: string | null; next: boolean; paused: boolean };
 export type MergeCountsOut = { library: number; progress: number; watched: number; lists: number; listsLeftOut: number };
 export type MergedPersonOut = { name: string } & MergeCountsOut;
 export type MetaOut = { runtime: string | null; cast: string[]; director: string[]; videos: VideoOut[]; trailerStreams: StreamOut[]; country?: string; released?: string } & MetaPreviewOut;
@@ -120,9 +122,11 @@ export type RustCommands = {
   discord_presence: { args: { now?: NowPlayingIn | null }; ret: void };
   discover_catalogs: { args: void; ret: DiscoverCatalogOut[] };
   for_you: { args: { refresh: boolean }; ret: ForYouOut };
+  forget_title: { args: { uid: string; metaId: string }; ret: void };
   import_nuvio: { args: { separate: boolean }; ret: ImportReportOut };
   import_origins: { args: void; ret: ImportOriginsOut };
   import_stremio: { args: { email?: string | null; password?: string | null; authKey?: string | null }; ret: ImportReportOut };
+  import_watchlist: { args: { uid: string; items: LibraryItemIn[] }; ret: number };
   kids_status: { args: void; ret: KidsStatusOut };
   language_get: { args: void; ret: string | null };
   language_set: { args: { language: string }; ret: void };
@@ -139,6 +143,7 @@ export type RustCommands = {
   lists_with: { args: { metaId: string }; ret: string[] };
   localize: { args: { items: TitleRefIn[]; locale: string }; ret: (LocalizedOut | null)[] };
   localize_available: { args: void; ret: boolean };
+  media_controls: { args: { now?: MediaPanelIn | null }; ret: void };
   meta: { args: { kind: string; id: string }; ret: MetaOut };
   open_link: { args: { url: string }; ret: void };
   person: { args: { name: string; personId?: number | null; title: TitleRefIn; locale: string }; ret: PersonOut | null };
@@ -204,6 +209,7 @@ export type RustCommands = {
   viewing_erase: { args: void; ret: void };
   viewing_set: { args: { on: boolean }; ret: void };
   viewing_status: { args: void; ret: ViewingStatusOut };
+  watch_history: { args: void; ret: LibraryItemOut[] };
   watched_for: { args: { metaId: string }; ret: string[] };
   watched_set: { args: { items: SeenMarkIn[]; seen: boolean }; ret: void };
 };

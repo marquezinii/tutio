@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from "$app/state";
   import { t } from "#lib/i18n/index.svelte.ts";
   import ImportPanel from "#lib/components/ImportPanel.svelte";
 </script>
@@ -8,7 +9,7 @@
 <div class="page imp">
   <h1 class="page-title">{t("import.title")}</h1>
   <p class="lead muted">{t("import.lead")}</p>
-  <ImportPanel />
+  <ImportPanel list={page.url.searchParams.get("from") === "list"} />
 </div>
 
 <style>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "#lib/i18n/index.svelte.ts";
   import { goto } from "$app/navigation";
-  import { MAX_PROFILES, isKids, session, switchProfile } from "#lib/session.svelte.ts";
+  import { MAX_PROFILES, isKids, session, switchProfile, viewer } from "#lib/session.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { modal } from "#lib/a11y.ts";
   import Avatar from "./Avatar.svelte";
@@ -25,9 +25,13 @@
   }
 
   async function pick(id: number) {
-    // Read first: choosing somebody clears it. Add-ons are not for a kids profile.
+    // Read first: choosing somebody clears it.
     const next = session.next;
-    if (await open(id)) goto(isKids() ? "/" : next, { replace: true });
+    const was = viewer();
+    if (!(await open(id))) return;
+    if (next === null && viewer() === was) return;
+    // Add-ons are not for a kids profile.
+    goto(isKids() ? "/" : (next ?? "/"), { replace: true });
   }
 
   /** Settings opens as the profile in use, which nobody chose yet: its PIN is asked too. */

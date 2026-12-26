@@ -4,9 +4,9 @@ import { locale } from "./i18n/index.svelte";
 import { isAndroid } from "./platform";
 import { askWorker, inWeb, webInvoke, webListen } from "./web.svelte";
 import { forgetViewerStorage } from "./pageStorage";
-import { cacheClear, cached, listMs } from "./cache";
+import { cacheClear, cached, cacheExpire, listMs } from "./cache";
 import { readHomePrefs, readPlayerPrefs } from "./saved";
-import type { ArgsOf, CommandName, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
+import type { ArgsOf, CommandName, MediaPanel, NoticeTexts, NowPlaying, Playback, Played, RetOf, TrackerService } from "./commands";
 import type {
   Binge,
   Chapter,
@@ -18,6 +18,7 @@ import type {
   AddonResult,
   CatalogRef,
   EpisodeRef,
+  LibraryItem,
   LocalizeItem,
   MetaPreview,
   Mood,
@@ -272,6 +273,9 @@ export const api = {
     }),
   tasteUnmark: (metaId: string) => invoke("taste_unmark", { metaId }),
 
+  watchHistory: () => invoke("watch_history"),
+  forgetTitle: (uid: string, metaId: string) => invoke("forget_title", { uid, metaId }).then(cacheExpire),
+  importWatchlist: (uid: string, items: LibraryItem[]) => invoke("import_watchlist", { uid, items }).finally(cacheExpire),
   continueWatching: () => invoke("continue_watching"),
   progress: (videoId: string) => invoke("progress_get", { videoId }),
   /** `profile`: the uid of whoever is watching, for a save that may come after a switch. */
@@ -320,6 +324,7 @@ export const api = {
   discordAvailable: () => invoke("discord_available"),
   /** Desktop: what plays now (`null`: nothing). The backend decides whether Discord hears it. */
   discordPresence: (now: NowPlaying | null) => invoke("discord_presence", { now }),
+  mediaControls: (now: MediaPanel | null) => invoke("media_controls", { now }),
   torrentStats: () => invoke("torrent_stats"),
   torrentRest: () => invoke("torrent_rest"),
   torrentResume: () => invoke("torrent_resume"),

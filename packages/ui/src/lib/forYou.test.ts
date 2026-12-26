@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ForYouVisit, forgetForYou, reasonText, type ForYouBackend } from "./forYou.svelte";
+import { anyTitle } from "./refine";
 import { setLocale } from "./i18n/index.svelte";
 import type { ForYou, MetaPreview, Reason } from "./types";
 
@@ -41,6 +42,53 @@ beforeEach(() => {
   forgetForYou();
 });
 afterEach(() => vi.useRealTimers());
+
+it("filters both the featured title and the rows without changing taste or ranking", async () => {
+  const p = page(["a", "b", "c", "d"]);
+  for (const item of p.rows[0].items.slice(1)) Object.assign(item, { genres: ["Drama"], imdbRating: "8.3", releaseInfo: "2018–2022" });
+  const b = backend(async () => p);
+  const visit = new ForYouVisit(b, 1, false);
+  await visit.open();
+  visit.filters = { genre: "Drama", rating: 8, year: "2018" };
+  expect(visit.highlight?.meta.id).toBe("c");
+  expect(ids(visit)).toEqual(["d"]);
+  visit.filters = { ...visit.filters, rating: 9 };
+  expect(visit.highlight).toBeNull();
+  expect(ids(visit)).toEqual([]);
+  expect(visit.view(false)).toBe("page");
+  expect(b.mark).not.toHaveBeenCalled();
+});
+
+// TMDB's suggestions come without IMDb's rating: "7+" can't tell a bad title from an unknown one.
+it("counts_the_titles_a_rating_leaves_out_for_having_none", async () => {
+  const p = page(["a", "b", "c", "d"]);
+  const [b, c, d] = p.rows[0].items;
+  Object.assign(b, { releaseInfo: "2018" });
+  Object.assign(c, { releaseInfo: "2018", imdbRating: "8.3" });
+  Object.assign(d, { releaseInfo: "2020" });
+  const visit = new ForYouVisit(backend(async () => p), 1, false);
+  await visit.open();
+  expect(visit.unrated).toBe(0);
+  visit.filters = { ...anyTitle, rating: 7 };
+  // "b" is on the page twice, as the second best and in its row.
+  expect(visit.unrated).toBe(3);
+  visit.filters = { ...anyTitle, rating: 7, year: "2018" };
+  expect(visit.unrated).toBe(1);
+  await visit.refuse(b);
+  expect(visit.unrated).toBe(0);
+});
+
+it("the_filters_are_back_with_the_page_and_only_with_it", async () => {
+  const b = backend(async () => page(["a", "b"]));
+  const visit = new ForYouVisit(b, 1, false);
+  await visit.open();
+  const chosen = { ...anyTitle, genre: "Comedy" };
+  visit.filters = chosen;
+  expect(new ForYouVisit(b, 1, false, true).filters).toEqual(chosen);
+  expect(new ForYouVisit(b, 2, false, true).filters, "another profile's").toEqual(anyTitle);
+  expect(new ForYouVisit(b, 1, false).filters, "opened from the menu").toEqual(anyTitle);
+  expect(new ForYouVisit(b, 1, false, true).filters, "and nothing left of the old ones").toEqual(anyTitle);
+});
 
 describe("opening the For you page", () => {
   it("what_is_kept_shows_without_asking_anybody", async () => {
@@ -89,6 +137,7 @@ describe("opening the For you page", () => {
     const slow = new ForYouVisit(
       backend((r) => (r ? new Promise(() => {}) : Promise.resolve(page(["a", "b"], { stale: "taste" })))),
       2,
+      false,
       false,
       2500,
     );

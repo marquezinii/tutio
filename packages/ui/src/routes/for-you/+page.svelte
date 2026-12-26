@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { goto } from "$app/navigation";
-  import { page as location } from "$app/state";
+  import { navigating, page as location } from "$app/state";
   import { api, listen } from "#lib/api.ts";
   import BestMatch from "#lib/components/BestMatch.svelte";
   import DiscoverHead from "#lib/components/DiscoverHead.svelte";
@@ -10,8 +10,9 @@
   import Shelf from "#lib/components/Shelf.svelte";
   import SuggestionCard from "#lib/components/SuggestionCard.svelte";
   import TastePicker from "#lib/components/TastePicker.svelte";
+  import TitleFilters from "#lib/components/TitleFilters.svelte";
   import { ForYouVisit, forgetForYou, reasonText, type NameOf } from "#lib/forYou.svelte.ts";
-  import { t } from "#lib/i18n/index.svelte.ts";
+  import { t, tn } from "#lib/i18n/index.svelte.ts";
   import { localized, request } from "#lib/localize.svelte.ts";
   import { isKids, session } from "#lib/session.svelte.ts";
   import type { MetaPreview, Reason } from "#lib/types.ts";
@@ -24,8 +25,9 @@
   // one) with this page open, and what it may see changes.
   const profile = $derived(session.active);
   const kids = $derived(isKids());
+  const back = untrack(() => navigating.type === "popstate");
   const visit = $derived(
-    new ForYouVisit({ forYou: api.forYou, mark: api.tasteMark, unmark: api.tasteUnmark }, profile, kids),
+    new ForYouVisit({ forYou: api.forYou, mark: api.tasteMark, unmark: api.tasteUnmark }, profile, kids, back),
   );
   $effect(() => {
     const mine = visit;
@@ -54,6 +56,10 @@
   });
 
   const shown = $derived(visit.page);
+  const all = $derived([...(shown?.best.map((b) => b.meta) ?? []), ...(shown?.rows.flatMap((r) => r.items) ?? [])]);
+  const leftOut = $derived(
+    [visit.highlight ? "" : t("forYou.noMatch"), visit.unrated ? tn("forYou.unrated", visit.unrated) : ""].filter(Boolean).join(" "),
+  );
   const tuning = $derived(location.url.searchParams.has("taste"));
   // The titles to pick from couldn't be read either.
   let nothingToPick = $state(false);
@@ -187,8 +193,14 @@
       </div>
     </DiscoverHead>
   </div>
-  <BestMatch match={visit.best} {nameOf} onrefuse={refuse} onerror={(text) => say(text)} />
-  <div class="rows">
+  {#if visit.highlight}
+    <BestMatch match={visit.highlight} {nameOf} onrefuse={refuse} onerror={(text) => say(text)} />
+  {/if}
+  <div class={["rows", { "without-best": !visit.highlight }]}>
+    <div class="filters">
+      <TitleFilters items={all} bind:filters={visit.filters} />
+      <p class="muted" role="status">{leftOut}</p>
+    </div>
     {#if shown?.offline}
       <p class="note" role="status">{t("forYou.offline")}</p>
     {/if}
@@ -283,6 +295,21 @@
     position: relative;
     margin-top: -34px;
     padding-bottom: 48px;
+  }
+  .filters {
+    padding: 0 var(--gutter);
+  }
+  .filters p {
+    margin: 0;
+    font-size: 14px;
+  }
+  .filters p:not(:empty) {
+    margin: -10px 0 24px;
+  }
+  /* Nothing to open with: under the page's title instead of the artwork. */
+  .without-best {
+    margin-top: 0;
+    padding-top: calc(var(--topbar-h) + 136px);
   }
   .note {
     display: flex;

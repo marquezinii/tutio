@@ -966,6 +966,20 @@ mod tests {
     }
 
     #[test]
+    fn a_title_taken_out_of_the_history_takes_its_time_along() {
+        let s = Store::open_in_memory().unwrap();
+        let ana = s.uid_of(P).unwrap().unwrap();
+        let bia = s.create_profile("Bia", "#fff", None).unwrap().id;
+        for who in [P, bia] {
+            watch(&s, who, "tt1", 60);
+            watch(&s, who, "tt2", 60);
+        }
+        s.forget_title(P, &ana, "tt1").unwrap();
+        assert_eq!(log(&s, P), [at("tt2", 60)]);
+        assert_eq!(log(&s, bia).len(), 2, "another person's stays");
+    }
+
+    #[test]
     fn deleting_a_profile_takes_its_log() {
         let s = Store::open_in_memory().unwrap();
         let bia = s.create_profile("Bia", "#fff", None).unwrap().id;

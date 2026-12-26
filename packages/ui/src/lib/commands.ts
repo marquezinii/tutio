@@ -228,6 +228,9 @@ export type Commands = {
   profile_delete: Cmd<{ id: number }, void>;
   profile_switch: Cmd<{ id: number; pin: string | null }, void>;
   kids_status: Cmd<None, KidsStatus>;
+  watch_history: Cmd<None, LibraryItem[]>;
+  forget_title: Cmd<{ uid: string; metaId: string }, void>;
+  import_watchlist: Cmd<{ uid: string; items: LibraryItem[] }, number>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
   /** `unmoved`: the film is where it was last saved. The row stays as it is; the connected services
@@ -302,6 +305,7 @@ export type Commands = {
   device_insets: Cmd<None, Insets>;
   discord_available: Cmd<None, boolean>;
   discord_presence: Cmd<{ now: NowPlaying | null }, void>;
+  media_controls: Cmd<{ now: MediaPanel | null }, void>;
 };
 
 /** What the player tells the desktop's Discord "Watching" (`tutio_core::presence::NowPlaying`). */
@@ -313,6 +317,17 @@ export interface NowPlaying {
   poster: string | null;
   positionSecs: number;
   durationSecs: number | null;
+  paused: boolean;
+}
+
+/** What Windows' media panel shows, and which buttons it has (apps/desktop `media.rs`). */
+export interface MediaPanel {
+  title: string;
+  /** The series, for an episode. */
+  show: string | null;
+  poster: string | null;
+  /** There is a next episode to go to. */
+  next: boolean;
   paused: boolean;
 }
 
@@ -363,6 +378,9 @@ const names: { [K in CommandName]: true } = {
   profile_delete: true,
   profile_switch: true,
   kids_status: true,
+  watch_history: true,
+  forget_title: true,
+  import_watchlist: true,
   continue_watching: true,
   progress_get: true,
   progress_save: true,
@@ -430,5 +448,6 @@ const names: { [K in CommandName]: true } = {
   device_insets: true,
   discord_available: true,
   discord_presence: true,
+  media_controls: true,
 };
 export const COMMANDS = Object.keys(names) as CommandName[];

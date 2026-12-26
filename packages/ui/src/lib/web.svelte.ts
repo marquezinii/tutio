@@ -46,6 +46,7 @@ const LOCAL: Local = {
   device_insets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   discord_available: () => false,
   discord_presence: () => {},
+  media_controls: () => {},
   torrent_stats: () => null,
   torrent_rest: () => {},
   torrent_resume: () => {},
@@ -76,6 +77,7 @@ export const UNSUPPORTED: readonly CommandName[] = [
 const SENT_SOON: readonly CommandName[] = [
   "library_add",
   "library_remove",
+  "import_watchlist",
   "list_create",
   "list_rename",
   "list_delete",
@@ -83,6 +85,7 @@ const SENT_SOON: readonly CommandName[] = [
   "list_remove",
   "watched_set",
   "progress_remove",
+  "forget_title",
   "profile_create",
   "profile_update",
   "profile_delete",

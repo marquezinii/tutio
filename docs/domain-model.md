@@ -28,9 +28,16 @@ erDiagram
 ```
 
 Without an account, the device is the household: the same entities, nothing leaves it.
-"Continue watching" is not stored: it is a query over progress and seen marks
-(`core/store/progress.rs` `continue_watching`). Neither is "this series was seen whole": it is
-worked out from the seen marks and the title pages the device keeps (`core/seen.rs`, R-LIB-11).
+"Continue watching" and "Watch history" are not stored: they are queries over progress and seen
+marks (`core/store/progress.rs`, `continue_watching` and `watch_history`). Neither is "this series
+was seen whole": it is worked out from the seen marks and the title pages the device keeps
+(`core/seen.rs`, R-LIB-11). The history has one entry per profile and title; the card's `addedAt`
+is the time of the last positive playback or seen mark, in Unix seconds, and no stream is
+returned. Forgetting a title writes the usual progress and watched tombstones together, the
+viewing log's too. It leaves library entries and lists intact.
+
+Portable lists carry IMDb title IDs, names and types. The profile UID binds the import
+confirmation to the viewer who saw the preview and stays out of the file.
 
 ## Identity
 

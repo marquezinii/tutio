@@ -266,6 +266,15 @@ test("a new profile is told these are popular, not its taste", async ({ page }) 
   await expect(page.locator(".picks")).toBeVisible();
 });
 
+/** To an address nothing on screen leads to. */
+const goTo = (page: Page, href: string) =>
+  page.evaluate((to) => {
+    const link = Object.assign(document.createElement("a"), { href: to });
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }, href);
+
 /** Another device put the kids mark on Bia (id 5), or took it off, and it just synced. */
 const markKids = (page: Page, kids: boolean) =>
   page.evaluate((on) => dispatchEvent(new CustomEvent("mock:sync-changed", { detail: [{ id: 5, kids: on }] })), kids);
@@ -290,7 +299,10 @@ test("a kids profile gets kids' titles, and isn't offered a scare", async ({ pag
 });
 
 test("a kids profile nothing can be shown to is told why, and Home doesn't ask", async ({ page }) => {
-  await open(page, { who: "Bia", at: "/tonight?seed&kidsblocked" });
+  await open(page, { who: "Bia", at: "/?seed&kidsblocked" });
+  // Whoever is chosen as a kids profile lands on Home first.
+  await expect(page.getByText("Nothing to show on this kids profile")).toBeVisible();
+  await goTo(page, "/tonight");
   await expect(page.getByRole("heading", { name: "Nothing to show on this kids profile" })).toBeVisible();
   await expect(time(page)).toHaveCount(0);
   await expect(cards(page)).toHaveCount(0);

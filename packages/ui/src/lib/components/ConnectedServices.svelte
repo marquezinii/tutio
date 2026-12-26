@@ -5,6 +5,7 @@
   import { api } from "#lib/api.ts";
   import type { ConnectCode, TrackerInfo, TrackerService } from "#lib/commands.ts";
   import { errorTextOr, locale, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import { busyWhileOpen } from "#lib/idle.svelte.ts";
   import { session } from "#lib/session.svelte.ts";
   import Icon from "./Icon.svelte";
 
@@ -15,6 +16,8 @@
     shown = services.length > 0;
   });
   let connecting = $state<{ service: TrackerService; code: ConnectCode } | null>(null);
+  // The code is typed on another screen: "who's watching?" must not take this one's place.
+  $effect(() => (connecting ? busyWhileOpen() : undefined));
   // The last question got no answer: asked again until the code runs out.
   let retrying = $state(false);
   let busy = $state<string | null>(null);
