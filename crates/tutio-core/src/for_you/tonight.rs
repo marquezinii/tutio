@@ -185,8 +185,7 @@ async fn lay(from: Sources<'_>, profile: i64, wish: Wish) -> Result<Laid> {
 
 /// `None`: the kids mark changed before the answer was ready.
 async fn lay_once(from: Sources<'_>, profile: i64, wish: Wish) -> Result<Option<Laid>> {
-    let blocked = from.tmdb.kids_status(from.store, profile).blocked;
-    if blocked.is_some() {
+    if (from.tmdb.kids_status(from.store, profile).blocked).is_some() {
         return Ok(Some(Laid::nothing(from, profile)));
     }
     let reading = from.read(profile).await?;
@@ -314,7 +313,8 @@ async fn lay_once(from: Sources<'_>, profile: i64, wish: Wish) -> Result<Option<
             left: begun.then_some(left),
         });
     }
-    if from.is_kids(profile) != kids {
+    let status = from.tmdb.kids_status(from.store, profile);
+    if status.kids != kids {
         return Ok(None);
     }
 
@@ -342,6 +342,8 @@ async fn lay_once(from: Sources<'_>, profile: i64, wish: Wish) -> Result<Option<
     for p in &mut picks {
         from.dress(&mut p.meta);
     }
+    // TMDB may have gone to rest over these very ratings: the titles are only hidden.
+    let blocked = status.blocked.filter(|_| picks.is_empty());
     let no_catalogs = from.catalogs().is_empty();
     let picks = picks
         .into_iter()
@@ -358,7 +360,7 @@ async fn lay_once(from: Sources<'_>, profile: i64, wish: Wish) -> Result<Option<
             picks,
             knows: Knows::of(&reading.taste),
             moods: Mood::offered(kids),
-            stale: taste || lists || !read.is_empty(),
+            stale: blocked.is_none() && (taste || lists || !read.is_empty()),
             offline: false,
             no_catalogs,
             kids,
@@ -376,8 +378,9 @@ fn is_live(kind: &str) -> bool {
 }
 
 /// Whether something dated `released` can be watched; without a date nobody says it can't.
-fn is_out(released: Option<&str>, today: i64) -> bool {
-    released.and_then(date_secs) <= Some(today)
+pub(super) fn is_out(released: Option<&str>, today: i64) -> bool {
+    let at = released.and_then(date_secs);
+    at.is_none_or(|at| crate::episodes::is_out(at, today))
 }
 
 /// A title of the profile's own as the interface draws it.

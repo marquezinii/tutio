@@ -1,7 +1,7 @@
 //! Tonight against the same fake add-on and TMDB: what this device answers alone, and what is
 //! asked to answer better.
 
-use super::super::tonight::{Tonight, Wish, answer, mixes, refresh};
+use super::super::tonight::{Tonight, Wish, answer, is_out, mixes, refresh};
 use super::*;
 use crate::store::Progress;
 use crate::taste::tonight::{Mood, Place};
@@ -265,6 +265,18 @@ async fn what_is_not_out_is_no_answer() {
     assert_eq!(told.picks[0].pick.minutes, Some(24));
 }
 
+/// An episode dated with only a day is tomorrow's this evening in the Americas, though its midnight
+/// (UTC) has gone by: the title page still says so, and Tonight doesn't offer it.
+#[test]
+fn tomorrows_episode_is_not_for_tonight() {
+    let at = |s: &str| crate::clock::date_secs(s).unwrap();
+    let evening = at("2027-01-15T00:30:00Z");
+    assert!(!is_out(Some("2027-01-15"), evening));
+    assert!(is_out(Some("2027-01-15"), at("2027-01-15T22:00:00Z")));
+    assert!(is_out(Some("2027-01-15T00:00:01Z"), evening));
+    assert!(is_out(None, evening), "nobody says it isn't");
+}
+
 /// Saved or queued with its page never seen here: nobody knows whether it is out, so it is
 /// asked, and only then offered.
 #[tokio::test]
@@ -403,6 +415,31 @@ async fn children_get_what_is_for_children() {
     let told = refresh(w.from(&none), kid, wish(None, None)).await.unwrap();
     assert_eq!(told.blocked, Some(KidsBlock::NoTmdb));
     assert!(told.picks.is_empty() && !told.stale);
+}
+
+/// TMDB stops answering while the ratings are asked for: "nothing fits" would send a child looking
+/// for another mood, when what is missing is who says what is for children.
+#[tokio::test]
+async fn ratings_that_stop_coming_are_told_from_nothing_that_fits() {
+    let mut w = World::new().await;
+    let kid = {
+        let store = w.store.lock().unwrap();
+        let kid = store.create_profile("Kid", "#fff", None).unwrap().id;
+        store.set_account_kids(kid, true).unwrap();
+        kid
+    };
+    w.who = kid;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&w.tmdb)
+        .await;
+    for i in 0..8 {
+        w.save(&format!("tt222{i}"), "movie");
+    }
+    let tmdb = w.service();
+    let told = answer(w.from(&tmdb), kid, wish(None, None)).await.unwrap();
+    assert!(told.picks.is_empty());
+    assert_eq!(told.blocked, Some(KidsBlock::Resting));
 }
 
 /// TMDB is asked for films no longer than the time there is, by the mood's genres and nothing of
