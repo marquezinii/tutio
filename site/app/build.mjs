@@ -1,5 +1,5 @@
 // Builds app.tutio.online (ADR 0007) into site/app/dist: the account page, its own headers
-// (a strict CSP naming only the sync server, noindex) and a robots.txt that disallows all.
+// (a strict CSP naming only the sync server, noindex) and a robots.txt that lets it be read.
 //
 // The sync server is the one the apps embed, from the same variables CI builds them with:
 //   TUTIO_SUPABASE_URL=https://<ref>.supabase.co TUTIO_SUPABASE_KEY=<publishable key> node site/app/build.mjs
@@ -150,7 +150,10 @@ export function buildApp({ url, key, out = join(root, "dist"), web = null }) {
   if (web) stampWorker(out, addresses(web), headers(origin, scripts));
   // Without the browser app the account page is the host's only page.
   if (!web) writeFileSync(join(out, "_redirects"), "/ /account 302\n");
-  writeFileSync(join(out, "robots.txt"), "User-agent: *\nDisallow: /\n");
+  // The noindex header is what keeps the host out of search, and a crawler told not to ask never
+  // reads it: the address, linked from the site, could still be listed. Without this file the
+  // app's page would answer for it.
+  writeFileSync(join(out, "robots.txt"), "User-agent: *\nAllow: /\n");
   return out;
 }
 

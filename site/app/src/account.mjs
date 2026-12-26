@@ -52,6 +52,19 @@ export const MAX_PROFILE_NAME = 48;
 /** The colour behind a letter nobody chose one for (`PROFILE_COLOR` in store/household.rs). */
 export const PROFILE_COLOR = "#8CA0C8";
 
+/**
+ * What goes blank in a row that is deleted, as in a device's own deletions (`outbox` in
+ * crates/tutio-core/src/sync/outbox.rs): others only need its ids and date to learn of it. The
+ * server blanks the titles' names and posters by itself (`tutio_hollow_deleted`), not the rest. A
+ * profile's PIN and kids mark aren't here: they stay, or one brought back would come open
+ * (supabase/migrations/20261222000000_deleted_profile_keeps_its_locks.sql).
+ */
+const BLANKS = {
+  profiles: { name: "-", color: "#000000", avatar: null },
+  progress: { meta_id: "", meta_type: "", name: "", poster: null, background: null, position_secs: 0, duration_secs: 0 },
+  watched: { meta_id: "", meta_type: "", name: "", marked_at: 0 },
+};
+
 /** Rows asked for at a time: PostgREST answers at most a thousand. */
 const PAGE = 1000;
 
@@ -65,6 +78,8 @@ export const MIN_PASSWORD_CHARS = 8;
 
 /** Where the session lives in sessionStorage: closing the tab ends it. */
 export const SESSION_KEY = "tutio.account";
+/** Which session this page opened last, in localStorage: its id alone, which opens nothing. */
+export const LAST_SESSION_KEY = "tutio.account.last";
 
 /** The live-row caps per account (supabase/migrations): what "storage used" is measured against. */
 export const USAGE_TABLES = [
@@ -140,6 +155,15 @@ export function savedObject(raw) {
   try {
     const value = JSON.parse(raw ?? "{}");
     return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+/** What an access token says of itself (the server is who checks it); {} when it can't be read. */
+export function tokenClaims(token) {
+  try {
+    return savedObject(atob(token.split(".")[1].replaceAll("-", "+").replaceAll("_", "/")));
   } catch {
     return {};
   }
@@ -231,14 +255,16 @@ export function errorCode(status, body) {
 
 /**
  * The account's client. `config` holds the server (`url`, the public `key`) and what the page
- * runs on: `fetch`, `storage` (sessionStorage), `now()` in Unix seconds and `crypto`.
+ * runs on: `fetch`, `storage` (sessionStorage), `local` (localStorage), `now()` in Unix seconds
+ * and `crypto`.
  */
 export class Account {
-  constructor({ url, key, fetch, storage, now, crypto }) {
+  constructor({ url, key, fetch, storage, local, now, crypto }) {
     this.url = url.replace(/\/+$/, "");
     this.key = key;
     this.fetch = fetch;
     this.storage = storage;
+    this.local = local;
     this.now = now ?? (() => Math.floor(Date.now() / 1000));
     this.crypto = crypto;
   }
@@ -264,6 +290,15 @@ export class Account {
   needsReauth() {
     const s = this.session;
     return !s || this.now() - s.authAt > REAUTH_AFTER_SECS;
+  }
+
+  /**
+   * True when what opened this session in the last five minutes was an emailed code: the server
+   * says so in the token (`amr`), and one that doesn't tell counts as a password.
+   */
+  confirmedByCode() {
+    const { amr } = tokenClaims(this.session?.accessToken);
+    return !this.needsReauth() && Array.isArray(amr) && amr.some((by) => by?.method === "otp");
   }
 
   async request(path, { method = "GET", token, body, prefer } = {}) {
@@ -314,10 +349,28 @@ export class Account {
   }
 
   async signIn(email, password) {
-    const t = await this.passwordGrant(email.trim(), password);
+    return this.open(await this.passwordGrant(email.trim(), password));
+  }
+
+  /**
+   * Keeps the session just signed in to. A closed tab forgets its own without telling the server,
+   * which would list it as a device for good: the last one this page opened here ends now.
+   */
+  open(t) {
     const s = this.toSession(t, this.now());
     this.save(s);
+    const last = this.local?.getItem(LAST_SESSION_KEY);
+    const id = this.rememberLast(s);
+    // Best effort: a server from before it can't, and one already gone is nothing to do.
+    if (id && last && last !== id) this.requestEnd(last, s).catch(() => {});
     return s;
+  }
+
+  /** The id of `session`, kept for the next sign-in to end; undefined when it can't be told. */
+  rememberLast(session) {
+    const id = tokenClaims(session.accessToken).session_id;
+    if (id) this.local?.setItem(LAST_SESSION_KEY, id);
+    return id;
   }
 
   /**
@@ -349,10 +402,7 @@ export class Account {
   }
 
   async signInWithCode(email, code) {
-    const t = await this.verifyCode(email, code);
-    const s = this.toSession(t, this.now());
-    this.save(s);
-    return s;
+    return this.open(await this.verifyCode(email, code));
   }
 
   /** Same account again, by its password: a fresh `authAt` for a household change. */
@@ -375,6 +425,7 @@ export class Account {
     if (t.user?.id !== old.userId) throw new AccountError("session_expired", "another account");
     const s = this.toSession(t, this.now());
     this.save(s);
+    this.rememberLast(s);
     // The one it replaces would stay in the account's list of devices for good.
     void this.endSession(old);
     return s;
@@ -446,6 +497,7 @@ export class Account {
   async signOut() {
     const s = this.session;
     this.save(null);
+    this.local?.removeItem(LAST_SESSION_KEY);
     if (s) await this.endSession(s);
   }
 
@@ -674,9 +726,9 @@ export class Account {
   }
 
   /**
-   * A new profile, in `lang` from its first launch (R-PROF-1: the language of whoever made it).
-   * The language goes first: without the profile it is a row nobody reads, and the profile
-   * without it would open in whatever each device speaks. Returns its uid.
+   * A new profile, in `lang` from its first launch, or in whatever each device speaks without one
+   * (R-SET-1: it takes only a language that was chosen). The language goes first: without the
+   * profile it is a row nobody reads. Returns its uid.
    */
   async createProfile({ name, avatar, kids = false, lang }) {
     this.requireRecent();
@@ -686,7 +738,7 @@ export class Account {
     if (profiles.length >= MAX_PROFILES) throw new AccountError("profile_limit");
     // As the apps make one: 16 random bytes, in hexadecimal.
     const uid = [...this.crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    await this.writeSetting(PROFILE_PREFS_PREFIX + uid, () => JSON.stringify({ [LANG_FIELD]: lang }));
+    if (lang) await this.writeSetting(PROFILE_PREFS_PREFIX + uid, () => JSON.stringify({ [LANG_FIELD]: lang }));
     const s = await this.fresh();
     await this.read(
       await this.request("rest/v1/profiles", {
@@ -718,14 +770,14 @@ export class Account {
     this.requireRecent();
     const { mainUid } = await this.household();
     if (uid === mainUid) throw new AccountError("main_profile_delete");
-    await this.editProfile(uid, { deleted: true });
+    await this.editProfile(uid, { ...BLANKS.profiles, deleted: true });
     await this.cutViewing(await this.viewingRows(), uid, null, this.now());
   }
 
   /**
    * Takes a title out of what `uid` watched, on every device; without `metaId`, all of it. The
-   * rows stay as deletion marks dated after each of them, which is how a device learns of it; one
-   * watched again meanwhile is newer and stays.
+   * rows stay as deletion marks, blank but for their ids, dated after each of them, which is how a
+   * device learns of it; one watched again meanwhile is newer and stays.
    */
   async forgetWatched(uid, metaId = null) {
     if (metaId === null) this.requireRecent();
@@ -743,7 +795,7 @@ export class Account {
           method: "PATCH",
           token: s.accessToken,
           prefer: "return=minimal",
-          body: { deleted: true, updated_at: Math.max(this.now(), Number(newest.updated_at) + 1) },
+          body: { ...BLANKS[table], deleted: true, updated_at: Math.max(this.now(), Number(newest.updated_at) + 1) },
         }),
       );
     }
@@ -762,7 +814,7 @@ export class Account {
     const marked = new Set(seen.map((r) => r.item_id));
     const rows = stopped
       .filter((r) => !marked.has(r.video_id))
-      .map((r) => ({ profile_uid: uid, item_id: r.video_id, meta_id: "", meta_type: "", name: "", marked_at: 0, updated_at: Math.max(this.now(), Number(r.updated_at) + 1), deleted: true }));
+      .map((r) => ({ profile_uid: uid, item_id: r.video_id, ...BLANKS.watched, updated_at: Math.max(this.now(), Number(r.updated_at) + 1), deleted: true }));
     for (let i = 0; i < rows.length; i += PAGE) await this.upsert("watched", rows.slice(i, i + PAGE));
   }
 
@@ -778,7 +830,7 @@ export class Account {
     ]);
     const at = Math.max(this.now(), ...[...rows, ...marks].map((r) => Number(r.updated_at) + 1));
     // A deletion as a device's push sends it (sync/outbox.rs).
-    await this.upsert("watched", [{ profile_uid: uid, item_id: item, meta_id: "", meta_type: "", name: "", marked_at: 0, updated_at: at, deleted: true }]);
+    await this.upsert("watched", [{ profile_uid: uid, item_id: item, ...BLANKS.watched, updated_at: at, deleted: true }]);
     await this.cutViewing(rows, uid, metaId, at + 1);
   }
 
@@ -805,8 +857,11 @@ export class Account {
   /** Signs one device out of the account; what is already on it stays there. */
   async signOutDevice(id) {
     this.requireRecent();
-    const s = await this.fresh();
-    await this.read(await this.request("rest/v1/rpc/tutio_end_session", { method: "POST", token: s.accessToken, body: { p_session: id } }));
+    await this.read(await this.requestEnd(id, await this.fresh()));
+  }
+
+  requestEnd(id, session) {
+    return this.request("rest/v1/rpc/tutio_end_session", { method: "POST", token: session.accessToken, body: { p_session: id } });
   }
 
   /** Signs every other device out, keeping this tab in. */
@@ -843,11 +898,15 @@ export class Account {
     return true;
   }
 
-  /** A new password, after the current one is typed again (and checked by signing in with it). */
+  /**
+   * A new password, after the current one is typed again (and checked by signing in with it). For
+   * whoever forgot it, a code emailed just now stands in: reading that inbox is all a password
+   * reset asks for too.
+   */
   async changePassword(current, next) {
     const problem = passwordProblem(next);
     if (problem) throw new AccountError(problem);
-    const s = await this.reauth(current);
+    const s = this.confirmedByCode() ? await this.fresh() : await this.reauth(current);
     const res = await this.request("auth/v1/user", { method: "PUT", token: s.accessToken, body: { password: next } });
     await this.read(res);
   }
@@ -863,5 +922,6 @@ export class Account {
     const res = await this.request("rest/v1/rpc/delete_my_account", { method: "POST", token: s.accessToken, body: {} });
     await this.read(res);
     this.save(null);
+    this.local?.removeItem(LAST_SESSION_KEY);
   }
 }

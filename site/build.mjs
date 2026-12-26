@@ -434,7 +434,7 @@ const LEGAL = {
 <li><b>Quem recebe pedidos do seu navegador:</b> os add-ons que você instalou, os servidores de onde vêm os vídeos, as capas e as legendas e, como no app, o TMDB, o YouTube, o AniSkip e o Kitsu. Cada um recebe o pedido como qualquer site, com o seu endereço IP. Os vídeos não passam por servidores do Tutio.</li>
 <li><b>O que não existe ali:</b> o aviso no Discord, as conexões com o Trakt e o SIMKL e a contagem de atualizações.</li>
 </ul>
-<p>A página <b>Minha conta</b> (app.tutio.online/account) fala direto do seu navegador com o servidor da conta. A sessão dela é separada: fica só na aba aberta e some ao fechá-la. O PIN é transformado em hash no navegador antes de sair dele.</p>
+<p>A página <b>Minha conta</b> (app.tutio.online/account) fala direto do seu navegador com o servidor da conta. A sessão dela é separada: fica só na aba aberta e some ao fechá-la; no navegador fica só o identificador dessa sessão, que não dá acesso a nada, para ela sair da lista de aparelhos na próxima vez que você entrar. O PIN é transformado em hash no navegador antes de sair dele.</p>
 <p>Em app.tutio.online, o Tutio não usa cookies nem estatísticas de visita.</p>
 <h2>Para que usamos</h2>
 <p>Só para fazer a sincronização funcionar, proteger o serviço contra abuso e mandar e-mails da própria conta (código para confirmar o cadastro, código para entrar sem digitar a senha, código para criar nova senha, códigos para trocar o e-mail e aviso de senha alterada). Não há anúncios, venda de dados nem criação de perfil de consumo.</p>
@@ -517,7 +517,7 @@ const LEGAL = {
 <li><b>Who gets requests from your browser:</b> the add-ons you installed, the servers the videos, posters and subtitles come from and, as in the app, TMDB, YouTube, AniSkip and Kitsu. Each gets the request like any website, with your IP address. Videos don't pass through Tutio's servers.</li>
 <li><b>What doesn't exist there:</b> the Discord notice, the Trakt and SIMKL connections and the count of update checks.</li>
 </ul>
-<p>The <b>My account</b> page (app.tutio.online/account) talks straight from your browser to the account's server. Its session is separate: it stays only in the open tab and goes when you close it. A PIN is turned into a hash in the browser before it leaves.</p>
+<p>The <b>My account</b> page (app.tutio.online/account) talks straight from your browser to the account's server. Its session is separate: it stays only in the open tab and goes when you close it; the browser keeps only that session's identifier, which gives no access to anything, so that it leaves the list of devices the next time you sign in. A PIN is turned into a hash in the browser before it leaves.</p>
 <p>On app.tutio.online, Tutio uses no cookies or visit statistics.</p>
 <h2>What we use it for</h2>
 <p>Only to make sync work, to protect the service from abuse and to send the account's own emails (a code to confirm the sign-up, a code to sign in without typing the password, a code to set a new password, codes to change the email and a notice when the password changes). There are no ads, no data sales and no profiling.</p>
@@ -574,8 +574,11 @@ const DL_ICON =
 
 function page(lang, { path, title, description, body, alternate, jsonLd }) {
   const t = L[lang];
+  // Portuguese of any country gets the Brazilian pages; whoever speaks neither gets English, as
+  // on the account page (R-SYNC-13).
+  const [pt, en] = lang === "en" ? [alternate, path] : [path, alternate];
   const alt = alternate
-    ? `<link rel="alternate" hreflang="${lang}" href="${SITE}${path}">\n<link rel="alternate" hreflang="${t.other.lang}" href="${SITE}${alternate}">\n<link rel="alternate" hreflang="x-default" href="${SITE}${lang === "en" ? alternate : path}">`
+    ? [["pt-BR", pt], ["pt", pt], ["en", en], ["x-default", en]].map(([code, to]) => `<link rel="alternate" hreflang="${code}" href="${SITE}${to}">`).join("\n")
     : "";
   // The same links twice: in the bar where they fit, in the menu where they don't (style.css).
   const links = (cls = "") =>

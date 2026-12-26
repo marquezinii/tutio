@@ -67,6 +67,9 @@ const household = () => ({
   email: "ana@example.com",
   /** What was asked of GoTrue, in order. */
   asked: [] as string[],
+  /** How many sessions were opened; the ids of the ones ended from the page. */
+  opened: 0,
+  ended: [] as unknown[],
 });
 type Server = ReturnType<typeof household>;
 
@@ -78,7 +81,11 @@ function found(rows: Row[], url: URL): Row[] {
 
 type Answer = { status?: number; json: unknown } | undefined;
 async function serveSync(page: Page, server: Server, answers: (url: URL, method: string) => Answer | Promise<Answer> = () => undefined) {
-  const session = () => ({ access_token: "a", refresh_token: "r", expires_in: 3600, user: { id: "u1", email: server.email } });
+  // The token says which session it is and what opened it, as GoTrue's do.
+  const session = (method: string) => {
+    const claims = { session_id: `tab-${++server.opened}`, amr: [{ method, timestamp: 1 }] };
+    return { access_token: `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`, refresh_token: "r", expires_in: 3600, user: { id: "u1", email: server.email } };
+  };
   await page.route(`${sync}/**`, async (route: Route) => {
     const request = route.request();
     const [url, method] = [new URL(request.url()), request.method()];
@@ -89,17 +96,19 @@ async function serveSync(page: Page, server: Server, answers: (url: URL, method:
     if (own) return json(own.json, own.status);
     const sent = request.postDataJSON() as Row | Row[] | null;
     if (url.pathname.startsWith("/auth/v1/")) server.asked.push(`${method} ${url.pathname.slice(9)}${url.search}`);
-    if (url.pathname === "/auth/v1/token") return json(session());
+    if (url.pathname === "/auth/v1/token") return json(session("password"));
     if (url.pathname === "/auth/v1/user" || url.pathname === "/auth/v1/logout") return json({});
     if (url.pathname === "/auth/v1/verify") {
-      const { email, token } = sent as { email: string; token: string };
+      const { email, token, type } = sent as { email: string; token: string; type: string };
       if (token !== "12345678") return json({ error_code: "otp_expired", msg: "Token has expired or is invalid" }, 403);
+      if (type === "email") return json(session("otp"));
       if (email === server.email) return json({ msg: "Confirmation accepted. Please proceed to confirm the other email" });
       server.email = email;
-      return json(session());
+      return json(session("otp"));
     }
     if (url.pathname === "/rest/v1/rpc/tutio_sessions") return server.sessions ? json(server.sessions) : json({ code: "PGRST202" }, 404);
     if (url.pathname === "/rest/v1/rpc/tutio_end_session") {
+      server.ended.push((sent as Row).p_session);
       server.sessions = server.sessions!.filter((s) => s.id !== (sent as Row).p_session);
       return json(null);
     }
@@ -264,6 +273,34 @@ test("calling off the password question calls off the change", async ({ page }) 
   expect(server.profiles.find((p) => p.uid === "p2")!.kids).toBe(false);
 });
 
+test("confirming twice makes the change once", async ({ page }) => {
+  const server = household();
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.clock.install();
+  await servePage(page);
+  await serveSync(page, server, async (url, method) => {
+    if (method === "POST" && url.pathname === "/rest/v1/profiles") await held;
+    return undefined;
+  });
+  await signIn(page, "#profiles");
+  await page.getByRole("button", { name: "Add profile" }).click();
+  await page.getByLabel("Name").fill("Bia");
+  await page.clock.fastForward("06:00");
+  const create = page.getByRole("button", { name: "Create profile" });
+  await create.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Password").fill("secret-pass");
+  await page.keyboard.press("Enter");
+  // The question goes as soon as it is answered, and the button that was pressed shows the wait.
+  await expect(dialog).toHaveCount(0);
+  await expect(create).toBeDisabled();
+  await page.keyboard.press("Enter");
+  release();
+  await expect(page.getByText("Bia can start watching.")).toBeVisible();
+  expect(server.profiles.map((p) => p.name)).toEqual(["Ana", "Theo", "Bia"]);
+});
+
 test("a session that ended while a screen was read asks to sign in", async ({ page }) => {
   let ended = false;
   await servePage(page);
@@ -359,6 +396,19 @@ test("the devices signed in, each one named, and signed out from here", async ({
   expect(server.asked).toContain("POST logout?scope=others");
 });
 
+test("a tab that was closed is no device any more once somebody signs in again", async ({ page, context }) => {
+  const server = household();
+  const next = await context.newPage();
+  for (const tab of [page, next]) {
+    await servePage(tab);
+    await serveSync(tab, server);
+    await signIn(tab);
+    await expect(heading(tab)).toHaveText("Overview");
+    if (tab === page) await page.close();
+  }
+  await expect.poll(() => server.ended).toEqual(["tab-1"]);
+});
+
 test("a server that can't list the devices yet still signs them all out", async ({ page }) => {
   await servePage(page);
   await serveSync(page, { ...household(), sessions: null });
@@ -387,6 +437,42 @@ test("the email changes once both addresses answer with their code", async ({ pa
   await expect(page.getByText("Signed in as ana@new.example")).toBeVisible();
 });
 
+test("whoever forgot the password sets another with a code from the email", async ({ page }) => {
+  const server = household();
+  await page.clock.install();
+  await servePage(page);
+  await serveSync(page, server);
+  await signIn(page, "#security");
+  await page.getByRole("button", { name: "Change password" }).click();
+  const current = page.getByLabel("Current password");
+  await expect(current).toBeFocused();
+  const dialog = page.getByRole("dialog");
+  const getCode = async () => {
+    await page.getByRole("button", { name: "Forgot it? Get a code by email" }).click();
+    await expect(dialog.getByText("a code is on its way")).toBeVisible();
+    await dialog.getByLabel("Code from the email").fill("1234 5678");
+    await dialog.getByRole("button", { name: "Confirm" }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await getCode();
+  await expect(current).toBeHidden();
+  await expect(page.getByText("so the current password isn't needed")).toBeVisible();
+  const next = page.getByLabel("New password");
+  await expect(next).toBeFocused();
+  await next.fill("a brand new one");
+  // Left there for longer than a code counts: asked again, and nothing was changed.
+  await page.clock.fastForward("06:00");
+  await page.getByRole("button", { name: "Save new password" }).click();
+  await expect(page.getByText("You signed in more than 5 minutes ago.")).toBeVisible();
+  await expect(current).toBeFocused();
+  expect(server.asked).not.toContain("PUT user");
+  await getCode();
+  await expect(next).toHaveValue("a brand new one");
+  await page.getByRole("button", { name: "Save new password" }).click();
+  await expect(page.getByText("Password changed.")).toBeVisible();
+  expect(server.asked.filter((a) => a.startsWith("PUT") || a.includes("password"))).toEqual(["POST token?grant_type=password", "PUT user"]);
+});
+
 test("a profile is made, renamed and deleted here", async ({ page }) => {
   const server = household();
   await servePage(page);
@@ -406,7 +492,7 @@ test("a profile is made, renamed and deleted here", async ({ page }) => {
 
   await page.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Name").fill("Beatriz");
-  await page.getByRole("radio", { name: "Picture 7", exact: true }).check({ force: true });
+  await page.getByRole("radio", { name: "Avatar 7", exact: true }).check({ force: true });
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(heading(page)).toHaveText("Beatriz");
   expect(bia).toMatchObject({ name: "Beatriz", avatar: "a07" });
@@ -421,6 +507,46 @@ test("a profile is made, renamed and deleted here", async ({ page }) => {
   await page.locator(".profiles").getByRole("link", { name: /Ana/ }).click();
   await expect(page.getByText("The main profile speaks for the household")).toBeVisible();
   await expect(page.getByRole("button", { name: "Delete profile" })).toHaveCount(0);
+});
+
+test("a new profile takes a language only if one was chosen, or if it is a child's", async ({ page }) => {
+  const server = household();
+  server.settings = server.settings.filter((r) => r.key === "account.owner");
+  await servePage(page);
+  await serveSync(page, server);
+  await signIn(page, "#profiles");
+  for (const kids of [false, true]) {
+    const name = kids ? "Leo" : "Bia";
+    await page.getByRole("button", { name: "Add profile" }).click();
+    await page.getByLabel("Name").fill(name);
+    await page.getByLabel("Kids profile").setChecked(kids);
+    await page.getByRole("button", { name: "Create profile" }).click();
+    await expect(page.getByText(`${name} can start watching.`)).toBeVisible();
+    expect(prefsOf(server, String(server.profiles.at(-1)!.uid))).toEqual(kids ? { lang: "en" } : null);
+    await page.getByRole("navigation", { name: "Parts of your account" }).getByRole("link", { name: "Profiles" }).click();
+  }
+});
+
+test("a kids profile says it is left freely while the main one has no PIN", async ({ page }) => {
+  const server = household();
+  await servePage(page);
+  await serveSync(page, server);
+  await signIn(page, "#profile/p2");
+  const open = page.getByText("Without a PIN on Ana, Theo can leave this profile and open any other that has none.");
+  await expect(page.getByRole("button", { name: "Make it a kids profile" })).toBeVisible();
+  await expect(open).toHaveCount(0);
+  await page.getByRole("button", { name: "Make it a kids profile" }).click();
+  await expect(open).toBeVisible();
+  await open.getByRole("link", { name: "Ana" }).click();
+  await expect(heading(page)).toHaveText("Ana");
+  await page.getByRole("button", { name: "Create PIN" }).click();
+  await page.getByLabel("New PIN (4 to 6 digits)").fill("1234");
+  await page.getByLabel("Repeat the PIN").fill("1234");
+  await page.getByRole("button", { name: "Save PIN" }).click();
+  await expect(page.getByText("PIN saved for Ana.")).toBeVisible();
+  await page.goBack();
+  await expect(heading(page)).toHaveText("Theo");
+  await expect(open).toHaveCount(0);
 });
 
 test("a profile deleted meanwhile leaves the list, with the reason on the page", async ({ page }) => {

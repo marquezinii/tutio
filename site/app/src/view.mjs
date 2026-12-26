@@ -4,10 +4,18 @@
 /** Share of a video after which it counts as watched (`FINISHED_AT` in crates/tutio-core/src/store/model.rs). */
 export const FINISHED_AT = 0.92;
 
-/** "S1 E2" from an episode's id ("tt0944947:1:2"), or "" for anything else. */
+/**
+ * "S1 E2" from an episode's id ("tt0944947:1:2", "tmdb:1399:1:2"), "E12" from one that counts
+ * episodes alone ("kitsu:1376:12": the show, then the episode), or "" for anything else
+ * (`episode_in_pack` in crates/tutio-core/src/autopick/mod.rs).
+ */
 export function episodeOf(videoId) {
-  const m = /:(\d+):(\d+)$/.exec(videoId ?? "");
-  return m ? `S${m[1]} E${m[2]}` : "";
+  const parts = String(videoId ?? "").split(":");
+  const [season, episode] = parts.slice(-2);
+  const number = /^\d+$/;
+  if (parts.length < 3 || !number.test(episode)) return "";
+  if (parts.length === 3 && !parts[0].startsWith("tt")) return `E${episode}`;
+  return number.test(season) ? `S${season} E${episode}` : "";
 }
 
 const fraction = (r) => (r.duration_secs > 0 ? Math.min(1, r.position_secs / r.duration_secs) : 0);

@@ -217,18 +217,21 @@ the apps that changed (Windows, Android or both). Pull request labels (`release:
 <details>
 <summary>Self-hosting sync</summary>
 
-Sync runs on any Supabase project, including the free tier:
+Sync runs on any Supabase project, including the free tier. From a copy of this repository:
 
 ```sh
-supabase link --project-ref <ref>
-supabase db push
-supabase functions deploy tutio-signup --no-verify-jwt
-supabase config push   # turns off direct sign-ups: accounts go through the throttled function
+pnpm supabase link --project-ref <ref>
+pnpm supabase db push --remote   # without --remote it would change a local database
+pnpm supabase functions deploy tutio-signup --no-verify-jwt
+pnpm supabase config push   # turns off direct sign-ups: accounts go through the throttled function
 ```
 
-Then in Tutio open Settings → Account and sync → "Use my own server" and paste the project URL and
-publishable key. `cargo test -p tutio-core --test live_sync -- --ignored` with
-`TUTIO_LIVE_URL` / `TUTIO_LIVE_KEY` set checks the whole flow with a throwaway account.
+Then, in the project's Auth settings, set up your own SMTP server and raise the limit of emails per
+hour (the push leaves it at 2). Creating an account emails a code, and Supabase's built-in mailer
+only reaches the project's own team.
+
+In Tutio, open Settings → Account and sync → "Use my own server" and paste the project URL and
+publishable key. To check it all, create an account in the app and sign in on a second device.
 </details>
 
 ## Connected services

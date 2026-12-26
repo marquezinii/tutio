@@ -19,8 +19,9 @@ password and deletion managed on the web) and a browser version were added to th
   `'wasm-unsafe-eval'` for the core (the 2026-12-20 web spike measured both).
 - **Search.** The site's pages stay static, fast and fully crawlable (sitemap, `hreflang`
   pt-BR/en, `SoftwareApplication` and FAQ structured data, plain-text answers that answer engines
-  can quote). The app sends `X-Robots-Tag: noindex` and its own `robots.txt` that disallows
-  everything, so sign-in screens and empty shells never compete with the site in results.
+  can quote). The app sends `X-Robots-Tag: noindex` on every answer, and its own `robots.txt`
+  allows everything so that crawlers can read that, so sign-in screens and empty shells never
+  compete with the site in results.
 - **Cost.** Both are static assets on the same Cloudflare account (free tier); the second host
   is a DNS record and a route, nothing that bills monthly.
 - **Moving later.** The apps link to `https://tutio.online/account`, a redirect the site's Worker

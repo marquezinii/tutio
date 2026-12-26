@@ -1,8 +1,10 @@
 // Characterization tests for the tutio.online Worker (site/worker.js): the download redirects,
 // the updater feeds it relays, and what it caches. GitHub and the Cloudflare cache are faked.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const { default: worker, accountRedirect } = await import("../site/worker.js");
 
@@ -311,6 +313,17 @@ test("the worker runs first on every account path, or the 404 page would answer"
       assert.ok(accountRedirect(path.replace(/\/$/, ""), "") !== null, path);
     }
   }
+});
+
+// ---- the pages -------------------------------------------------------------------------------
+
+test("search engines send Portuguese speakers to the Portuguese pages and everyone else to the English", () => {
+  execFileSync(process.execPath, [fileURLToPath(new URL("../site/build.mjs", import.meta.url))]);
+  const said = (file) =>
+    [...readFileSync(new URL(`../site/dist/${file}`, import.meta.url), "utf8").matchAll(/<link rel="alternate" hreflang="([^"]+)" href="https:\/\/tutio\.online([^"]*)">/g)].map((m) => [m[1], m[2]]);
+  // Both versions of a page name the same addresses, or the engines ignore them.
+  for (const [pt, en, files] of [["/", "/en/", ["index.html", "en/index.html"]], ["/ajuda", "/en/help", ["ajuda.html", "en/help.html"]]])
+    for (const file of files) assert.deepEqual(said(file), [["pt-BR", pt], ["pt", pt], ["en", en], ["x-default", en]], file);
 });
 
 // ---- Trakt signs in without the site (C-2) ---------------------------------------------------

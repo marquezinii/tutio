@@ -14,6 +14,7 @@ import {
   AccountError,
   FAMILY_LOCK_KEY,
   LANG_FIELD,
+  LAST_SESSION_KEY,
   MAIN_PROFILE_KEY,
   MAX_PROFILES,
   MAX_PROFILE_NAME,
@@ -31,9 +32,10 @@ import {
   passwordProblem,
   profileAvatar,
   profileName,
+  tokenClaims,
   withoutViewing,
 } from "../site/app/src/account.mjs";
-import { FINISHED_AT, deviceOf, historyCsv, watchHistory } from "../site/app/src/view.mjs";
+import { FINISHED_AT, deviceOf, episodeOf, historyCsv, watchHistory } from "../site/app/src/view.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const VECTOR = "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw==$hp5sg1DFvrCsw5n7qsO2DSIEM4lrJqZHc00NjxWG4fo=";
@@ -82,7 +84,10 @@ const tokenAnswer = (id = "user-1", email = "ana@example.com", n = 1) => ({
   user: { id, email },
 });
 
-function account(routes, { now = 1_000_000, storage = memoryStorage() } = {}) {
+/** An access token as GoTrue makes them, carrying `claims`. */
+const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+
+function account(routes, { now = 1_000_000, storage = memoryStorage(), local = memoryStorage() } = {}) {
   const server = fakeServer(routes);
   const clock = { now };
   const acc = new Account({
@@ -90,10 +95,11 @@ function account(routes, { now = 1_000_000, storage = memoryStorage() } = {}) {
     key: "anon-key",
     fetch: server.fetch,
     storage,
+    local,
     now: () => clock.now,
     crypto: webcrypto,
   });
-  return { acc, server, clock, storage };
+  return { acc, server, clock, storage, local };
 }
 
 async function rejects(promise, code) {
@@ -255,7 +261,7 @@ test("the page speaks the language asked for, else the browser's, else English",
 });
 
 // The page speaks two languages, the app five: what is written into a profile is the app's.
-test("a profile without a language gets the family's, not the page's", async () => {
+test("a kids profile without a language gets the family's, not the page's", async () => {
   const { appLanguage } = await import("../site/app/src/strings.mjs");
   assert.equal(appLanguage(undefined, "en", ["de-DE", "de", "en"]), "de");
   assert.equal(appLanguage(undefined, "en", ["es-AR"]), "es");
@@ -412,6 +418,48 @@ test("typing the password again leaves no second session behind", async () => {
   assert.equal(acc.session.accessToken, "access-2");
 });
 
+test("signing in ends the session a closed tab left, and only the page's own", async () => {
+  let n = 0;
+  const opened = () => ({ ...tokenAnswer(), access_token: jwt({ session_id: `s${++n}` }) });
+  const local = memoryStorage();
+  const tab = () =>
+    account(
+      {
+        "POST /auth/v1/token?grant_type=password": opened,
+        "POST /auth/v1/verify": opened,
+        "POST /auth/v1/logout": () => undefined,
+        "POST /rest/v1/rpc/delete_my_account": () => undefined,
+        // A server that can't end them yet: nothing to say to whoever signs in.
+        "POST /rest/v1/rpc/tutio_end_session": () => new Response("{}", { status: 404 }),
+      },
+      { local },
+    );
+  const ended = ({ server }) => server.calls.filter((c) => c.path.endsWith("tutio_end_session")).map((c) => c.body.p_session);
+  const first = tab();
+  await first.acc.signIn("ana@example.com", "pw");
+  assert.deepEqual([ended(first), local.getItem(LAST_SESSION_KEY)], [[], "s1"]);
+  assert.ok(![...local.m.values()].some((v) => v.includes(first.acc.session.accessToken)), "the id alone outlives the tab");
+  // The tab was closed; the next one signs in, by a code this time.
+  const second = tab();
+  await second.acc.signInWithCode("ana@example.com", "12345678");
+  assert.deepEqual(ended(second), ["s1"]);
+  // The password typed again ends the one it replaces by itself.
+  await second.acc.reauth("pw");
+  assert.deepEqual([ended(second), local.getItem(LAST_SESSION_KEY)], [["s1"], "s3"]);
+  await second.acc.signOut();
+  assert.equal(local.getItem(LAST_SESSION_KEY), null);
+  const third = tab();
+  await third.acc.signIn("ana@example.com", "pw");
+  assert.deepEqual(ended(third), []);
+  await third.acc.deleteAccount("ana@example.com");
+  assert.equal(local.getItem(LAST_SESSION_KEY), null);
+});
+
+test("a token that can't be read says nothing", () => {
+  assert.deepEqual(tokenClaims(jwt({ session_id: "ü?>", amr: [] })).amr, []);
+  for (const token of ["access-1", "a.b.c", "a.bnVsbA.c", "", undefined]) assert.deepEqual(tokenClaims(token), {}, String(token));
+});
+
 /** A server holding these rows, as the page's writes expect it. */
 function rowsServer(tables) {
   const hit = (table, q) => {
@@ -497,6 +545,9 @@ test("a new profile goes last, with its language there before it", async () => {
   assert.deepEqual(settings, [{ key: PROFILE_PREFS_PREFIX + uid, value: '{"lang":"es"}', updated_at: clock.now }]);
   const writes = server.calls.filter((c) => c.method === "POST" && c.path.startsWith("/rest/")).map((c) => c.path);
   assert.deepEqual(writes, ["/rest/v1/settings", "/rest/v1/profiles"]);
+  // No language chosen, none written: it goes on in each device's (R-SET-1).
+  await acc.createProfile({ name: "Leo", avatar: "a04" });
+  assert.deepEqual([profiles.length, settings.length], [4, 1]);
   for (let i = profiles.length; i < MAX_PROFILES; i++) profiles.push(person(`x${i}`, i));
   await rejects(acc.createProfile({ name: "Nine", avatar: "a03", lang: "es" }), "profile_limit");
   clock.now += REAUTH_AFTER_SECS + 1;
@@ -505,11 +556,14 @@ test("a new profile goes last, with its language there before it", async () => {
 
 test("a profile is deleted with a mark the apps follow; never the main one", async () => {
   const profiles = [person("a", 0), person("b", 1)];
-  const { acc, clock } = account(rowsServer({ profiles, settings: [] }));
+  const { acc, server, clock } = account(rowsServer({ profiles, settings: [] }));
   await acc.signIn("ana@example.com", "pw");
   await rejects(acc.deleteProfile("a"), "main_profile_delete");
   await acc.deleteProfile("b");
   assert.deepEqual([profiles[1].deleted, profiles[1].updated_at], [true, clock.now]);
+  // Whose it was goes with it; its PIN and kids mark stay, for a device that brings it back.
+  const sent = server.calls.find((c) => c.method === "PATCH").body;
+  assert.deepEqual(sent, { name: "-", color: "#000000", avatar: null, deleted: true, updated_at: clock.now });
   clock.now += REAUTH_AFTER_SECS + 1;
   await rejects(acc.deleteProfile("b"), "reauth_needed");
 });
@@ -524,9 +578,15 @@ test("taking a title out of the history marks its rows, dated after the newest",
     { profile_uid: "a", item_id: "m", meta_id: "m", updated_at: 5 },
     { profile_uid: "a", item_id: "s:1:1", meta_id: "s", updated_at: 5 },
   ];
-  const { acc, clock } = account(rowsServer({ progress, watched, settings: [] }));
+  const { acc, server, clock } = account(rowsServer({ progress, watched, settings: [] }));
   await acc.signIn("ana@example.com", "pw");
   await acc.forgetWatched("a", "s");
+  // What was watched goes, as when a device deletes it: only the row's ids and its date stay.
+  const bodies = server.calls.filter((c) => c.method === "PATCH").map((c) => [c.path.split("/").pop(), c.body]);
+  assert.deepEqual(bodies, [
+    ["progress", { meta_id: "", meta_type: "", name: "", poster: null, background: null, position_secs: 0, duration_secs: 0, deleted: true, updated_at: 4_000_001 }],
+    ["watched", { meta_id: "", meta_type: "", name: "", marked_at: 0, deleted: true, updated_at: clock.now }],
+  ]);
   assert.deepEqual(progress.map((r) => [r.deleted ?? false, r.updated_at]), [[true, 4_000_001], [true, 4_000_001], [false, 5]]);
   assert.deepEqual(watched.slice(0, 2).map((r) => [r.deleted ?? false, r.updated_at]), [[false, 5], [true, clock.now]]);
   // The one stopped without a mark leaves the mark's deletion, or an import would bring it back.
@@ -668,6 +728,12 @@ test("the CSV opens in a spreadsheet as text, never as a formula", () => {
   assert.match(lines[2], /^"[^"]+","'=HYPERLINK\(""x""\)","S2 E10","other","0%"$/);
 });
 
+test("an episode is named by what its id says: an anime's counts episodes alone", () => {
+  const ids = { "tt0944947:1:2": "S1 E2", "tmdb:1399:1:2": "S1 E2", "kitsu:1376:12": "E12", "mal:20:5": "E5", tt2: "", "tmdb:603": "", "tt1:x:2": "", "some:id:here": "" };
+  for (const [id, said] of Object.entries(ids)) assert.equal(episodeOf(id), said, id);
+  assert.equal(episodeOf(null), "");
+});
+
 test("each session is named by what its User-Agent says", () => {
   const on = (ua) => Object.values(deviceOf(ua));
   assert.deepEqual(on("Tutio/1.90.2026 (Windows)"), ["Tutio", "Windows"]);
@@ -743,6 +809,41 @@ test("a new password is checked first, then set after the current one signs in a
   assert.equal(passwordProblem("12345678"), null);
   assert.equal(passwordProblem("a".repeat(72)), null);
   assert.equal(passwordProblem("a".repeat(73)), "password_too_long");
+});
+
+test("a code emailed just now stands in for a forgotten password, and nothing else does", async () => {
+  let n = 0;
+  const by = (amr) => ({ ...tokenAnswer("user-1", "ana@example.com", ++n), access_token: jwt({ session_id: `s${n}`, amr }) });
+  let otp = [{ method: "otp", timestamp: 1 }];
+  const { acc, server, clock } = account({
+    "POST /auth/v1/token?grant_type=password": (c) => (c.body.password === "old-password" ? by([{ method: "password", timestamp: 1 }]) : new Response('{"error_code":"invalid_credentials"}', { status: 400 })),
+    "POST /auth/v1/verify": () => by(otp),
+    "POST /auth/v1/logout": () => undefined,
+    "PUT /auth/v1/user": () => ({}),
+  });
+  const puts = () => server.calls.filter((c) => c.method === "PUT").length;
+  // Signed in by password, however recently: the current one is typed all the same.
+  await acc.signIn("ana@example.com", "old-password");
+  assert.ok(!acc.needsReauth() && !acc.confirmedByCode());
+  await rejects(acc.changePassword("", "a brand new one"), "invalid_credentials");
+  assert.equal(puts(), 0);
+  await acc.reauthWithCode("12345678");
+  assert.ok(acc.confirmedByCode());
+  await rejects(acc.changePassword("", "short"), "weak_password");
+  await acc.changePassword("", "a brand new one");
+  assert.deepEqual([puts(), server.calls.at(-1).body], [1, { password: "a brand new one" }]);
+  // Five minutes later the code is as old as any confirmation.
+  clock.now += REAUTH_AFTER_SECS + 1;
+  assert.ok(!acc.confirmedByCode());
+  await rejects(acc.changePassword("", "yet another one"), "invalid_credentials");
+  // A token that doesn't say how, or says it in another way, is no code.
+  for (otp of [undefined, "otp", ["otp"], [null], [{ method: "password" }]]) {
+    await acc.signInWithCode("ana@example.com", "12345678");
+    assert.ok(!acc.confirmedByCode(), JSON.stringify(otp));
+  }
+  await acc.signOut();
+  assert.ok(!acc.confirmedByCode());
+  assert.equal(puts(), 1);
 });
 
 test("deleting the account takes the email typed back, then forgets the session", async () => {
@@ -825,7 +926,7 @@ test("the app host's build: strict CSP naming only the sync server, kept out of 
     );
     assert.doesNotMatch(csp, /unsafe|cloudflareinsights/, "no inline code, no analytics beacon");
     assert.match(headers, /X-Robots-Tag: noindex/);
-    assert.equal(readFileSync(join(out, "robots.txt"), "utf8"), "User-agent: *\nDisallow: /\n");
+    assert.equal(readFileSync(join(out, "robots.txt"), "utf8"), "User-agent: *\nAllow: /\n", "a page it may not ask for is one whose noindex it never reads");
     const html = readFileSync(join(out, "account.html"), "utf8");
     assert.match(html, /<meta name="tutio-sync-url" content="https:\/\/abc123\.supabase\.co">/);
     assert.match(html, /<meta name="tutio-sync-key" content="fake-public-key-for-tests">/);
