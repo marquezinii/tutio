@@ -38,10 +38,22 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 
 [target.'cfg(windows)'.dependencies]
 # Whether the connection is metered (a phone's hotspot): background downloads wait for another.
-# And how much room the disk has for the package and the installer's copy of it.
-windows = { version = "0.101", features = ["Networking_Connectivity", "Win32_Storage_FileSystem"] }
+# How much room the disk has for the package and the installer's copy of it. And the media keys
+# and Windows' media panel (Media, Storage_Streams for the poster, Win32_System_WinRT).
+windows = { version = "0.101", features = [
+    "Media",
+    "Networking_Connectivity",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_WinRT",
+] }
 
 [dev-dependencies]
 wiremock = "0.6.5"
 # The download's tests run a file server of their own, and the pace's a clock they move.
 tokio = { version = "1.54.1", features = ["io-util", "net", "test-util"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# What plays on this computer as other programs see it, and a window to play it in (media.rs).
+windows = { version = "0.101", features = ["Media_Control", "Win32_UI_WindowsAndMessaging"] }

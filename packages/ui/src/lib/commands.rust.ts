@@ -42,6 +42,7 @@ export type ManifestCatalogOut = { type: string; id: string; name: string | null
 export type ManifestOut = { id: string; version: string; name: string; description: string | null; logo: string | null; background: string | null; types: string[]; resources: ManifestResourceOut[]; catalogs: ManifestCatalogOut[]; idPrefixes: string[] | null; behaviorHints: ManifestBehaviorHintsOut };
 export type ManifestResourceOut = string | { name: string; types: string[] | null; idPrefixes: string[] | null };
 export type MatchOut = { meta: MetaPreviewOut; reason: ReasonOut; shares: string[] };
+export type MediaPanelIn = { title: string; show?: string | null; poster?: string | null; next: boolean; paused: boolean };
 export type MergeCountsOut = { library: number; progress: number; watched: number; lists: number; listsLeftOut: number };
 export type MergedPersonOut = { name: string } & MergeCountsOut;
 export type MetaOut = { runtime: string | null; cast: string[]; director: string[]; videos: VideoOut[]; trailerStreams: StreamOut[]; country?: string; released?: string } & MetaPreviewOut;
@@ -136,6 +137,7 @@ export type RustCommands = {
   lists_with: { args: { metaId: string }; ret: string[] };
   localize: { args: { items: TitleRefIn[]; locale: string }; ret: (LocalizedOut | null)[] };
   localize_available: { args: void; ret: boolean };
+  media_controls: { args: { now?: MediaPanelIn | null }; ret: void };
   meta: { args: { kind: string; id: string }; ret: MetaOut };
   open_link: { args: { url: string }; ret: void };
   person: { args: { name: string; personId?: number | null; title: TitleRefIn; locale: string }; ret: PersonOut | null };

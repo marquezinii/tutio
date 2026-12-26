@@ -80,6 +80,20 @@ internal object MediaRules {
   /** Whether a play asked for starts the film: it has to be on screen (full or in the small
    * window), and there has to be one: the window's button outlives a film that ended there. */
   fun plays(asked: Boolean, onScreen: Boolean, videoOpen: Boolean) = asked && onScreen && videoOpen
+
+  /** Whether a headset's buttons and the media keys are the film's. Not once it is behind another
+   * app: nothing would play there, and they are the music app's again. */
+  fun hasSession(onScreen: Boolean, videoOpen: Boolean) = onScreen && videoOpen
+
+  /** Whether a play or pause pressed outside the page counts. A film paused before its picture
+   * [started] never shows one, and its source takes the blame: the page's button waits too. And
+   * while the page is [opening] the next episode, the film still here is the last one, paused:
+   * play would bring it back under the search. */
+  fun buttonActs(play: Boolean, started: Boolean, opening: Boolean) = !opening && (play || started)
+
+  /** The screen stays on while a film plays (or loads to play) and while the page is still
+   * [opening] one, with nothing on screen yet or the last episode paused; not on a paused film. */
+  fun screenStaysOn(filmShown: Boolean, playing: Boolean, opening: Boolean) = opening || (filmShown && playing)
 }
 
 /**
@@ -126,6 +140,13 @@ internal object SideRules {
   fun slot(name: String?): Int? = name?.substringAfterLast("$SCHEME:", "")?.toIntOrNull()
 }
 
+/** The small window's buttons, each a broadcast to this app only. */
+internal enum class PipAction(val broadcast: String) {
+  BACK("app.tutio.android.PIP_BACK"),
+  TOGGLE("app.tutio.android.PIP_TOGGLE"),
+  FORWARD("app.tutio.android.PIP_FORWARD"),
+}
+
 /** Picture-in-picture (the film in a small window over other apps): plain numbers, no Android. */
 internal object PipRules {
   /** Phones have it from Android 8 (API 26); Android 7 kept it for TVs. */
@@ -153,6 +174,11 @@ internal object PipRules {
    * not at every stop: the film also stops between two sources, and goes on in the window. */
   fun closesWindow(inPip: Boolean, playerOpen: Boolean) = inPip && !playerOpen
 
+  /** The window's buttons, in order; [max] is how many this phone shows. Back and forward come
+   * together or not at all, and a live stream has nowhere to go. */
+  fun actions(live: Boolean, max: Int): List<PipAction> =
+    if (live || max < PipAction.entries.size) listOf(PipAction.TOGGLE) else PipAction.entries
+
   /** The window's shape for a [width]×[height] picture with pixels [pixelRatio] wide, as a
    * fraction in thousandths, within Android's limits; null while the size is unknown. */
   fun aspect(width: Int, height: Int, pixelRatio: Float): Pair<Int, Int>? {
@@ -160,6 +186,18 @@ internal object PipRules {
     val pixels = if (pixelRatio > 0f && pixelRatio.isFinite()) pixelRatio.toDouble() else 1.0
     val ratio = (width * pixels / height).coerceIn(1 / MAX_RATIO, MAX_RATIO)
     return Pair(Math.round(ratio * 1000).toInt(), 1000)
+  }
+}
+
+/** Whether the phone's WebView (which draws the whole interface) is why nothing shows. */
+internal object WebViewRules {
+  /** The oldest Chrome the page is built for: Vite's default target. */
+  const val MIN_MAJOR = 111
+
+  /** Only when the page never started: one that works needs no advice, whatever its [version]. */
+  fun tooOld(version: String?, pageStarted: Boolean): Boolean {
+    val major = version?.substringBefore('.')?.toIntOrNull() ?: return false
+    return !pageStarted && major < MIN_MAJOR
   }
 }
 

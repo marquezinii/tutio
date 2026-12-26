@@ -51,6 +51,23 @@ fn sub_style(name: &str, value: &str) -> Option<Call> {
     call("subStyle", json!({ key: v }))
 }
 
+/// The small window's buttons, named in the app's language, and how far back and forward go.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PipLabels {
+    play: String,
+    pause: String,
+    back: String,
+    forward: String,
+    step: u16,
+}
+
+/// What headsets, cars and watches are told is on: the film, or the episode and its series.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct NowPlaying {
+    title: String,
+    show: Option<String>,
+}
+
 /// Translates `set_property(name, value)`. `None`: nothing to do on Android (mpv-only knobs
 /// such as `hwdec` or audio filters).
 pub fn set(name: &str, value: &str) -> Option<Call> {
@@ -66,13 +83,18 @@ pub fn set(name: &str, value: &str) -> Option<Call> {
         // follows the swipe gesture (-1 = system setting).
         "fullscreen" => call("fullscreen", json!({ "on": yes(value) })),
         "brightness" => call("brightness", json!({ "value": finite(value)? })),
-        // Picture-in-picture: into the small window now (the player's button), and the names
-        // of its play/pause button in the app's language ("Play\nPause").
+        // The screen stays on while the page finds and opens a source, when nothing plays yet.
+        "keep-awake" => call("keepAwake", json!({ "on": yes(value) })),
+        // Picture-in-picture: into the small window now (the player's button), and its buttons.
         "pip" if yes(value) => call("pip", json!({})),
         "pip-labels" => {
-            let (play, pause) = value.split_once('\n')?;
-            call("pipLabels", json!({ "play": play, "pause": pause }))
+            let labels: PipLabels = serde_json::from_str(value).ok()?;
+            (labels.step > 0).then(|| call("pipLabels", json!(labels)))?
         }
+        "now-playing" => call(
+            "nowPlaying",
+            json!(serde_json::from_str::<NowPlaying>(value).ok()?),
+        ),
         // Subtitles later (positive) or earlier, in seconds: the plugin shifts its text
         // renderer. Before the `sub-` style arm below, which would swallow it. `audio-delay`
         // has no equivalent (Media3 keeps time by the audio) and falls through to `None`: the
@@ -187,14 +209,63 @@ mod tests {
     fn picture_in_picture_from_the_button_with_its_labels() {
         assert_eq!(set("pip", "yes"), call("pip", json!({})));
         assert_eq!(set("pip", "no"), None);
+        let labels = r#"{"play":"Reproduzir","pause":"Pausar","back":"Voltar 10 segundos","forward":"Avançar 10 segundos","step":10}"#;
         assert_eq!(
-            set("pip-labels", "Reproduzir\nPausar"),
+            set("pip-labels", labels),
             call(
                 "pipLabels",
-                json!({ "play": "Reproduzir", "pause": "Pausar" })
+                json!({
+                    "play": "Reproduzir",
+                    "pause": "Pausar",
+                    "back": "Voltar 10 segundos",
+                    "forward": "Avançar 10 segundos",
+                    "step": 10,
+                })
             )
         );
-        assert_eq!(set("pip-labels", "one label"), None);
+        for refused in [
+            "one label",
+            r#"{"play":"Play","pause":"Pause"}"#,
+            &labels.replace("10}", "0}"),
+            &labels.replace("10}", "-10}"),
+        ] {
+            assert_eq!(set("pip-labels", refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn what_is_playing_reaches_the_plugin_as_two_texts() {
+        assert_eq!(
+            set(
+                "now-playing",
+                r#"{"title":"S1 E2 · Piloto","show":"A série"}"#
+            ),
+            call(
+                "nowPlaying",
+                json!({ "title": "S1 E2 · Piloto", "show": "A série" })
+            )
+        );
+        // A film has no series, and nothing else of the page's goes along.
+        assert_eq!(
+            set(
+                "now-playing",
+                r#"{"title":"Um filme","poster":"https://x/p.jpg"}"#
+            ),
+            call("nowPlaying", json!({ "title": "Um filme", "show": null }))
+        );
+        assert_eq!(set("now-playing", "Um filme"), None);
+    }
+
+    #[test]
+    fn the_screen_is_held_and_let_go() {
+        assert_eq!(
+            set("keep-awake", "yes"),
+            call("keepAwake", json!({ "on": true }))
+        );
+        assert_eq!(
+            set("keep-awake", "no"),
+            call("keepAwake", json!({ "on": false }))
+        );
     }
 
     #[test]
