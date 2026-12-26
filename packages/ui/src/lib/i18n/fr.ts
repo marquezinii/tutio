@@ -985,7 +985,7 @@ export default {
   "account.manageLink": "Gérer sur tutio.online",
   // Kids profile (R-PROF-10): set on the account's page; the app filters and limits.
   "kids.badge": "Enfants",
-  "kids.note": "Ceci est un profil enfant : il ne montre que les titres classés pour les enfants et ne peut modifier ni les modules, ni les profils, ni le compte.",
+  "kids.note": "Ceci est un profil enfant : il ne montre que les titres classés pour les enfants et ne peut modifier ni les extensions, ni les profils, ni le compte.",
   "kids.exitTitle": "Demande à un adulte de saisir le code PIN",
   "kids.blockedTitle": "Rien à afficher sur ce profil enfant",
   "kids.blocked.no_tmdb": "Cette version de Tutio ne peut pas vérifier les classifications par âge : un profil enfant n'affiche donc aucun titre.",
