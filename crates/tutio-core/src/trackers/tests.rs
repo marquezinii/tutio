@@ -1077,6 +1077,14 @@ fn an_import_does_not_finish_what_was_left_near_the_end_here() {
         .map(|p| p.video_id)
         .collect();
     assert_eq!(still, ["tt1"]);
+
+    // Taken out of the history (R-LIB-10), that stop is all the service has: it doesn't put the
+    // title back.
+    let uid = s.profiles().unwrap()[0].uid.clone();
+    s.forget_title(P, &uid, "tt1").unwrap();
+    assert_eq!(apply_remote(&s, P, &remote).unwrap().watched, 0);
+    let history = s.watch_history(P).unwrap();
+    assert!(history.iter().all(|t| t.meta_id != "tt1"), "{history:?}");
 }
 
 /// A stop that counts as watched is kept before it is sent: closing the app halfway through

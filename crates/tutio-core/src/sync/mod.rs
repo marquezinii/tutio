@@ -196,14 +196,41 @@ impl Store {
         if first_sync {
             self.count_restored_once()?;
         }
+        let again = self.came_back(rows)?;
         for (table, c) in TABLES.iter().zip(cursors) {
-            if let Some(c) = c {
+            // Not the profiles' (a sync from there is the first one) nor the add-ons', which are
+            // nobody's in particular.
+            if again && !matches!(*table, "profiles" | "addons") {
+                self.set_setting(&cursor_key(user_id, table), EPOCH)?;
+            } else if let Some(c) = c {
                 self.set_setting(&cursor_key(user_id, table), c)?;
             }
         }
         self.set_setting(&keys::joined(user_id), "1")?;
         tx.commit()?;
         Ok(pulled)
+    }
+
+    /// Whether this pull brought back a profile or a list deleted here: changed after that on
+    /// another device, whose change wins. What it holds in the account is behind the cursors.
+    /// Once each: the next [`Self::outbox`] forgets the deletion.
+    fn came_back(&self, pulled: &Outbox) -> Result<bool> {
+        for r in pulled.profiles.iter().filter(|r| !r.deleted) {
+            let stone = self.stone_at(0, "profile", &r.uid)?;
+            if stone.is_some_and(|at| at < r.updated_at) {
+                return Ok(true);
+            }
+        }
+        for r in pulled.lists.iter().filter(|r| !r.deleted) {
+            let Some(profile) = self.id_of(&r.profile_uid)? else {
+                continue;
+            };
+            let stone = self.stone_at(profile, "list", &r.uid)?;
+            if stone.is_some_and(|at| at < r.updated_at) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// After a pull: what another device erased from the viewing log goes here too, and a row
@@ -525,6 +552,56 @@ pub async fn sync_once(
 mod tests {
     use super::*;
     use crate::store::{Progress, SEEDED_PROFILE};
+
+    /// Deleted here, and changed after that on a device that hadn't heard: the change wins
+    /// (R-SYNC-3). What the profile or the list holds is in the account, behind the cursors: it
+    /// is read again, or both would be back empty on this device alone.
+    #[test]
+    fn what_was_deleted_here_and_comes_back_brings_what_it_holds() {
+        let s = Store::open_in_memory().unwrap();
+        let read = "2026-12-20T10:00:00+00:00";
+        let pull = |rows: &Outbox| {
+            let cursors = std::array::from_fn(|_| Some(read.to_owned()));
+            s.apply_pull("u", rows, &cursors, false).unwrap();
+            let sent = s.outbox().unwrap();
+            s.mark_pushed(&sent).unwrap();
+            TABLES.map(|t| s.setting(&cursor_key("u", t)).unwrap().unwrap() == read)
+        };
+        let bia = s.create_profile("Bia", "#000", None).unwrap();
+        let list = s.create_list(SEEDED_PROFILE, "Later").unwrap();
+        let there = s.outbox().unwrap();
+        let mut profile = Outbox {
+            profiles: vec![
+                there
+                    .profiles
+                    .into_iter()
+                    .find(|p| p.uid == bia.uid)
+                    .unwrap(),
+            ],
+            ..Default::default()
+        };
+        let mut lists = Outbox {
+            lists: there.lists,
+            ..Default::default()
+        };
+        assert_eq!(pull(&profile), [true; 8]);
+        s.delete_profile(bia.id).unwrap();
+        s.delete_list(SEEDED_PROFILE, &list.uid).unwrap();
+        // Copies from before the deletions change nothing.
+        assert_eq!(pull(&profile), [true; 8]);
+        assert_eq!(pull(&lists), [true; 8]);
+
+        // The add-ons are the account's, and the profiles were just read.
+        let again = [true, true, false, false, false, false, false, false];
+        lists.lists[0].updated_at = now() + 60;
+        assert_eq!(pull(&lists), again);
+        assert_eq!(s.lists(SEEDED_PROFILE).unwrap().len(), 1);
+        assert_eq!(pull(&lists), [true; 8], "once");
+        profile.profiles[0].updated_at = now() + 60;
+        assert_eq!(pull(&profile), again);
+        assert_eq!(s.profiles().unwrap().len(), 2);
+        assert_eq!(pull(&profile), [true; 8], "once");
+    }
 
     /// Trakt and SIMKL never forget: the mark a person took off here comes back with an import
     /// unless its deletion is still known, however old (R-TRK-4). So does a stock add-on, with

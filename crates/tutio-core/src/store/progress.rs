@@ -148,7 +148,11 @@ impl Store {
     pub fn forget_title(&self, profile: i64, uid: &str, meta_id: &str) -> Result<()> {
         self.check_viewer(profile, uid)?;
         self.atomically(|| {
-            self.remove_from_continue_watching_inner(profile, meta_id)?;
+            // One stopped near its end has no mark here and does in the connected services
+            // (R-TRK-4): without this the next import would put the title back.
+            for id in self.remove_from_continue_watching_inner(profile, meta_id)? {
+                self.tombstone(profile, "watched", &id)?;
+            }
             for id in self.seen_marks_for(profile, meta_id)? {
                 self.unmark_seen(profile, &id)?;
             }
@@ -207,9 +211,15 @@ impl Store {
     /// Drop a title from "continue watching" without touching its seen marks.
     pub fn remove_from_continue_watching(&self, profile: i64, meta_id: &str) -> Result<()> {
         self.atomically(|| self.remove_from_continue_watching_inner(profile, meta_id))
+            .map(|_| ())
     }
 
-    fn remove_from_continue_watching_inner(&self, profile: i64, meta_id: &str) -> Result<()> {
+    /// Answers the videos it forgot.
+    fn remove_from_continue_watching_inner(
+        &self,
+        profile: i64,
+        meta_id: &str,
+    ) -> Result<Vec<String>> {
         let videos: Vec<String> = {
             let mut stmt = self
                 .conn
@@ -217,14 +227,14 @@ impl Store {
             stmt.query_map(params![profile, meta_id], |r| r.get(0))?
                 .collect::<Result<_, _>>()?
         };
-        for v in videos {
-            self.tombstone(profile, "progress", &v)?;
+        for v in &videos {
+            self.tombstone(profile, "progress", v)?;
         }
         self.conn.execute(
             "DELETE FROM progress WHERE profile_id = ?1 AND meta_id = ?2",
             params![profile, meta_id],
         )?;
-        Ok(())
+        Ok(videos)
     }
 
     pub(super) fn all_progress(&self, profile: i64) -> Result<Vec<Progress>> {
