@@ -110,6 +110,10 @@ pub const COMMANDS: &[&str] = &[
     "progress_get",
     "progress_save",
     "progress_remove",
+    "viewing_add",
+    "viewing_status",
+    "viewing_set",
+    "viewing_erase",
     "library_list",
     "library_add",
     "library_remove",
@@ -390,9 +394,18 @@ impl Web {
             "progress_get" => ok(self.progress_get(&arg::<String>(a, "videoId")?)?),
             "progress_save" => {
                 let profile: Option<String> = arg(a, "profile")?;
-                ok(self.progress_save(arg(a, "progress")?, profile.as_deref())?)
+                let played = arg(a, "played")?;
+                ok(self.progress_save(arg(a, "progress")?, profile.as_deref(), played)?)
             }
             "progress_remove" => ok(self.progress_remove(&arg::<String>(a, "metaId")?)?),
+            "viewing_add" => {
+                let profile: Option<String> = arg(a, "profile")?;
+                let title = arg(a, "title")?;
+                ok(self.viewing_add(&title, arg(a, "played")?, profile.as_deref())?)
+            }
+            "viewing_status" => ok(self.viewing_status()?),
+            "viewing_set" => ok(self.viewing_set(arg(a, "on")?)?),
+            "viewing_erase" => ok(self.viewing_erase()?),
             "library_list" => ok(self.library_list().await?),
             "library_add" => ok(self.library_add(a)?),
             "library_remove" => ok(self.library_remove(&arg::<String>(a, "metaId")?)?),

@@ -1,7 +1,8 @@
 //! The types that travel between this device and the sync backend: the backend's address,
 //! the signed-in session, and one row type per synced table.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::now;
 pub use crate::keys::ACCOUNT_PREFIX;
@@ -175,12 +176,27 @@ pub struct AddonRow {
     pub deleted: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct SettingRow {
     pub key: String,
     pub value: String,
     #[serde(deserialize_with = "date")]
     pub updated_at: i64,
+}
+
+/// A setting is never deleted, only a part of the viewing log nobody needs any more: its empty
+/// row would take one of the account's few places for good. Every row says so either way (the
+/// server takes a batch only when its rows have the same fields).
+impl Serialize for SettingRow {
+    fn serialize<S: Serializer>(&self, to: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut row = to.serialize_struct("SettingRow", 4)?;
+        row.serialize_field("key", &self.key)?;
+        row.serialize_field("value", &self.value)?;
+        row.serialize_field("updated_at", &self.updated_at)?;
+        let deleted = self.value.is_empty() && crate::keys::is_viewing(&self.key);
+        row.serialize_field("deleted", &deleted)?;
+        row.end()
+    }
 }
 
 /// One list of rows per synced table: everything waiting to be pushed, or what one pull
@@ -362,8 +378,15 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&setting).unwrap(),
-            json!({"key":"account.owner","value":"u","updated_at":1})
+            json!({"key":"account.owner","value":"u","updated_at":1,"deleted":false})
         );
+        // An empty part of the viewing log gives its place back (R-LIB-14).
+        let unused = SettingRow {
+            key: crate::keys::viewing_row("0a1b2c3d", 2027, 1),
+            value: String::new(),
+            updated_at: 1,
+        };
+        assert_eq!(serde_json::to_value(&unused).unwrap()["deleted"], true);
         assert!(
             crate::keys::MAIN_PROFILE.starts_with(ACCOUNT_PREFIX),
             "the owner is an account setting"

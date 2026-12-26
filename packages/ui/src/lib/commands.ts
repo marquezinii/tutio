@@ -44,6 +44,22 @@ import type {
 /** What the player is doing when it saves a position, for Trakt and SIMKL. */
 export type Playback = "playing" | "paused" | "stopped";
 
+/** What was watched since the last save, for the viewing log (crates/tutio-core/src/viewing.rs). */
+export interface Played {
+  /** Seconds the person spent: without pauses or stalls, and half the film's at 2x. */
+  secs: number;
+  /** Minutes this device's clock is ahead of UTC, for the person's own day. */
+  utcOffset: number;
+}
+
+/** The viewing log of the profile in use, as Settings shows it. */
+export interface ViewingStatus {
+  on: boolean;
+  empty: boolean;
+  /** This device is in an account, which keeps a copy. */
+  account: boolean;
+}
+
 export type TrackerService = "trakt" | "simkl";
 
 /** A connected service as Settings shows it (crates/tutio-shell/src/commands/trackers.rs). */
@@ -213,8 +229,12 @@ export type Commands = {
   progress_get: Cmd<{ videoId: string }, Progress | null>;
   /** `unmoved`: the film is where it was last saved. The row stays as it is; the connected services
    * hear what that changes for them (the apps only: a browser has none, and doesn't ask). */
-  progress_save: Cmd<{ progress: Progress; playback?: Playback | null; profile?: string | null; unmoved?: boolean | null }, void>;
+  progress_save: Cmd<{ progress: Progress; playback?: Playback | null; profile?: string | null; played?: Played | null; unmoved?: boolean | null }, void>;
   progress_remove: Cmd<{ metaId: string }, void>;
+  viewing_add: Cmd<{ title: { metaId: string; metaType: string; name: string }; played: Played; profile?: string | null }, void>;
+  viewing_status: Cmd<None, ViewingStatus>;
+  viewing_set: Cmd<{ on: boolean }, void>;
+  viewing_erase: Cmd<None, void>;
   library_list: Cmd<None, LibraryItem[]>;
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
   library_remove: Cmd<{ metaId: string }, void>;
@@ -343,6 +363,10 @@ const names: { [K in CommandName]: true } = {
   progress_get: true,
   progress_save: true,
   progress_remove: true,
+  viewing_add: true,
+  viewing_status: true,
+  viewing_set: true,
+  viewing_erase: true,
   library_list: true,
   library_add: true,
   library_remove: true,

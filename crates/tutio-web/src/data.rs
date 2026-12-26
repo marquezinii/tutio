@@ -6,8 +6,9 @@ use std::rc::Rc;
 use serde::Serialize;
 use serde_json::Value;
 use tutio_core::import::{self, ImportReport};
-use tutio_core::store::{CustomList, LibraryItem, Profile, Progress, SeenMark};
+use tutio_core::store::{CustomList, LibraryItem, Profile, Progress, SeenMark, ViewingStatus};
 use tutio_core::tmdb_service::TitleRef;
+use tutio_core::viewing::{Played, ViewedTitle};
 use tutio_core::{Addon, keys};
 
 use crate::{Web, arg, err};
@@ -287,11 +288,13 @@ impl Web {
     /// The position, dated here: a date from the page would lose to the copy it came from, or
     /// win over newer ones from other devices. `profile` is the uid of the profile the video was
     /// opened in: the position is that profile's even when another one is in use by now, and
-    /// nobody's when it is gone (`Store::viewer`).
+    /// nobody's when it is gone (`Store::viewer`). `played` is the time watched since the last
+    /// save, for the viewing log (R-LIB-14).
     pub(crate) fn progress_save(
         &self,
         progress: Progress,
         profile: Option<&str>,
+        played: Option<Played>,
     ) -> Result<(), String> {
         let progress = Progress {
             updated_at: 0,
@@ -300,9 +303,51 @@ impl Web {
         let active = self.profile();
         let st = self.store.lock().unwrap();
         match st.viewer(profile, active).map_err(err)? {
-            Some(p) => st.save_progress(p, &progress).map_err(err),
+            Some(p) => st.save_playback(p, &progress, played.as_ref()).map_err(err),
             None => Ok(()),
         }
+    }
+
+    /// Time watched where there is no position to save: a live channel, a video of unknown
+    /// length (R-LIB-14). `profile` as in [`Self::progress_save`].
+    pub(crate) fn viewing_add(
+        &self,
+        title: &ViewedTitle,
+        played: Played,
+        profile: Option<&str>,
+    ) -> Result<(), String> {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        match st.viewer(profile, active).map_err(err)? {
+            Some(p) => st.log_viewing(p, title, &played, false).map_err(err),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the time the active profile watches is recorded, and whether there is any.
+    pub(crate) fn viewing_status(&self) -> Result<ViewingStatus, String> {
+        self.store
+            .lock()
+            .unwrap()
+            .viewing_status(self.profile())
+            .map_err(err)
+    }
+
+    pub(crate) fn viewing_set(&self, on: bool) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .set_viewing(self.profile(), on)
+            .map_err(err)
+    }
+
+    /// Erase all the time recorded for the active profile, on every device of its account.
+    pub(crate) fn viewing_erase(&self) -> Result<(), String> {
+        self.store
+            .lock()
+            .unwrap()
+            .forget_viewing(self.profile(), None)
+            .map_err(err)
     }
 
     pub(crate) fn progress_remove(&self, meta_id: &str) -> Result<(), String> {

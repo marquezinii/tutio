@@ -61,6 +61,7 @@ impl Store {
             };
             self.merge_taste_mark(profile, &mark)?;
         }
+        self.restore_viewing(profile, &data.viewing)?;
         // Lists join one of the same name, else a new one (while the profile has room).
         for list in &data.lists {
             let Ok(name) = crate::store::list_name(&list.name) else {
@@ -126,6 +127,7 @@ impl Store {
                     .collect::<Result<_>>()?,
                 taste: self.taste_marks(p.id)?,
                 prefs: self.profile_prefs(p.id)?,
+                viewing: self.export_viewing(p.id)?,
             });
         }
         let mut settings = BTreeMap::new();

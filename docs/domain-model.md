@@ -44,6 +44,7 @@ worked out from the seen marks and the title pages the device keeps (`core/seen.
 | List entry | (profile, list uid, title id) | Its deletion marker's key is `<list uid>\|<title id>` (`item_key`) |
 | Progress | (profile, video id) | The title id rides along to group by title |
 | Seen mark | (profile, video id), where a movie's or a whole series' video id is the title id | |
+| Day of a title in the viewing log | (profile, the person's local day, title id) on this device; in the account, the row of the device that wrote it: `account.viewing.<device>.<year>.<part>` | The device's name there is random (`keys::SYNC_DEVICE`), made on joining an account and forgotten on leaving it. A row holds every profile of the household, by `uid` |
 | Account setting | Its key (`account.*`) | |
 | Connected service | (profile, service: `trakt` or `simkl`), this device only (C-1) | Its seen marks waiting to be sent are keyed (profile, service, video id). A video goes out or comes in only with an IMDb or TMDB id (`trackers::Target`, C-5) |
 | Opinion of a title (Discover) | (profile, title id), this device only | The newest one counts; a title has one opinion at a time. Backups match profiles by name, like everything else in them |
@@ -70,6 +71,9 @@ client could break. `core` = `crates/tutio-core/src`.
 | A person's preferences are read from the person alone and leave with the profile; a field this version doesn't know is kept | R-SET-6 | `core/store/prefs.rs` `PROFILE_FIELDS`, `player_prefs`, `save_profile_prefs` | The account's page keeps the same list (`account-page.test.mjs`); the server's `tutio_profile_cascade` deletes the row |
 | Who may change add-ons, edit or delete a profile, manage the account | R-ADD-4, R-PROF-6 | `household.rs` (`may_change_addons`, `may_edit_profile`, `check_profile_delete`, `may_manage_account`) | The interface offers only what these allow |
 | A video is finished from 92 % | R-LIB-3 | `core/store/model.rs` `FINISHED_AT` | `packages/ui/src/lib/episodes.ts` `FINISHED`; `model.test.mjs` |
+| Only time really played enters the viewing log: at most what the clock allows since that profile's last save here, at most 30 minutes a save, on the person's local day | R-LIB-14 | `core/viewing.rs` `Played` (`believable`, `spread`); `core/store/viewing.rs` `log_viewing`, `save_playback` | What the player counts (`ui/lib/player/played.ts`: no pause, no stall, no jump) |
+| A device writes only its own rows of the viewing log; erasing (all, or one title) reaches every device, also what it hasn't sent; a profile and an account take theirs along | R-LIB-14 | `core/store/viewing.rs` `pack_viewing`, `forget_viewing` (a deletion among the seen marks, of `viewing\|<title id>` or `viewing\|*`), `settle_viewing`, `erase_viewing`, `hand_over_viewing`, `count_restored_once` (a backup put back before joining); `core/store/household.rs` `page_setting_refusal` | The account's page does the same (`site/app/src/account.mjs` `forgetViewing`; `account-page.test.mjs` reads the core's own sample row) |
+| The viewing log keeps the current year and the one before, in at most 60 rows an account | R-LIB-14 | `core/store/viewing.rs` `prune_viewing`, `first_day_kept`; `core/viewing.rs` `MAX_ROWS`, `MAX_ROW_CHARS` | The server's caps (100 settings, 8,000 characters each) |
 | The newest row wins, as a whole | R-SYNC-3 | `core/sync/apply.rs`; `core/store/mod.rs` `stamp` | The server's triggers |
 | Sources never leave the device | R-PLAY-6 | `core/sync/outbox.rs` and `sync/wire.rs` (no source column on the wire); `core/store/progress.rs` `all_progress` (backups write it empty) | — |
 | A backup carries no sign-in, no local profile ids, no main profile | R-SET-3 | `core/keys.rs` `travels_in_backup` (export and restore) | — |
@@ -103,6 +107,7 @@ the concept doesn't exist in that layer.
 | List entry | `LibraryItem` (as a list's title), `ListItemRow` | `list_items` (`list_uid`, `meta_id`), tombstone kind `list_item` | `list_items` | `profiles[].lists[].items` |
 | Progress | `Progress` | `progress` (`video_id`) | `progress` | `profiles[].progress` |
 | Seen mark | `SeenMark`, `mark_seen`, `seen_marks_for` | `watched` (`item_id`, `marked_at`) | `watched` | `profiles[].watched` (`itemId`, `markedAt`) |
+| Viewing log ("Time watched") | `viewing::{Played, Viewing, ViewingTotals}`, `log_viewing`, `viewing_totals`; its switch is the field `viewing` of the profile's preferences | `viewing` (`day`, `b0`…`b7`, `finished`), `viewing_titles`; erased: tombstone kind `watched`, `viewing\|…` | `settings` row `account.viewing.<device>.<year>.<part>` (JSON, `viewing::pack`) | `profiles[].viewing` (`titles`, `days`) |
 | Source (last played) | `Progress.stream` | `progress.stream` | — (never) | `stream`, always empty |
 | Source history | `autopick::History`, `SourceStat`, `record_source_attempt`, `record_addon_attempt` | `source_stats` (per add-on and kind), `link_stats` (per source) | — (never) | — |
 | Deletion marker | `Store::tombstone` | `tombstones` (`kind`: `profile`, `addon`, `library`, `progress`, `watched`) | the row itself with `deleted = true` | — |
@@ -166,6 +171,31 @@ These exist only to move data between devices; people never see them.
   `/auth/v1/verify` with `type: "email"`), sent with the `magic_link` template. It is a way into
   an existing **Account**, never a new identity: the device that uses it gets an ordinary session
   and joins like one signed in with the password (R-SYNC-12).
+
+## The viewing log, and what it is for
+
+How long each profile watched each title, day by day (R-LIB-14). It exists for the
+**retrospective of 2027, planned for December 2027**: nothing can tell a year that wasn't
+recorded. There is no screen, command or text about it, on purpose, and nothing in the interface
+may announce one before then (the maintainer's decision, 2026-12-24: no retrospective of 2026, no
+monthly version).
+
+- **Recorded from** the first version after 2026-12-25, on each device from the day it updates.
+  Before that there is nothing, and nothing is guessed from old progress. A retrospective of 2027
+  counts from 2027-01-01, whatever December 2026 left there.
+- **What a day of a title has**: seconds played in each of eight blocks of three hours, how many
+  times a video of it reached the end (R-LIB-3; watching again counts), and, once per title, its
+  name, kind, year, genres, main people and language, as far as this device already knew them.
+  Not which episode, nor the hour. Live channels count as time only.
+- **How it is fed**: by the position saves the players already make (`progress_save` with
+  `played`); a live channel, which has no position, sends only the time (`viewing_add`).
+- **Reading it**: `Store::viewing_totals(profile, from, to)`: time, titles, films and episodes
+  finished, top titles, the longest day and the blocks of the day, over all the person's devices.
+- **Known limits**: an app from before it carries the account's rows without reading them and
+  records nothing. Two devices playing at once both count. A household past the 60 rows (several
+  heavy viewers over two years, or somebody who signs in and out of the browser dozens of times:
+  each time is a new device) keeps what doesn't fit only on the device that recorded it. A title's
+  day restored from a backup and then watched some more here no longer counts as restored.
 
 ## Known gaps
 

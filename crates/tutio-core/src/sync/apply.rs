@@ -623,7 +623,7 @@ impl Store {
                     )?
                     .execute(params![r.key, r.value, uid])?;
             }
-            n += self
+            let changed = self
                 .conn
                 .prepare_cached(
                     "INSERT INTO settings (key, value, updated_at, dirty) VALUES (?1, ?2, ?3, 0)
@@ -635,6 +635,10 @@ impl Store {
                             AND settings.value IS NOT excluded.value)",
                 )?
                 .execute(params![r.key, r.value, r.updated_at, CARRIED_OVER])?;
+            // No screen shows the viewing log: nothing to draw again for it.
+            if !crate::keys::is_viewing(&r.key) {
+                n += changed;
+            }
         }
         Ok(n)
     }
