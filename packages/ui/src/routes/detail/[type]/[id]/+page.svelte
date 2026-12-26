@@ -35,6 +35,7 @@
   import { nothingPlays } from "#lib/sources.ts";
   import { type SourceGroup, keptSources, openTitleView, sourcesAsked } from "#lib/titleView.ts";
   import CatalogRow from "#lib/components/CatalogRow.svelte";
+  import EpisodeStill from "#lib/components/EpisodeStill.svelte";
   import SagaRow from "#lib/components/SagaRow.svelte";
   import Face from "#lib/components/Face.svelte";
   import Icon from "#lib/components/Icon.svelte";
@@ -1015,8 +1016,7 @@
                 </button>
                 <button class="ep" class:active={selected?.id === v.id} onclick={() => onEpisode(v)} aria-pressed={selected?.id === v.id}>
                   <div class="thumb">
-                    <!-- An add-on may name a picture it doesn't have: the plain box, not a broken image. -->
-                    {#if v.thumbnail}<img src={v.thumbnail} alt="" loading="lazy" decoding="async" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />{/if}
+                    <EpisodeStill src={v.thumbnail} backdrop={meta.background} n={v.episode} />
                     <span class="thumb-play"><Icon name="tplay" size={18} fill /></span>
                   </div>
                   <div class="ep-text">
@@ -1674,9 +1674,9 @@
     background: var(--snow);
     color: var(--ink);
   }
-  .ep-row.seen .thumb img,
-  .ep-row.soon .thumb img {
-    opacity: 0.55;
+  .ep-row.seen .thumb,
+  .ep-row.soon .thumb {
+    --still: 0.55;
   }
   .ep-row.soon .ep-date {
     color: var(--slate-2);
@@ -1720,16 +1720,12 @@
   .thumb {
     position: relative;
     flex: 0 0 auto;
+    /* Its own height, beside a name of two lines too. */
+    align-self: flex-start;
     width: clamp(150px, 14vw, 220px);
     aspect-ratio: 16 / 9;
     border-radius: var(--radius-m);
     overflow: hidden;
-    background: var(--ink-3);
-  }
-  .thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
   }
   .thumb-play {
     position: absolute;

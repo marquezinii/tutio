@@ -6,6 +6,7 @@
   import { seasonEpisodes, seasonOf, seasonSummaries, upcoming } from "#lib/episodes.ts";
   import { formatDate, t } from "#lib/i18n/index.svelte.ts";
   import type { Video } from "#lib/types.ts";
+  import EpisodeStill from "./EpisodeStill.svelte";
   import Icon from "./Icon.svelte";
   import PlayerPanel from "./PlayerPanel.svelte";
   import SeasonPicker from "./SeasonPicker.svelte";
@@ -27,6 +28,8 @@
 
   // Raw: the add-on's list (hundreds of episodes for a long show) is only ever replaced whole.
   let videos = $state.raw<Video[] | null>(null);
+  /** The title's artwork, for the episodes without a picture. */
+  let backdrop = $state<string | null>(null);
   let failed = $state(false);
   let seen = $state<Set<string>>(new Set());
   let season = $state<number | null>(null);
@@ -50,6 +53,7 @@
       .then((m) => {
         if (stale) return;
         videos = m.videos ?? [];
+        backdrop = m.background ?? null;
         season = seasonOf(videos, current);
       })
       .catch(() => {
@@ -151,7 +155,7 @@
             use:playing={now}
           >
             <span class="thumb">
-              {#if v.thumbnail}<img src={v.thumbnail} alt="" loading="lazy" decoding="async" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />{/if}
+              <EpisodeStill src={v.thumbnail} {backdrop} n={v.episode} />
               {#if now}<span class="playing"><Icon name="play" size={16} fill /></span>{/if}
             </span>
             <span class="text">
@@ -241,16 +245,10 @@
     aspect-ratio: 16 / 9;
     border-radius: var(--radius-s);
     overflow: hidden;
-    background: var(--ink-3);
+    --n: 20px;
   }
-  .thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .ep.seen:not(.now) .thumb img {
-    opacity: 0.6;
+  .ep.seen:not(.now) .thumb {
+    --still: 0.6;
   }
   .playing {
     position: absolute;
