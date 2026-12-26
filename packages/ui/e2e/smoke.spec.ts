@@ -440,6 +440,23 @@ const film = (page: Page) => page.evaluate(() => (window as unknown as Mock).tut
 const filmWaits = (page: Page, on = true) => page.evaluate((on) => (window as unknown as Mock).tutioMock.wait(on), on);
 const tracksAgain = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.tracks());
 
+test("with less motion, a film that waits shows a ring that fades instead of one that stands still", async ({ page }) => {
+  await playMock(page);
+  await filmWaits(page);
+  const ring = page.locator(".center .spinner");
+  await expect(ring).toBeVisible();
+  const moves = () => ring.evaluate((el) => (({ animationName, animationDuration, animationIterationCount }) => [animationName, animationDuration, animationIterationCount])(getComputedStyle(el)));
+  expect((await moves())[0]).toContain("spin");
+  const fades = ["breathe", "1.6s", "infinite"];
+  // Asked for in the app's Settings, in the system's, and in both.
+  await page.evaluate(() => document.documentElement.classList.add("reduce-motion"));
+  expect(await moves()).toEqual(fades);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await moves()).toEqual(fades);
+  await page.evaluate(() => document.documentElement.classList.remove("reduce-motion"));
+  expect(await moves()).toEqual(fades);
+});
+
 /** Just into the credits of the mock's film (from 40:00; its scene is at 41:10), the controls gone again. */
 async function filmsCredits(page: Page) {
   await playMock(page);
