@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Chapter, SkipSegment } from "../types";
-import { cutMask, cuts, placeAt } from "./timeline";
+import { cutMask, cuts, placeAt, tellPlace } from "./timeline";
 
 const seg = (kind: SkipSegment["kind"], start: number, end: number): SkipSegment => ({ kind, start, end, sure: true });
 const ch = (title: string | null, time: number): Chapter => ({ title, time });
@@ -41,6 +41,28 @@ describe("the timeline's cuts", () => {
   it("become_a_mask_that_lets_the_film_through", () => {
     expect(cutMask([])).toBe("none");
     expect(cutMask([0.25])).toBe("linear-gradient(to right, #000 calc(25% - 1px), #0000 calc(25% - 1px) calc(25% + 1px), #000 calc(25% + 1px))");
+  });
+});
+
+describe("the position a screen reader hears", () => {
+  /** What it is told of each position shown, in order. */
+  const heard = (shown: number[], quiet: boolean) => {
+    let [told, seen] = [shown[0], shown[0]];
+    return shown.map((now) => {
+      told = tellPlace({ told, seen, now, quiet });
+      seen = now;
+      return told;
+    });
+  };
+
+  it("follows_the_film_while_nobody_is_on_it_or_the_film_is_paused", () => {
+    expect(heard([10, 11, 12, 13], false)).toEqual([10, 11, 12, 13]);
+  });
+
+  it("only_moves_with_a_jump_while_the_film_runs_under_the_focus", () => {
+    // However long it runs, it is measured from the last position, not from the last one told.
+    expect(heard([10, 11, 12, 13, 14, 15], true)).toEqual([10, 10, 10, 10, 10, 10]);
+    expect(heard([10, 11, 21, 22, 23, 13, 14], true)).toEqual([10, 10, 21, 21, 21, 13, 13]);
   });
 });
 

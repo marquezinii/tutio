@@ -440,6 +440,25 @@ const film = (page: Page) => page.evaluate(() => (window as unknown as Mock).tut
 const filmWaits = (page: Page, on = true) => page.evaluate((on) => (window as unknown as Mock).tutioMock.wait(on), on);
 const tracksAgain = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.tracks());
 
+test("the timeline under the focus tells a screen reader of the jumps, not of every second", async ({ page }) => {
+  await playMock(page);
+  const bar = page.getByRole("slider", { name: "Position" });
+  const told = async () => Number(await bar.getAttribute("aria-valuenow"));
+  await bar.focus();
+  const before = await told();
+  await page.clock.runFor(5000);
+  expect((await film(page)).time).toBeGreaterThanOrEqual(before + 5);
+  expect(await told()).toBe(before);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(told).toBeGreaterThanOrEqual(before + 15);
+  const after = await told();
+  await page.clock.runFor(3000);
+  expect(await told()).toBe(after);
+  // Paused, or left, it says where the film is.
+  await page.keyboard.press("k");
+  await expect.poll(told).toBe((await film(page)).time);
+});
+
 test("with less motion, a film that waits shows a ring that fades instead of one that stands still", async ({ page }) => {
   await playMock(page);
   await filmWaits(page);

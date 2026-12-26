@@ -1,5 +1,6 @@
 // What is drawn on the player's timeline besides the position: where the film is cut into
-// chapters and parts, and what the place under the pointer is called.
+// chapters and parts, and what the place under the pointer is called. And which position a screen
+// reader hears.
 import type { Chapter, SkipSegment } from "#lib/types.ts";
 
 /** Two cuts closer than this, in pixels, are the same place. */
@@ -23,6 +24,18 @@ export function cuts(bar: { parts: SkipSegment[]; chapters: Chapter[]; duration:
     if (clear && kept.every((k) => Math.abs(k - share) * width >= APART)) kept.push(share);
   }
   return kept.sort((a, b) => a - b);
+}
+
+/** A step longer than this, in seconds, is a jump: a film played at 2× moves less between two reports. */
+const JUMP = 2;
+
+/**
+ * The position a screen reader is given: `told` is what it has, `seen` the last one shown and `now`
+ * the one shown now. It reads a focused slider aloud each time it changes, so with `quiet` (focused,
+ * the film running) it only hears of the jumps.
+ */
+export function tellPlace({ told, seen, now, quiet }: { told: number; seen: number; now: number; quiet: boolean }): number {
+  return quiet && Math.abs(now - seen) <= JUMP ? told : now;
 }
 
 /** The cuts as a CSS mask: the film shows through each one, whatever is drawn on the bar. */
