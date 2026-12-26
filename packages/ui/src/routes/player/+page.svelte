@@ -36,7 +36,7 @@
   import { isAndroid } from "#lib/platform.ts";
   import { touchPlayer } from "#lib/layout.svelte.ts";
   import { net } from "#lib/net.svelte.ts";
-  import { showToSystem } from "#lib/webMedia.ts";
+  import { showToSystem, type Controls } from "#lib/webMedia.ts";
   import { webFullscreenVideo, webVideoGoesFull } from "#lib/webPlayer.ts";
   import Icon from "#lib/components/Icon.svelte";
   import CastPanel from "#lib/components/CastPanel.svelte";
@@ -85,6 +85,14 @@
     document.addEventListener("fullscreenchange", follow);
     return () => document.removeEventListener("fullscreenchange", follow);
   });
+  /**
+   * Out of full screen (Android: the system's bars, turn and brightness are back too) as the
+   * player is left; the next episode keeps it. Android is always told: this page may be left
+   * before it learned that the last episode's was still on.
+   */
+  const leaveFull = async () => {
+    if (fullscreen || isAndroid) await setFull(false).catch(() => {});
+  };
   const isFull = () => (isAndroid ? Promise.resolve(fullscreen) : win ? win.isFullscreen() : Promise.resolve(!!document.fullscreenElement));
 
   let status = $state<"opening" | "buffering" | "playing" | "error">("opening");
@@ -272,6 +280,13 @@
     if (fallback && !exiting && !ending) failed(t("player.stalled"));
   });
   $effect(() => stalled.hold("offline", !net.online));
+  // Android lets the screen go dark while nothing plays. Not while a source is being found: the
+  // phone would lock, and the film (or the next episode, that nobody touched) open paused.
+  $effect(() => {
+    if (!isAndroid || !request || status !== "opening") return;
+    api.playerSet("keep-awake", true).catch(() => {});
+    return () => void api.playerSet("keep-awake", false).catch(() => {});
+  });
   /** The source being tried is over with, one way or another: neither clock may speak of it. */
   function stopClocks() {
     disarm();
@@ -408,9 +423,13 @@
       // mpv keeps both delays from one file to the next, like the speed.
       api.playerSet("sub-delay", 0).catch(() => {});
       if (audioDelayOffered) api.playerSet("audio-delay", 0).catch(() => {});
-      // Android: the small window's play/pause button, named in the app's language. Here, once
-      // the player exists (before the first title it doesn't, and the names would be lost).
-      if (isAndroid) api.playerSet("pip-labels", `${t("player.play")}\n${t("player.pause")}`).catch(() => {});
+      // Android: the small window's buttons, named in the app's language, and how far back and
+      // forward go. Here, once the player exists (before the first title it doesn't, and the
+      // names would be lost).
+      if (isAndroid) {
+        const names = { play: t("player.play"), pause: t("player.pause"), back: t("player.rewindN", { n: step }), forward: t("player.forwardN", { n: step }), step };
+        api.playerSet("pip-labels", JSON.stringify(names)).catch(() => {});
+      }
       if (gotPicture) return;
       status = "buffering";
       message = t("player.loading");
@@ -916,7 +935,7 @@
     if (!fallback) {
       // Manual mode: let the person pick the next episode's source.
       await api.playerStop().catch(() => {});
-      if (fullscreen) await setFull(false).catch(() => {});
+      await leaveFull();
       goto(sourcesPage(request.meta.type, request.meta.id, v.id), { replace: true });
       return;
     }
@@ -930,6 +949,7 @@
     const binge = gotPicture && current ? bingeOf(current) : undefined;
     if (owner !== viewer()) {
       await api.playerStop().catch(() => {});
+      await leaveFull();
       return;
     }
     queuePlayback({ meta: request.meta, video: v, videoId: v.id, speed, binge, dub: dub.picked ?? undefined });
@@ -1114,7 +1134,7 @@
     // Left during the credits: the next episode waits in "Continue watching". Not awaited:
     // looking it up can take a moment and Back must not wait for it.
     queueNext();
-    if (fullscreen) await setFull(false).catch(() => {});
+    await leaveFull();
     history.length > 1 ? history.back() : goto("/");
   }
 
@@ -1130,7 +1150,7 @@
     stopClocks();
     await saveProgress(true, "stopped");
     await api.playerStop().catch(() => {});
-    if (fullscreen) await setFull(false).catch(() => {});
+    await leaveFull();
     goto(to, { replace: true });
   }
 
@@ -1149,23 +1169,29 @@
   };
   const seek = (secs: number) => command("seek", secs, "relative");
 
-  // The system's own controls over the film, in a browser: lock screen, media keys, headphones,
-  // the picture-in-picture window.
-  $effect(() => {
-    if (!inWeb || !request) return;
+  // The system's own controls over the film. In a browser: lock screen, media keys, headphones,
+  // the picture-in-picture window. Android's work without this page, which sleeps while the
+  // film is in the small window (PlayerPlugin.kt): it only learns what is playing.
+  const nowPlaying = $derived.by(() => {
+    if (!request) return null;
     const { meta, video } = request;
-    const code = [episodeCode, episodeTitle].filter(Boolean).join(" · ");
-    return showToSystem(
-      { title: video && code ? code : meta.name, show: video && code ? meta.name : undefined, poster: meta.poster },
-      {
-        play: () => paused && togglePause(),
-        pause: () => paused || togglePause(),
-        seekbackward: ({ seekOffset }) => seek(-(seekOffset ?? step)),
-        seekforward: ({ seekOffset }) => seek(seekOffset ?? step),
-        seekto: ({ seekTime }) => seekTime !== undefined && command("seek", seekTime, "absolute"),
-        nexttrack: following ? skipToNext : null,
-      },
-    );
+    const code = video && [episodeCode, episodeTitle].filter(Boolean).join(" · ");
+    return code ? { title: code, show: meta.name } : { title: meta.name };
+  });
+  const systemControls: Controls = {
+    play: () => paused && togglePause(),
+    pause: () => paused || togglePause(),
+    seekbackward: ({ seekOffset }) => seek(-(seekOffset ?? step)),
+    seekforward: ({ seekOffset }) => seek(seekOffset ?? step),
+    seekto: ({ seekTime }) => seekTime !== undefined && command("seek", seekTime, "absolute"),
+    nexttrack: () => skipToNext(),
+  };
+  $effect(() => {
+    if (!inWeb || !nowPlaying) return;
+    return showToSystem({ ...nowPlaying, poster: request?.meta.poster }, { ...systemControls, nexttrack: following ? skipToNext : null });
+  });
+  $effect(() => {
+    if (isAndroid && nowPlaying) api.playerSet("now-playing", JSON.stringify(nowPlaying)).catch(() => {});
   });
   async function toggleFullscreen() {
     try {
@@ -1200,7 +1226,10 @@
   // Vertical drag: left half brightness, right half volume.
   let lastTap = 0;
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
-  let drag: { x: number; y: number; left: boolean; base: number; moved: boolean } | null = null;
+  let drag: { x: number; y: number; left: boolean; base: number; moved: boolean; edge: boolean } | null = null;
+  /** A drag from this close to the top or the bottom (px) pulls the phone's own bars in; the page
+   * gets the same touch. */
+  const EDGE = 32;
   let brightness = 0.5;
   let hint = $state<{ icon: string; text: string } | null>(null);
   let hintTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1211,15 +1240,16 @@
   }
   function touchDown(e: PointerEvent) {
     const left = e.clientX < innerWidth / 2;
-    drag = { x: e.clientX, y: e.clientY, left, base: left ? brightness : volume, moved: false };
+    const edge = e.clientY < EDGE || e.clientY > innerHeight - EDGE;
+    drag = { x: e.clientX, y: e.clientY, left, base: left ? brightness : volume, moved: false, edge };
   }
   function touchMove(e: PointerEvent) {
     if (!drag) return;
     const dy = drag.y - e.clientY;
     if (!drag.moved && (Math.abs(dy) < 14 || Math.abs(e.clientX - drag.x) > Math.abs(dy))) return;
-    // A page can't change the screen's brightness: that half does nothing there.
-    if (drag.left && inWeb) return;
     drag.moved = true;
+    // A page can't change the screen's brightness: that half does nothing there.
+    if (drag.edge || (drag.left && inWeb)) return;
     const delta = dy / (innerHeight * 0.6);
     if (drag.left) {
       brightness = Math.min(1, Math.max(0.02, drag.base + delta));
@@ -1441,7 +1471,7 @@
         saveProgress(true, "stopped");
         queueNext();
         api.playerStop().catch(() => {});
-        if (fullscreen) setFull(false).catch(() => {});
+        leaveFull();
       }
       exiting = true;
       document.removeEventListener("visibilitychange", runClock);
@@ -1456,7 +1486,6 @@
       clearTimeout(hideTimer);
       clearTimeout(tapTimer);
       clearTimeout(hintTimer);
-      if (isAndroid) api.playerSet("brightness", -1).catch(() => {});
       // The engine outlives the page: a title started from a menu must not inherit 1.5×.
       if (speed !== 1) api.playerSet("speed", 1).catch(() => {});
       // Nor this file's sync.

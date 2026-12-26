@@ -1,4 +1,5 @@
 import { devices, expect, test, type Locator, type Page } from "@playwright/test";
+import { androidBack, inApp } from "./app";
 
 // Who is in a title: the faces on its page and the cast's panel in the player. One movie and one
 // series, served by the tests themselves (as in smoke.spec.ts); the people are the mock's
@@ -244,44 +245,10 @@ test.describe("on a phone held sideways", () => {
   });
 });
 
-// The Android app as far as the page can tell: its user agent, and a Tauri whose commands the
-// preview's own backend answers. `androidBack` is the phone's Back button.
 test.describe("in the Android app", () => {
   const { defaultBrowserType: _, ...phone } = devices["Pixel 7 landscape"];
   test.use(phone);
-
-  test.beforeEach(async ({ page }) => {
-    await page.addInitScript(() => {
-      type Callback = (message: unknown) => void;
-      const w = window as unknown as Record<string, unknown> & { __tutioPlayer?: Callback };
-      const callbacks = new Map<number, Callback>();
-      const listeners: { id: number; sent: number }[] = [];
-      let ids = 0;
-      const mock = import(`${location.origin}/src/lib/mock.ts`).then((m) => {
-        m.mockListen("player", (e: { payload: unknown }) => w.__tutioPlayer?.(e.payload));
-        m.seedPreview();
-        return m;
-      });
-      w.__TAURI_INTERNALS__ = {
-        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
-        transformCallback: (cb: Callback) => (callbacks.set(++ids, cb), ids),
-        unregisterCallback: (id: number) => callbacks.delete(id),
-        invoke: async (cmd: string, args: Record<string, unknown>) => {
-          if (cmd === "plugin:app|register_listener") listeners.push({ id: (args.handler as { id: number }).id, sent: 0 });
-          if (cmd === "plugin:app|remove_listener") listeners.splice(listeners.findIndex((l) => l.id === args.channelId), 1);
-          return cmd.startsWith("plugin:") ? 1 : (await mock).mockInvoke(cmd, args);
-        },
-      };
-      w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
-      w.androidBack = () => {
-        for (const l of [...listeners]) callbacks.get(l.id)?.({ index: l.sent++, message: { canGoBack: true } });
-        return listeners.length;
-      };
-    });
-  });
-
-  const androidBack = async (page: Page) =>
-    expect(await page.evaluate(() => (window as unknown as { androidBack: () => number }).androidBack())).toBe(1);
+  test.beforeEach(({ page }) => inApp(page));
 
   test("Back closes a person's card, then the cast, then the player", async ({ page }) => {
     await openTitle(page, SERIES, { touch: true });

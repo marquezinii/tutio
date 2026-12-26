@@ -1,0 +1,112 @@
+import { devices, expect, test, type Page } from "@playwright/test";
+import { inApp, setTo } from "./app";
+
+// What the installed apps' player does that a browser's doesn't: the phone's screen (brightness,
+// staying lit), its gestures and small window, and the system's own controls over the film.
+
+const SHOW = { id: "tt4001", type: "series", name: "Long Show", poster: "https://images.example/show.jpg" };
+const videos = [1, 2, 3].map((episode) => ({
+  id: `${SHOW.id}:1:${episode}`,
+  title: `Part ${episode}`,
+  season: 1,
+  episode,
+  released: "2020-01-01T00:00:00.000Z",
+}));
+
+/** Opens the series and plays its first episode. */
+async function playSeries(page: Page) {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "v3-cinemeta.strem.io") return route.abort();
+    const catalogs = [{ type: "series", id: "top", name: "Popular" }];
+    if (url.pathname.endsWith("/manifest.json"))
+      return route.fulfill({ json: { id: "com.linvo.cinemeta", version: "3.0.0", name: "Cinemeta", resources: ["catalog", "meta"], types: ["series"], catalogs } });
+    if (url.pathname.includes("/meta/")) return route.fulfill({ json: { meta: { ...SHOW, videos } } });
+    return route.fulfill({ json: { metas: [SHOW] } });
+  });
+  await page.goto("/?seed");
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  await page.locator(`a.card[href="/detail/series/${SHOW.id}"]`).first().click();
+  await page.getByRole("button", { name: /^Watch/ }).first().click();
+  // These run first: the player page may still be compiling on a busy machine.
+  await expect(pause(page)).toBeVisible({ timeout: 15_000 });
+}
+
+const pause = (page: Page) => page.getByRole("button", { name: "Pause", exact: true });
+const nextEpisode = (page: Page) => page.getByRole("button", { name: "Next episode", exact: true });
+
+test.describe("in the Android app", () => {
+  const { defaultBrowserType: _, ...phone } = devices["Pixel 7 landscape"];
+  test.use(phone);
+  test.beforeEach(({ page }) => inApp(page));
+
+  /** One finger from `from` to `to`, as a phone reports it. */
+  async function drag(page: Page, from: [number, number], to: [number, number]) {
+    const cdp = await page.context().newCDPSession(page);
+    const at = ([x, y]: [number, number]) => ({ touchPoints: [{ x, y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", ...at(from) });
+    for (let i = 1; i <= 5; i++)
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", ...at([from[0] + ((to[0] - from[0]) * i) / 5, from[1] + ((to[1] - from[1]) * i) / 5]) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+
+  test("pulling the system's bars in from an edge changes neither brightness nor volume", async ({ page }) => {
+    await playSeries(page);
+    const { width, height } = page.viewportSize()!;
+    const [left, right] = [width * 0.25, width * 0.75];
+    const controls = page.locator(".ui");
+    await expect(controls).not.toHaveClass(/\bvisible\b/, { timeout: 6000 });
+    for (const x of [left, right]) {
+      await drag(page, [x, 6], [x, 150]);
+      await drag(page, [x, height - 6], [x, height - 150]);
+    }
+    // Nor is it a tap: the controls stay away.
+    await page.waitForTimeout(400);
+    await expect(controls).not.toHaveClass(/\bvisible\b/);
+    expect(await setTo(page, "brightness")).toEqual([]);
+    expect(await setTo(page, "volume")).toEqual([]);
+    // From a little further in, both halves work.
+    await drag(page, [left, 120], [left, 220]);
+    await drag(page, [right, 120], [right, 220]);
+    expect((await setTo(page, "brightness")).length).toBeGreaterThan(0);
+    expect((await setTo(page, "volume")).length).toBeGreaterThan(0);
+  });
+
+  test("the brightness set by hand stays for the next episode, and goes with the player", async ({ page }) => {
+    await playSeries(page);
+    const { width } = page.viewportSize()!;
+    await drag(page, [width * 0.25, 120], [width * 0.25, 220]);
+    const dimmed = await setTo(page, "brightness");
+    expect(dimmed.length).toBeGreaterThan(0);
+    await page.touchscreen.tap(width / 2, 60);
+    await nextEpisode(page).tap();
+    await expect(page).toHaveURL(/v=tt4001%3A1%3A2/);
+    await expect(pause(page)).toBeVisible();
+    // The app goes back to the system's brightness as it leaves full screen (PlayerPlugin.kt).
+    expect(await setTo(page, "brightness")).toEqual(dimmed);
+    expect(await setTo(page, "fullscreen")).toEqual(["yes", "yes"]);
+    await page.getByRole("button", { name: "Back", exact: true }).tap();
+    await expect(page).toHaveURL(/\/detail\//);
+    expect(await setTo(page, "fullscreen")).toEqual(["yes", "yes", "no"]);
+  });
+
+  test("the screen is held while a source is looked for, and let go once one opened", async ({ page }) => {
+    await playSeries(page);
+    expect(await setTo(page, "keep-awake")).toEqual(["yes", "no"]);
+    await nextEpisode(page).tap();
+    await expect(page).toHaveURL(/v=tt4001%3A1%3A2/);
+    await expect.poll(() => setTo(page, "keep-awake")).toEqual(["yes", "no", "yes", "no"]);
+    // Left while it was still looking: nobody else would let go of it.
+    await page.evaluate(() => (window as unknown as { tutioMock: { dead(): void } }).tutioMock.dead());
+    await nextEpisode(page).tap();
+    await expect.poll(async () => (await setTo(page, "keep-awake")).length).toBe(5);
+    await page.goBack();
+    await expect.poll(async () => (await setTo(page, "keep-awake")).at(-1)).toBe("no");
+  });
+
+  test("the small window's buttons and the system get their names", async ({ page }) => {
+    await playSeries(page);
+    expect(await setTo(page, "pip-labels")).toEqual([JSON.stringify({ play: "Play", pause: "Pause", back: "Back 10 seconds", forward: "Forward 10 seconds", step: 10 })]);
+    expect((await setTo(page, "now-playing")).at(-1)).toBe(JSON.stringify({ title: "S1 E1 · Part 1", show: "Long Show" }));
+  });
+});

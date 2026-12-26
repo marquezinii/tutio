@@ -17,8 +17,13 @@ What lives here, and only here:
   button. Entering pauses the activity, so `onPause` must tell PiP from leaving
   (`isInPictureInPictureMode`): the film plays on and the ticker keeps running; closing the small
   window is `onStop`, which pauses. The WebView is hidden in PiP (paused with the activity, it
-  would keep showing its last frame over the picture). Its play/pause is a `RemoteAction` that
-  goes through `setPlaying`, so audio focus and calls behave as with the page's button.
+  would keep showing its last frame over the picture). Its buttons (back, play/pause, forward) are
+  `RemoteAction`s that go through `setPlaying` and `seek`, as the page's own do, so audio focus
+  and calls behave the same.
+- Headset buttons and media keys: `SystemControls.kt`, a Media3 session around the player that
+  exists only while a film is open and on screen (or in the small window), with no notification.
+  Try it: `adb shell cmd media_session dispatch pause` (`play`, `fast-forward`, `rewind`) and
+  `adb shell dumpsys media_session`. Real earbuds, cars and watches are untested.
 - Subtitle delay: `SubtitleShift.kt` wraps Media3's text renderer and shifts the position it
   renders at. There is no audio delay on Android.
 - `src-tauri/gen/android/app/build.gradle.kts`: Media3 and ffmpeg audio dependencies.
@@ -78,8 +83,9 @@ What lives here, and only here:
   switch is turned on; the ready update is restored. Test it: `adb shell dumpsys notification
   --noredact`, and on images whose WebView can't run the page (google_apis images ship an old
   one: Chrome 69 on API 24 and 26, 83 on API 30), drive the commands over CDP. The page is built
-  for Chrome 107+ (Vite's default target): a phone whose Android System WebView is older shows a
-  blank page. Real phones update it from the Play Store (Android 7 gets up to Chrome 119).
+  for Chrome 111+ (Vite's default target, `WebViewRules.MIN_MAJOR`): on a phone whose Android
+  System WebView is older it stays blank, and after 10 s `explainOldWebView` says why and offers
+  the update. Real phones update it from the Play Store (Android 7 gets up to Chrome 119).
   How an install ended is kept (`lastStatus`, `lastMessage` in `shared_prefs/tutio-update.xml`,
   readable with `adb shell run-as app.tutio.android cat …`) and sorted for Settings: another
   key's copy (`incompatible`, STATUS_FAILURE_CONFLICT), a build this phone can't take

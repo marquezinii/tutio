@@ -112,6 +112,75 @@ class RulesTest {
     assertFalse(MediaRules.plays(asked = true, onScreen = true, videoOpen = false))
   }
 
+  /** As the app starts, Tauri lists each plugin's methods with their types: one type the phone's
+   * Android doesn't have and Tutio never opens there. Android 7 is the oldest it runs on. */
+  @Test
+  fun a_plugin_method_names_only_types_android_7_has() {
+    val android7 = setOf(
+      "android.app.Activity",
+      "android.content.Context",
+      "android.content.DialogInterface",
+      "android.content.Intent",
+      "android.media.AudioManager",
+      "android.os.Handler",
+      "android.view.View",
+      "android.webkit.WebView",
+    )
+    for (plugin in listOf(PlayerPlugin::class.java, FilesPlugin::class.java, UpdatePlugin::class.java)) {
+      val named = plugin.declaredMethods.flatMap { listOf(it.returnType) + it.parameterTypes }.map { it.name }
+      assertEquals(plugin.simpleName, emptySet<String>(), named.filter { it.startsWith("android.") }.toSet() - android7)
+    }
+  }
+
+  @Test
+  fun the_systems_buttons_reach_a_film_on_screen_only() {
+    assertTrue(MediaRules.hasSession(onScreen = true, videoOpen = true))
+    // Behind another app, or with the player closed, they are the music app's.
+    assertFalse(MediaRules.hasSession(onScreen = false, videoOpen = true))
+    assertFalse(MediaRules.hasSession(onScreen = true, videoOpen = false))
+  }
+
+  @Test
+  fun a_headset_cannot_pause_a_film_before_its_picture() {
+    assertTrue(MediaRules.buttonActs(play = false, started = true))
+    assertTrue(MediaRules.buttonActs(play = true, started = true))
+    // Paused while it loads, no picture ever comes and the source takes the blame.
+    assertFalse(MediaRules.buttonActs(play = false, started = false))
+    assertTrue(MediaRules.buttonActs(play = true, started = false))
+  }
+
+  @Test
+  fun the_screen_stays_on_while_a_film_plays_or_is_looked_for() {
+    assertTrue(MediaRules.screenStaysOn(filmShown = true, playing = true, opening = false))
+    assertFalse(MediaRules.screenStaysOn(filmShown = true, playing = false, opening = false))
+    assertFalse(MediaRules.screenStaysOn(filmShown = false, playing = true, opening = false))
+    // The next episode's source is being found: the last one is paused, or no film is open yet.
+    assertTrue(MediaRules.screenStaysOn(filmShown = true, playing = false, opening = true))
+    assertTrue(MediaRules.screenStaysOn(filmShown = false, playing = false, opening = true))
+  }
+
+  @Test
+  fun the_small_window_goes_back_and_forward_in_a_film() {
+    val all = listOf(PipAction.BACK, PipAction.TOGGLE, PipAction.FORWARD)
+    assertEquals(all, PipRules.actions(live = false, max = 3))
+    assertEquals(all, PipRules.actions(live = false, max = 5))
+    // Nowhere to go in a live stream; a phone with room for fewer keeps play and pause.
+    assertEquals(listOf(PipAction.TOGGLE), PipRules.actions(live = true, max = 3))
+    assertEquals(listOf(PipAction.TOGGLE), PipRules.actions(live = false, max = 2))
+  }
+
+  @Test
+  fun an_old_webview_is_named_only_when_the_page_never_started() {
+    assertTrue(WebViewRules.tooOld("69.0.3497.100", pageStarted = false))
+    assertTrue(WebViewRules.tooOld("110.0.5481.153", pageStarted = false))
+    assertFalse(WebViewRules.tooOld("111.0.5563.116", pageStarted = false))
+    assertFalse(WebViewRules.tooOld("149.0.7000.1", pageStarted = false))
+    // It works, whatever its number.
+    assertFalse(WebViewRules.tooOld("83.0.4103.106", pageStarted = true))
+    // An unknown version is no reason to send anybody to a store.
+    for (unknown in listOf("", "unknown", null)) assertFalse(WebViewRules.tooOld(unknown, pageStarted = false))
+  }
+
   private val min = 60 * 1000L
 
   @Test

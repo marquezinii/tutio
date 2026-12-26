@@ -29,9 +29,12 @@ pub(super) fn allowed_property(name: &str) -> bool {
             // Sync, in seconds (packages/ui/src/lib/player/delay.ts). Android has no audio delay.
             | "sub-delay"
             | "audio-delay"
-            // Android only: picture-in-picture and its button's names.
+            // Android only: picture-in-picture, its buttons, what the system's controls say is
+            // on, and the screen kept on while a source is found.
             | "pip"
             | "pip-labels"
+            | "now-playing"
+            | "keep-awake"
     )
 }
 
@@ -64,6 +67,9 @@ mod tests {
         assert!(allowed_property("volume"));
         assert!(allowed_property("sub-delay"));
         assert!(allowed_property("audio-delay"));
+        for android in ["pip", "pip-labels", "now-playing", "keep-awake"] {
+            assert!(allowed_property(android), "{android}");
+        }
         assert!(!allowed_property("scripts"));
         assert!(!allowed_property("input-ipc-server"));
     }

@@ -474,6 +474,8 @@ export type PlayerProperty =
   | "sub-margin-y"
   | "sub-delay"
   | "audio-delay"
+  | "keep-awake"
+  | "now-playing"
   | "pip"
   | "pip-labels"
   | "sound-mode";
