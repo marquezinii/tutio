@@ -30,13 +30,15 @@ pub async fn for_you(state: Shared<'_>, refresh: bool) -> CmdResult<ForYou> {
     }
 }
 
-/// Titles for tonight, for the time there is (in minutes) and a mood, both optional. Without
-/// `refresh`, from what this device keeps; with it, what is missing is asked for first.
+/// Titles for tonight, for the time there is (in minutes) and a mood, both optional; `evening`
+/// is the day by the person's clock. Without `refresh`, from what this device keeps; with it,
+/// what is missing is asked for first.
 #[tauri::command]
 pub async fn tonight(
     state: Shared<'_>,
     minutes: Option<u32>,
     mood: Option<Mood>,
+    evening: i64,
     refresh: bool,
 ) -> CmdResult<Tonight> {
     let profile = state.profile();
@@ -47,7 +49,11 @@ pub async fn tonight(
         addons: &addons,
         tmdb: &state.tmdb,
     };
-    let wish = Wish { minutes, mood };
+    let wish = Wish {
+        minutes,
+        mood,
+        evening,
+    };
     if refresh {
         tonight::refresh(from, profile, wish).await.map_err(err)
     } else {

@@ -151,11 +151,25 @@ impl Evening {
     }
 
     fn picks(&self, minutes: Option<u32>, mood: Option<Mood>) -> Vec<Pick> {
-        self.table(|t| picks(t, &Ask { minutes, mood }))
+        self.picks_on(0, minutes, mood)
+    }
+
+    fn picks_on(&self, evening: i64, minutes: Option<u32>, mood: Option<Mood>) -> Vec<Pick> {
+        let ask = Ask {
+            minutes,
+            mood,
+            evening,
+        };
+        self.table(|t| picks(t, &ask))
     }
 
     fn unread(&self, minutes: Option<u32>, mood: Option<Mood>, asked: &[&str]) -> Vec<String> {
-        self.table(|t| unread(t, &Ask { minutes, mood }, |id| asked.contains(&id), 6))
+        let ask = Ask {
+            minutes,
+            mood,
+            evening: 0,
+        };
+        self.table(|t| unread(t, &ask, |id| asked.contains(&id), 6))
             .into_iter()
             .map(|(_, id)| id)
             .collect()
@@ -269,7 +283,7 @@ fn only_a_known_length_fits_a_limit() {
     let fits = |limit: u32, minutes: Option<u32>| {
         let ask = Ask {
             minutes: Some(limit),
-            mood: None,
+            ..Ask::default()
         };
         ask.time(minutes, false).is_some()
     };
@@ -286,7 +300,7 @@ fn only_a_known_length_fits_a_limit() {
 fn what_fills_the_evening_goes_first() {
     let ask = Ask {
         minutes: Some(120),
-        mood: None,
+        ..Ask::default()
     };
     let film = |m| ask.time(Some(m), false).unwrap();
     assert!(film(115) > film(70));
@@ -346,6 +360,29 @@ fn one_of_each_first() {
     assert_eq!(once.len(), all.len());
     // Enough of them to turn a few down.
     assert!(all.len() >= 9, "{}", all.len());
+}
+
+/// Somebody who took none of them isn't asked the same three again tomorrow; tonight they are the
+/// same however many times the page is opened.
+#[test]
+fn another_evening_brings_others() {
+    let mut e = crime_fan();
+    for i in 0..5 {
+        e = e.saved(&format!("kept{i}"), facts(CRIME, 2001, 100), 30 + i);
+    }
+    let on = |evening: i64, place: Place| -> String {
+        let picks = e.picks_on(evening, None, None);
+        assert_eq!(ids(&picks), ids(&e.picks_on(evening, None, None)));
+        at(&picks, place).meta.id.clone()
+    };
+    for place in [Place::Safe, Place::Saved, Place::Different] {
+        let week: HashSet<String> = (20_000..20_007).map(|day| on(day, place)).collect();
+        assert!(week.len() >= 3, "{place:?}: {week:?}");
+    }
+    // Still what suits them best: only titles about as good take turns.
+    for day in 20_000..20_030 {
+        assert!(on(day, Place::Safe).starts_with("crime"), "day {day}");
+    }
 }
 
 #[test]
@@ -505,10 +542,11 @@ fn a_mood_asked_for_is_answered_whatever_was_turned_down() {
     for id in ["no1", "no2", "no3"] {
         evening = evening.said(id, facts(slasher, 2011, 100), Opinion::NotInterested);
     }
-    assert_eq!(
-        ids(&evening.picks(None, Some(Mood::Scared))),
-        ["other", "alike2", "alike1"]
-    );
+    for day in 0..14 {
+        let mut all = evening.picks_on(day, None, Some(Mood::Scared));
+        assert_eq!(all.remove(0).meta.id, "other", "day {day}");
+        assert_eq!(all.len(), 2);
+    }
     // Nobody asked for it: it isn't brought up.
     let any = evening.picks(None, None);
     assert!(ids(&any).contains(&"laugh"));

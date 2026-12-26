@@ -94,13 +94,13 @@ async fn a_sound_mode_is_a_name_and_the_core_has_its_numbers() {
 #[tokio::test]
 async fn tonight_answers_from_the_browser() {
     let (web, _) = web();
-    let ask = json!({ "minutes": 90, "mood": "laugh", "refresh": false });
+    let ask = json!({ "minutes": 90, "mood": "laugh", "evening": 20812, "refresh": false });
     let answer = call(&web, "tonight", ask).await.unwrap();
     assert_eq!(answer["picks"], json!([]));
     assert_eq!(answer["moods"].as_array().unwrap().len(), 7);
-    let ask = json!({ "minutes": null, "mood": null, "refresh": false });
+    let ask = json!({ "minutes": null, "mood": null, "evening": 20812, "refresh": false });
     assert!(call(&web, "tonight", ask).await.is_ok());
-    let ask = json!({ "minutes": null, "mood": "sleepy", "refresh": false });
+    let ask = json!({ "minutes": null, "mood": "sleepy", "evening": 20812, "refresh": false });
     assert!(call(&web, "tonight", ask).await.is_err());
 }
 

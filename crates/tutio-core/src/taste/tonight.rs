@@ -32,6 +32,9 @@ const LATELY: usize = 5;
 /// Rated this much, or this well known when nobody rates it, a different title is a good one.
 const GOOD_RATING: f64 = 7.0;
 const GOOD_FAME: f64 = 0.5;
+/// What the evening itself adds, at most: of titles about as good, another goes first each day.
+/// Who took none of them yesterday isn't told the same three again.
+const TURN: f64 = 0.3;
 /// How many of each place are given: the first is on show, the next ones take its place when the
 /// person says "not this one".
 const MAX_OF_A_KIND: usize = 4;
@@ -213,6 +216,8 @@ pub struct Ask {
     /// The time they have, in minutes; `None` for as long as it takes.
     pub minutes: Option<u32>,
     pub mood: Option<Mood>,
+    /// Which evening it is, by the person's own clock: the same one, the same answers.
+    pub evening: i64,
 }
 
 impl Ask {
@@ -227,6 +232,27 @@ impl Ask {
         // Of a series, as many episodes as fit are seen.
         let times = if series { (limit / long).max(1) } else { 1 };
         Some((f64::from(long * times) / f64::from(limit)).min(1.0))
+    }
+
+    /// A title's turn this evening, 0 to 1: nothing to do with what it is or who asks.
+    fn turn(&self, id: &str) -> f64 {
+        // FNV-1a, stirred once more: ids differ by a digit at the end.
+        let bytes = self.evening.to_le_bytes().into_iter().chain(id.bytes());
+        let mut n = bytes.fold(0xcbf2_9ce4_8422_2325_u64, |n, b| {
+            (n ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        n = (n ^ (n >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
+        (n >> 32) as f64 / f64::from(u32::MAX)
+    }
+
+    /// How well a title answers: what the profile's taste and others say of it, how much it has
+    /// of the mood and how well it fills the time. `None` when it isn't an answer at all.
+    fn value(&self, s: &Scored<'_>) -> Option<f64> {
+        let c = s.c;
+        let time = self.time(length(&c.meta.kind, &c.facts), is_series(&c.meta.kind))?;
+        let mood = self.mood(&c.facts)?;
+        let turn = TURN * self.turn(&c.meta.id);
+        Some(s.score + 0.4 * mood + 0.2 * time + acclaim(&c.meta) + turn)
     }
 
     /// Whether a title has the mood asked for, whatever its length.
@@ -427,14 +453,8 @@ pub fn picks(table: &Table<'_>, ask: &Ask) -> Vec<Pick> {
     let mut fits: Vec<Fit<'_, '_>> = scored
         .iter()
         .filter_map(|s| {
-            let c = s.c;
-            let minutes = length(&c.meta.kind, &c.facts);
-            let time = ask.time(minutes, is_series(&c.meta.kind))?;
-            let mood = ask.mood(&c.facts)?;
-            Some(Fit {
-                value: s.score + 0.4 * mood + 0.2 * time + acclaim(&c.meta),
-                s,
-            })
+            let value = ask.value(s)?;
+            Some(Fit { s, value })
         })
         .collect();
     fits.sort_by(|a, b| b.value.total_cmp(&a.value));
@@ -519,14 +539,7 @@ pub fn picks(table: &Table<'_>, ask: &Ask) -> Vec<Pick> {
     let saved = table.saved();
     let mut waiting: Vec<(&Scored<'_>, Option<i64>, f64)> = saved
         .iter()
-        .filter_map(|(s, at)| {
-            let c = s.c;
-            let minutes = length(&c.meta.kind, &c.facts);
-            let time = ask.time(minutes, is_series(&c.meta.kind))?;
-            let mood = ask.mood(&c.facts)?;
-            let value = s.score + 0.4 * mood + 0.2 * time + acclaim(&c.meta);
-            Some((s, *at, value))
-        })
+        .filter_map(|(s, at)| Some((s, *at, ask.value(s)?)))
         .collect();
     waiting.sort_by(|a, b| {
         b.2.total_cmp(&a.2)

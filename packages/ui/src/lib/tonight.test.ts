@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { drawn, forgetTonight, nextFor, readWish, TonightVisit, type TonightBackend } from "./tonight.svelte";
+import { drawn, eveningOf, forgetTonight, nextFor, readWish, TonightVisit, type TonightBackend } from "./tonight.svelte";
 import type { MetaPreview, Tonight, TonightPick } from "./types";
 
 const meta = (id: string): MetaPreview => ({ id, type: "movie", name: `Title ${id}`, genres: [] });
@@ -60,13 +60,13 @@ describe("the three answers", () => {
     await v.open();
     expect(ids(v)).toEqual(["a", "b", "c"]);
     expect(v.view).toBe("cards");
-    expect(b.tonight.mock.calls).toEqual([[null, null, false]]);
+    expect(b.tonight.mock.calls).toEqual([[null, null, eveningOf(), false]]);
   });
 
   it("late_answers_move_nothing_that_is_on_screen", async () => {
     const found = pending<Tonight>();
     const v = new TonightVisit(
-      backend((_t, _m, refresh) => (refresh ? found.promise : Promise.resolve(answer(["a:safe", "b", "c"], { stale: true })))),
+      backend((_t, _m, _e, refresh) => (refresh ? found.promise : Promise.resolve(answer(["a:safe", "b", "c"], { stale: true })))),
       1,
       false,
       any,
@@ -87,7 +87,7 @@ describe("the three answers", () => {
   it("with_less_than_three_the_search_gets_a_moment_and_then_what_there_is_shows", async () => {
     const found = pending<Tonight>();
     const v = new TonightVisit(
-      backend((_t, _m, refresh) => (refresh ? found.promise : Promise.resolve(answer(["a:unfinished"], { stale: true })))),
+      backend((_t, _m, _e, refresh) => (refresh ? found.promise : Promise.resolve(answer(["a:unfinished"], { stale: true })))),
       1,
       false,
       any,
@@ -108,7 +108,7 @@ describe("the three answers", () => {
     const found = pending<Tonight>();
     const begun = ["a:unfinished", "b:unfinished", "c:unfinished"];
     const v = new TonightVisit(
-      backend((_t, _m, refresh) => (refresh ? found.promise : Promise.resolve(answer(begun, { stale: true })))),
+      backend((_t, _m, _e, refresh) => (refresh ? found.promise : Promise.resolve(answer(begun, { stale: true })))),
       1,
       false,
       any,
@@ -128,7 +128,7 @@ describe("the three answers", () => {
 
   it("an_answer_in_time_shows_in_its_own_order", async () => {
     const v = new TonightVisit(
-      backend(async (_t, _m, refresh) =>
+      backend(async (_t, _m, _e, refresh) =>
         refresh ? answer(["s:safe", "a:unfinished", "d:different"]) : answer(["a:unfinished"], { stale: true }),
       ),
       1,
@@ -186,6 +186,26 @@ describe("the three answers", () => {
     expect(other.view).toBe("looking");
     await other.open();
     expect(ids(other)).toEqual(["a", "b", "c"]);
+  });
+
+  it("another_evening_starts_afresh_and_the_small_hours_belong_to_the_one_before", async () => {
+    vi.setSystemTime(new Date(2026, 11, 26, 21, 0));
+    const b = backend(async () => answer(["a", "b", "c", "d"]));
+    const visit = () => new TonightVisit(b, 1, false, any);
+    const v = visit();
+    await v.open();
+    v.next("a");
+    const tonight = eveningOf();
+    expect(b.tonight).toHaveBeenLastCalledWith(null, null, tonight, false);
+    vi.setSystemTime(new Date(2026, 11, 27, 2, 0));
+    expect(ids(visit())).toEqual(["d", "b", "c"]);
+    // The app was left open.
+    vi.setSystemTime(new Date(2026, 11, 27, 20, 0));
+    const next = visit();
+    expect(next.view).toBe("looking");
+    await next.open();
+    expect(b.tonight).toHaveBeenLastCalledWith(null, null, tonight + 1, false);
+    expect(ids(next)).toEqual(["a", "b", "c"]);
   });
 
   it("what_was_watched_meanwhile_leaves_its_place", async () => {
@@ -293,7 +313,7 @@ describe("when there is nothing to show", () => {
 
   it("nobody_answering_is_told_from_nothing_that_fits", async () => {
     const v = new TonightVisit(
-      backend((_t, _m, refresh) => (refresh ? Promise.reject(new Error("down")) : Promise.resolve(answer([], { stale: true })))),
+      backend((_t, _m, _e, refresh) => (refresh ? Promise.reject(new Error("down")) : Promise.resolve(answer([], { stale: true })))),
       1,
       false,
       any,

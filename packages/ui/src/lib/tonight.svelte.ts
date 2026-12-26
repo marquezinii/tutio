@@ -13,7 +13,7 @@ export interface Wish {
 }
 
 export interface TonightBackend {
-  tonight: (minutes: number | null, mood: Mood | null, refresh: boolean) => Promise<Tonight>;
+  tonight: (minutes: number | null, mood: Mood | null, evening: number, refresh: boolean) => Promise<Tonight>;
   mark: (m: MetaPreview, opinion: TasteMark["opinion"]) => Promise<unknown>;
   unmark: (metaId: string) => Promise<unknown>;
 }
@@ -24,6 +24,13 @@ export const TIMES = [45, 90, 120];
 export const SEATS = 3;
 /** How long the page waits for more when it has less than a screenful. */
 const FRESH_WAIT_MS = 2500;
+
+/** Until this hour it is still the evening before. */
+const DAWN = 5;
+
+/** Which evening it is, as a count of days by the person's own clock. */
+export const eveningOf = (now = new Date()) =>
+  Math.floor((now.getTime() / 60_000 - now.getTimezoneOffset() - DAWN * 60) / 1440);
 
 const MOODS: Mood[] = ["laugh", "light", "edge", "scared", "moved", "world", "learn"];
 
@@ -66,9 +73,10 @@ export function drawn(picks: TonightPick[], seen: Set<string>, random = Math.ran
   return out;
 }
 
-/** One person's evening: kept while the app is open, so that coming back from a title finds the
- * page as it was. */
+/** One person's evening: kept while the app is open and until the next one, so that coming back
+ * from a title finds the page as it was. */
 interface Evening {
+  day: number;
   /** By wish. */
   shown: Map<string, { answer: Tonight; seats: (TonightPick | null)[] }>;
   /** "Not this one": not again tonight. */
@@ -124,7 +132,8 @@ export class TonightVisit {
   ) {
     const who = `${profile}${kids ? "|kids" : ""}`;
     const all = evenings();
-    if (!all.has(who)) all.set(who, { shown: new Map(), out: new Set(), refused: new Map(), seen: new Set() });
+    const day = eveningOf();
+    if (all.get(who)?.day !== day) all.set(who, { day, shown: new Map(), out: new Set(), refused: new Map(), seen: new Set() });
     this.#evening = all.get(who)!;
     this.wish = wish;
     this.#recall();
@@ -155,8 +164,9 @@ export class TonightVisit {
     this.failed = false;
     this.searching = false;
     const { minutes, mood } = this.wish;
+    const { day } = this.#evening;
     try {
-      const kept = await this.backend.tonight(minutes, mood, false);
+      const kept = await this.backend.tonight(minutes, mood, day, false);
       if (late()) return;
       this.moods = kept.moods;
       // Allowed again since the last visit, on "For you"'s own page.
@@ -171,7 +181,7 @@ export class TonightVisit {
       if (kept.blocked || !kept.stale) return;
       this.searching = true;
       // Whoever can't be reached is no error while there is something to show.
-      const found = this.backend.tonight(minutes, mood, true).catch(() => ({ ...kept, offline: true }));
+      const found = this.backend.tonight(minutes, mood, day, true).catch(() => ({ ...kept, offline: true }));
       if (!enough) {
         const now = await soon(found, this.waitMs);
         if (late()) return;

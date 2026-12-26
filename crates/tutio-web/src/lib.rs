@@ -340,6 +340,7 @@ impl Web {
                 let wish = Wish {
                     minutes: arg(a, "minutes")?,
                     mood: arg(a, "mood")?,
+                    evening: arg(a, "evening")?,
                 };
                 ok(self.tonight(wish, arg(a, "refresh")?).await?)
             }

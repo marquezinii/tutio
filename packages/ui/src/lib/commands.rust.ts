@@ -176,7 +176,7 @@ export type RustCommands = {
   taste_starters: { args: void; ret: MetaPreviewOut[] };
   taste_unmark: { args: { metaId: string }; ret: void };
   title_cast: { args: { title: TitleRefIn; episode?: EpisodeRefIn | null }; ret: TitleCastOut | null };
-  tonight: { args: { minutes?: number | null; mood?: MoodIn | null; refresh: boolean }; ret: TonightOut };
+  tonight: { args: { minutes?: number | null; mood?: MoodIn | null; evening: number; refresh: boolean }; ret: TonightOut };
   torrent_stats: { args: void; ret: LiveStatsOut | null };
   tracker_cancel: { args: { service: string }; ret: void };
   tracker_connect: { args: { service: string }; ret: ConnectCodeOut };

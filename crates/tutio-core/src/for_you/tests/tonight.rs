@@ -10,6 +10,7 @@ fn wish(minutes: impl Into<Option<u32>>, mood: impl Into<Option<Mood>>) -> Wish 
     Wish {
         minutes: minutes.into(),
         mood: mood.into(),
+        evening: 0,
     }
 }
 
@@ -292,6 +293,37 @@ async fn a_page_never_read_is_asked_for() {
     // Learnt for good: what they saved now says something about their taste too.
     let known = w.store.lock().unwrap().title_facts().unwrap();
     assert_eq!(known["tt2240"].minutes, Some(88));
+}
+
+/// Title pages are kept per set of add-ons, and for a month: with one more add-on, whether this
+/// year's film and the next episode are out is asked again, not taken for unknown for good.
+#[tokio::test]
+async fn another_addon_hides_nothing_of_theirs() {
+    let mut w = World::new().await;
+    let date = |days: i64| crate::clock::iso_from_secs(now() + days * DAY);
+    let mut film = item("tt2242", "movie", &["Comedy"], this_year());
+    film["released"] = json!(date(-9));
+    let mut show = with_episodes(item("tt2142", "series", &["Comedy"], 2020), 6);
+    show["videos"][1]["released"] = json!(date(-2));
+    for (at, page) in [("movie/tt2242", film), ("series/tt2142", show)] {
+        Mock::given(path(format!("/meta/{at}.json")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "meta": page })))
+            .mount(&w.addon)
+            .await;
+    }
+    w.save("tt2242", "movie");
+    w.stop("tt2142", "tt2142:1:2", 0.0, 24.0);
+    let none = TmdbService::new(None);
+    let told = refresh(w.from(&none), P, wish(None, None)).await.unwrap();
+    assert_eq!(ids(&told), ["tt2142", "tt2242"]);
+
+    let mut other = w.addons[0].clone();
+    other.transport_url.push_str("?again");
+    w.addons.push(other);
+    let first = answer(w.from(&none), P, wish(None, None)).await.unwrap();
+    assert!(first.stale, "somebody has to be asked");
+    let told = refresh(w.from(&none), P, wish(None, None)).await.unwrap();
+    assert_eq!(ids(&told), ["tt2142", "tt2242"]);
 }
 
 /// What a profile turned down goes, and is known well enough to push its like down.

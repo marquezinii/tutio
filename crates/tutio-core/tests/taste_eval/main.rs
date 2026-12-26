@@ -385,6 +385,7 @@ fn tonight_beats_the_moods_best_known() {
                 let wish = Wish {
                     minutes: None,
                     mood: Some(mood),
+                    evening: seed as i64,
                 };
                 let picks = tonight::picks(&table, &wish);
                 let mut twice = HashSet::new();

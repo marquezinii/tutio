@@ -29,6 +29,7 @@ a pessoa já tem: Continuar assistindo, a biblioteca e as listas.
 - `taste/tonight.rs`: puro. Uma vontade é uma regra sobre gêneros (o que faz um título ser dela, o
   que o tira e o que pesa um pouco para cada lado); o tempo compara a duração de um filme, de um
   episódio ou do que falta. Dá os títulos na ordem de mostrar, com alguns de sobra para "Esse não".
+  Um pequeno sorteio pela noite (`TURN`) reveza os que valem quase o mesmo.
 - `for_you/tonight.rs`: `answer` responde com o que está no aparelho; `refresh` pede o que falta: as
   listas de uma vontade (guardadas para o aparelho todo, porque não dizem nada de quem pediu) e a
   página dos poucos títulos cuja duração ninguém disse. Sem ela, com limite de tempo, o título
@@ -63,19 +64,19 @@ sorteios):
 
 | Pessoa | Os mais conhecidos da vontade | **Para hoje** | Só a aposta certa |
 |---|---|---|---|
-| Fã de terror | 20% | **25%** | 29% |
-| Família com crianças | 8% | **54%** | 57% |
-| Segue um ator | 4% | **19%** | 25% |
-| Gosto misturado | 13% | **36%** | 39% |
-| Histórico importado | 25% | **25%** | 25% |
-| Larga tudo que é romance | 7% | **36%** | 36% |
-| Uma maratona só | 7% | **35%** | 43% |
-| Acabou de chegar | 4% | **55%** | 54% |
-| Todas | 11% | **35%** | 38% |
+| Fã de terror | 20% | **31%** | 32% |
+| Família com crianças | 8% | **49%** | 46% |
+| Segue um ator | 4% | **18%** | 29% |
+| Gosto misturado | 13% | **31%** | 43% |
+| Histórico importado | 25% | **21%** | 32% |
+| Larga tudo que é romance | 7% | **29%** | 39% |
+| Uma maratona só | 7% | **35%** | 39% |
+| Acabou de chegar | 4% | **58%** | 71% |
+| Todas | 11% | **34%** | 42% |
 
 É menos que os 50% do Para você porque a vontade manda: pedir um documentário a quem só vê terror
-não tem resposta certa. No Histórico importado os dois empatam. O teste não põe nada pela metade nem
-salvo, que na tela também ocupam lugar.
+não tem resposta certa. No Histórico importado os mais conhecidos ganham por pouco. O teste não põe
+nada pela metade nem salvo, que na tela também ocupam lugar.
 
 O teste falha se alguma pessoa cair abaixo do piso dela, se a página perder para "mais populares"
 ou para "só o gênero favorito", se um motivo não for verdade ou se o que a pessoa larga voltar. E

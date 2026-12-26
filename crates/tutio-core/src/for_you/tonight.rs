@@ -254,10 +254,9 @@ async fn lay_once(from: Sources<'_>, profile: i64, wish: Wish) -> Result<Option<
                     facts = told;
                 }
                 Some(_) => continue,
+                // Even if it was read once: pages are kept for these add-ons, and for a month.
                 None => {
-                    if !lengths.asked(&e.id) {
-                        read.push((e.kind.clone(), e.id.clone()));
-                    }
+                    read.push((e.kind.clone(), e.id.clone()));
                     continue;
                 }
             }
@@ -299,9 +298,7 @@ async fn lay_once(from: Sources<'_>, profile: i64, wish: Wish) -> Result<Option<
                 Some(Some(true)) => {}
                 Some(_) => continue,
                 None => {
-                    if !lengths.asked(&p.meta_id) {
-                        read.push((p.meta_type.clone(), p.meta_id.clone()));
-                    }
+                    read.push((p.meta_type.clone(), p.meta_id.clone()));
                     continue;
                 }
             }
