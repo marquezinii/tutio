@@ -2,9 +2,9 @@
 # Used by CI and by developers on Windows:  pwsh scripts/fetch-libmpv.ps1
 $ErrorActionPreference = "Stop"
 
-$Tag    = "2026-12-06-2a106158fb"
-$Asset  = "mpv-dev-lgpl-x86_64-20261206-git-2a106158fb.7z"
-$Sha256 = "d547484c5f86b6e5382f15f6e4721464ad8c353b909d9ec262066acbfc36440d"
+$Tag    = "2026-12-25-af4a2cd749"
+$Asset  = "mpv-dev-lgpl-x86_64-20261225-git-af4a2cd749.7z"
+$Sha256 = "f50b754efb9a9dbb86e24c203e4a3bb3aee4fc60968061d75882cf8efdc9db79"
 
 $Root = Split-Path -Parent $PSScriptRoot
 $Dest = Join-Path $Root "apps/desktop/src-tauri/lib"
