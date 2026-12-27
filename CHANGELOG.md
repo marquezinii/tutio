@@ -93,6 +93,10 @@ release is published; each GitHub release also lists every commit.
   as {\an8}. The ones inside an HLS film are in the menu, off until you pick them.
 - More HLS sources play, and a dub named only in the source's title no longer starts with
   subtitles in the same language.
+- When a title's sources play only in the apps, the list and the player say so. An add-on address
+  that can't work in a browser says why, and "See all" links no longer show an add-on's address.
+- If Tutio doesn't finish loading, it says to check the connection and offers to reload.
+- Settings says that without an account what you do stays only in that browser.
 
 ### Watching
 - **Playing starts sooner.** In automatic mode Tutio looks for sources as soon as you open a
@@ -216,6 +220,22 @@ release is published; each GitHub release also lists every commit.
   skipped instead of playing another one.
 - Android: a torrent stops downloading and sharing 30 seconds after you leave the app, and goes
   on when you return. One you picked yourself is waited for as long as it takes.
+- **A series opens where you are.** Its page starts on the episode Continue watching has, even when
+  the ones before it were never marked as seen, and follows what you watched on another device.
+- Choosing an episode brings its sources into view. Coming back from the player finds the list as
+  you left it, and "Try again" asks the add-ons that didn't answer.
+- Sources that are another site's page, such as Netflix, open there instead of failing.
+- A film with sound but no picture moves on to the next source (Android and the browser), and films
+  a server is still converting open at the beginning.
+- A film you watched further on another device opens at the newer place, even right after opening
+  Tutio. A paused film stays paused when its source is replaced.
+- Continue watching goes on to the next episode you haven't seen, a special no longer takes the
+  series out of the row, and a title taken out by mistake can be put back.
+- Player: turning the volume up brings back a muted film's sound, Esc calls off the next episode's
+  countdown, the end of a film waits for the panel you are reading, and the controls stay readable
+  over a bright picture. On phones, audio and subtitles open in a full-height panel.
+- Android: subtitles keep their italics.
+- Windows: closing the laptop's lid pauses the film, and it stays paused when the computer wakes.
 
 ### Your data
 - Settings says when something you changed on this device hasn't reached your account yet,
@@ -269,6 +289,19 @@ release is published; each GitHub release also lists every commit.
   lost, with "Export backup" right there.
 - Importing or restoring asks a slow add-on again before giving up on it, and says how many were
   left out, and why. Restoring without internet no longer leaves Home without catalogs.
+- Importing again, or restoring an old backup, no longer sends a series back to an episode you
+  finished, brings back what you removed, or undoes an add-on you set up again. The first import
+  brings your add-ons' order, and two copies of one add-on (one per debrid service) both stay.
+- A big import no longer makes every sync slow.
+- Signing out also clears cached pages and the copy an update made. The safety copy it leaves on
+  the computer is deleted after 30 days.
+- A device your account signed out says so on Home, instead of quietly not syncing.
+- When Tutio can't open its data, it says whether the disk may be full or the data is damaged, in
+  your language, and offers a newer version.
+- Trakt and SIMKL finish connecting even if Tutio was closed while you typed the code, and stay
+  connected when a hotel's network blocks them for a while.
+- Android 7 to 9: exporting a backup asks where to keep it, so it survives uninstalling.
+- Windows: uninstalling Tutio also deletes a film left in its cache.
 
 ### Look and feel
 - **What to watch tonight?** Say how long you have and what you feel like, and get three titles
@@ -322,6 +355,17 @@ release is published; each GitHub release also lists every commit.
 - Kids profiles show titles that Spain and Portugal rate for children too, and say when age
   ratings can't be checked instead of an empty screen, which then fills by itself.
 - Libraries with thousands of titles open much faster.
+- Going back to Home finds each row where you had scrolled it, and the title you had opened when
+  you use the keyboard.
+- Marking a season as seen can be undone, and keeps the dates of what you had already seen.
+- Home's highlight has a button to stop it changing by itself.
+- Tutio left open notices the new day: the calendar moves on, and an episode that came out plays.
+- Windows and Android say when they are offline.
+- "Who's watching?" opened from your avatar can be cancelled, and a forgotten PIN says where to
+  change it.
+- For screen readers, the keyboard and reduced motion: titles, errors and the next episode are
+  announced, the clock is no longer read every second, the control in use is never hidden under a
+  bar, and nothing flashes or stands still when it is loading.
 
 ### Add-ons and browsing
 - **Search finds more, and says more.** A sequel by its number ("gladiator 2"), "rick e morty"
@@ -362,6 +406,17 @@ release is published; each GitHub release also lists every commit.
 - Library › Calendar: the episodes of the series in your library and in Continue watching
   that came out in the last week or are announced for the next 30 days, day by day. Tap one
   to open its series on that episode.
+- Films from catalogs that use TMDB's ids now find their sources.
+- A series whose first add-on sends no episodes gets them from the next one, and an add-on that
+  stops answering no longer holds up every title you open.
+- If Tutio first opens without internet, its catalogs and subtitles arrive once it is back.
+- A Home row whose add-on didn't answer has a "Try again" button.
+- The Add-ons page confirms what was installed and leads back to the title you came from. Moving an
+  add-on no longer brings back one removed on another device.
+- For you learns from the whole of a long imported history, and a series stopped at a later
+  episode no longer counts as dropped.
+- Long file names, names such as "Josh O'Connor" and titles without a rating show as they should,
+  and a poster whose address stopped working gives way to the title's usual one.
 
 ### Security and privacy
 - Torrents can no longer write or delete files outside Tutio's cache on Windows.
@@ -408,6 +463,11 @@ release is published; each GitHub release also lists every commit.
   carries only Tutio's version and your system's name and version.
 - Settings › About has "Support Tutio", for anyone who wants to chip in. Tutio stays free:
   supporters only ever get cosmetic extras.
+- My account on the web: whoever forgot the password sets another with a code from the email, a
+  closed tab leaves the list of devices at the next sign-in, and deleting a profile or its history
+  leaves no name, avatar or position behind.
+- Editing a profile opens right under it, every on/off option reads the same way, and the first
+  setup no longer jumps between steps.
 
 ### Fixes
 - Closing Tutio during an episode's credits no longer drops the series from Continue watching:

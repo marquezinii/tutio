@@ -39,7 +39,8 @@ are named only in `tutio_core::keys`.
   `packages/ui/build`). `tests/live_sync.rs` is `#[ignore]`: run it with `-- --ignored` against
   the local stack (`pnpm supabase start`) when sync or `supabase/` changes, with
   `TUTIO_LIVE_URL`, `TUTIO_LIVE_KEY`, `TUTIO_LIVE_MAIL` and `TUTIO_LIVE_SECRET_KEY` taken from
-  `pnpm supabase status -o env` (the secret key lets a full run get past the sign-up limits).
+  `pnpm supabase status -o env` (the secret key lets a full run get past the sign-up limits). CI's
+  `sync-server` job runs them on `dev` (never on `main`) when sync, `supabase/` or the account page change.
   `crates/tutio-player/tests/real_mpv.rs` drives the shipped libmpv (Windows only).
 - Automatic source choice (`crates/tutio-core/src/autopick`, the player's attempts): `cargo test
   -p tutio-core --test autopick_eval -- --nocapture` plays the frozen old choice and today's on
@@ -55,7 +56,8 @@ are named only in `tutio_core::keys`.
   path filters (a test checks they agree).
 - UI: `pnpm check` (0 errors), `pnpm test:ui` (vitest; tests sit next to the code as `*.test.ts`)
   and `pnpm --filter @tutio/ui e2e` (Playwright smoke flows over the mock; browsers from
-  `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version). Texts go through `t("…")` in all five languages:
+  `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version).
+  `pnpm --filter @tutio/ui e2e:web` opens the real web build (after `node apps/web/build.mjs`). Texts go through `t("…")` in all five languages:
   `node --test scripts/i18n.test.mjs` (same keys and placeholders everywhere).
 - A Tauri command, or a struct one takes or gives: `node scripts/command-types.mjs` rewrites
   `packages/ui/src/lib/commands.rust.ts`, and `pnpm check` fails where `commands.ts` or `types.ts`
