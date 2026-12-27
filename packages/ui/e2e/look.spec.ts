@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // How the pages look, where it can be measured: nothing moves as it loads, nothing is cut, and
 // the first titles are near the top of a phone's screen.
@@ -120,3 +120,22 @@ for (const language of ["en", "pt-BR", "es", "de", "fr"]) {
     });
   });
 }
+
+test("a Windows contrast theme still shows the keyboard's place, what is chosen and the switches", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await openHome(page);
+  const line = (at: Locator) => at.evaluate((e) => getComputedStyle(e).outlineStyle);
+  await link(page, "/for-you").click();
+  await link(page, "/discover").click();
+  const card = page.locator(".poster-grid a.card");
+  await card.first().focus();
+  await page.keyboard.press("Tab");
+  await expect(card.nth(1)).toBeFocused();
+  expect(await line(card.nth(1))).toBe("solid");
+  expect(await line(card.nth(2))).toBe("none");
+  expect(await line(page.getByRole("button", { name: "Movies", pressed: true }))).toBe("solid");
+  await link(page, "/settings").click();
+  const track = page.locator(".switch .track").first();
+  await expect(track).toBeAttached();
+  expect(await line(track)).toBe("solid");
+});

@@ -1371,6 +1371,15 @@
     background: var(--snow);
     transform-origin: left;
   }
+  @media (forced-colors: active) {
+    .bar {
+      height: 6px;
+      border: 1px solid CanvasText;
+    }
+    .bar span {
+      background: Highlight;
+    }
+  }
   .actions {
     display: flex;
     flex-wrap: wrap;

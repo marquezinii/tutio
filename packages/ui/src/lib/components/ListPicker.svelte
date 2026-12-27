@@ -294,6 +294,15 @@
     translate: 0 -1.5px;
     rotate: 45deg;
   }
+  /* A contrast theme takes away what these are drawn with. */
+  @media (forced-colors: active) {
+    .rows .boxes input {
+      appearance: auto;
+    }
+    .rows .boxes input:checked::after {
+      display: none;
+    }
+  }
   .new {
     flex: none;
     color: var(--slate-2);

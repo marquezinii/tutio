@@ -403,3 +403,43 @@ video.web-player {
 html.playing video.web-player {
   display: block;
 }
+
+/* A Windows contrast theme: the system's few colours take the place of these, and the shadows are
+   gone. What only a background or a shadow told gets a line: where the keyboard is, what is
+   chosen, the switches. `!important`, over the components' own rules. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 3px solid Highlight !important;
+  }
+  :is(a, button):is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"])):not(:focus-visible) {
+    outline: 2px solid Highlight !important;
+    outline-offset: -2px;
+  }
+  /* Settings and Add-ons. */
+  .switch .track {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  .switch .track::after {
+    background: CanvasText !important;
+  }
+  .switch input:checked + .track {
+    background: Highlight !important;
+  }
+  .switch input:checked + .track::after {
+    background: HighlightText !important;
+  }
+  .switch input:focus-visible + .track {
+    outline: 3px solid Highlight !important;
+    outline-offset: 3px !important;
+  }
+  /* These are the colours, not a decoration. */
+  .swatch-row button,
+  .swatches button,
+  .sub-preview {
+    forced-color-adjust: none;
+  }
+  :is(.swatch-row, .swatches, .avatars, .sorts, .sources) button {
+    outline-offset: 2px !important;
+  }
+}

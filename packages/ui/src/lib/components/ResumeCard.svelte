@@ -315,4 +315,13 @@
     background: var(--snow);
     transform-origin: left;
   }
+  @media (forced-colors: active) {
+    .bar {
+      height: 5px;
+      border: 1px solid CanvasText;
+    }
+    .bar div {
+      background: Highlight;
+    }
+  }
 </style>
