@@ -76,15 +76,17 @@ test.describe("on a phone", () => {
 
   test("who's watching opened by mistake goes back to the page as it was left", async ({ page }) => {
     await open(page);
-    await page.evaluate(() => scrollTo(0, 200));
-    await expect.poll(() => page.evaluate(() => Math.round(scrollY))).toBe(200);
+    // All the way down, where a page that got any shorter meanwhile would show it.
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    const at = await page.evaluate(() => Math.round(scrollY));
+    expect(at).toBeGreaterThan(100);
     await avatar(page).evaluate((a: HTMLElement) => a.click());
     await expect(gate(page)).toBeVisible();
     await expect(card(page)).toBeHidden();
     await gate(page).getByRole("button", { name: "Cancel" }).click();
     await expect(gate(page)).toHaveCount(0);
     await expect(card(page)).toBeAttached();
-    expect(await page.evaluate(() => Math.round(scrollY))).toBe(200);
+    expect(await page.evaluate(() => Math.round(scrollY))).toBe(at);
     // Choosing oneself is the same; somebody else starts at home.
     await library(page);
     await avatar(page).click();

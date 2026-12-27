@@ -16,19 +16,15 @@
   const isActive = (href: string) => inSection(page.url.pathname, href);
 
   // What sits over the bar (and the page's own foot) keeps clear of it by its real height: it is
-  // taller with the system's letters enlarged, and lower with the phone held sideways.
+  // taller with the system's letters enlarged, and lower with the phone held sideways. The height
+  // stays while the bar is away ("Who's watching?"): the page under it would get shorter, and
+  // come back scrolled to another place.
   function measured(nav: HTMLElement) {
-    const root = document.documentElement.style;
-    const measure = () => root.setProperty("--bottomnav-h", `${nav.offsetHeight}px`);
+    const measure = () => document.documentElement.style.setProperty("--bottomnav-real", `${nav.offsetHeight}px`);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(nav, { box: "border-box" });
-    return {
-      destroy() {
-        ro.disconnect();
-        root.removeProperty("--bottomnav-h");
-      },
-    };
+    return { destroy: () => ro.disconnect() };
   }
 </script>
 
