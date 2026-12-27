@@ -285,7 +285,8 @@ test.describe("Add-ons", () => {
     };
     core.answers.addon_remove = () => void (list = [list[0]]);
     await watch(page);
-    await page.getByRole("button", { name: "Manage add-ons" }).click();
+    // No add-on here gives sources: the film's own page says so, and leads there.
+    await page.getByRole("region", { name: "Nothing will play yet" }).getByRole("link", { name: "Add-ons" }).click();
     const address = page.getByLabel("Add-on address");
     const said = page.getByRole("status").filter({ hasText: "More installed." });
     await address.fill("more.example/manifest.json");
