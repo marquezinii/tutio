@@ -167,20 +167,20 @@ const L = {
         h: "Cada um com o seu perfil.",
         p: "Uma pessoa instala os addons uma vez, e todos os perfis e aparelhos da família recebem, com a opção de travar para ninguém bagunçar. Até oito perfis por casa, cada um com a sua biblioteca, o seu progresso e o que já assistiu.",
         img: "profiles",
-        alt: "Tela Quem está assistindo, com quatro perfis",
+        alt: "Tela Quem está assistindo, com cinco perfis, um deles infantil",
       },
       {
         h: "Leve no PC e no celular.",
         p: "Um app nativo pequeno, sem navegador embutido: abre rápido no PC e não pesa no celular. Com uma conta grátis, a sua biblioteca e o ponto de cada episódio vão junto para os seus outros aparelhos. Sem conta, tudo funciona igual e fica só neste aqui.",
         img: "rows",
-        alt: "Fileiras de filmes lançados no ano e filmes populares",
+        alt: "Fileiras com os filmes lançados no ano e o Top 10",
         phone: "O Tutio num celular Android, com a fileira Continuar assistindo",
       },
       {
         h: "Explore sem fim.",
         p: "Filmes e séries por popularidade, lançamentos e gênero, com capas grandes e páginas que carregam enquanto você rola.",
         img: "explore",
-        alt: "Tela Explorar com filtros de gênero e uma grade de capas",
+        alt: "Tela Explorar, com filtros de gênero e uma grade de capas",
       },
     ],
     detailsTitle: "Os detalhes que fazem diferença",
@@ -318,13 +318,13 @@ const L = {
         h: "A profile for everyone.",
         p: "One person installs the add-ons once, and every profile and device in the family gets them, with a lock so nobody breaks the setup. Up to eight profiles per home, each with its own library, progress and seen marks.",
         img: "profiles",
-        alt: "Who's watching screen with four profiles",
+        alt: "Who's watching screen with five profiles, one of them for kids",
       },
       {
         h: "Light on the PC and the phone.",
         p: "A small native app with no bundled browser: quick to open on the PC and easy on the phone. With a free account, your library and the spot in every episode follow you to your other devices. Without one, everything works the same and stays on this one.",
         img: "rows",
-        alt: "Rows of this year's films and popular films",
+        alt: "Rows of this year's films and the top 10",
         phone: "Tutio on an Android phone, with the Continue watching row",
       },
       {
@@ -609,7 +609,7 @@ ${alt}
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${SITE}${path}">
-<meta property="og:image" content="${SITE}/img/og.jpg">
+<meta property="og:image" content="${SITE}/img/og-${PICTURES[lang]}.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="preload" href="/fonts/outfit-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -659,13 +659,17 @@ ${body}
 `;
 }
 
+/** The language of the app's pictures (site/shots.mjs) on each language's pages, as in their names. */
+const PICTURES = { "pt-BR": "pt", en: "en" };
+
 /** A screenshot in the light of its own picture; `phone` adds the phone layout over its corner. */
-function shot(name, alt, eager = false, phone = null) {
+function shot(lang, picture, alt, eager = false, phone = null) {
+  const name = `${picture}-${PICTURES[lang]}`;
   const lazy = ' loading="lazy" decoding="async"';
   return `<figure class="shot${phone ? " with-phone" : ""}" style="--glow:url(/img/${name}-800.webp)">
   <img src="/img/${name}.webp" srcset="/img/${name}-800.webp 800w, /img/${name}.webp 1600w" sizes="(max-width: 860px) 100vw, 1240px" width="1600" height="1000" alt="${esc(alt)}"${eager ? ' fetchpriority="high"' : lazy}>${
     phone ? `
-  <img class="phone" src="/img/phone-home.webp" width="780" height="1688" alt="${esc(phone)}"${lazy}>` : ""
+  <img class="phone" src="/img/phone-home-${PICTURES[lang]}.webp" width="780" height="1688" alt="${esc(phone)}"${lazy}>` : ""
   }
 </figure>`;
 }
@@ -676,7 +680,7 @@ const REPLAY_ICON =
 
 /** The automatic mode, acted out: add-ons answer, the sources are scored, the best fails, the next plays.
  *  The markup is the end state; the page's script rewinds it and plays it once in view. */
-function autopick(t) {
+function autopick(lang, t) {
   const d = t.demo;
   const f = t.features[0];
   // How the demo ends: the best source failed, the second one plays, the rest were never tried.
@@ -701,7 +705,7 @@ ${d.phases.map((p) => `      <li>${p}</li>`).join("\n")}
     <button class="btn small replay" type="button" hidden>${REPLAY_ICON}${d.replay}</button>
   </div>
   <figure class="demo-fig">
-    <div class="demo ranked lit" aria-hidden="true" style="--glow:url(/img/home-800.webp)">
+    <div class="demo ranked lit" aria-hidden="true" style="--glow:url(/img/home-${PICTURES[lang]}-800.webp)">
       <div class="demo-head"><b>${d.label}</b><span data-count>${d.sources.length}</span></div>
       <p class="demo-pref">${d.pref}</p>
       <ol class="srcs" style="--rows:${d.sources.length}">
@@ -768,7 +772,7 @@ function home(lang) {
     applicationCategory: "MultimediaApplication",
     operatingSystem: "Windows 10, Windows 11, Android 7+, any with a current web browser",
     downloadUrl: `${SITE}/download`,
-    screenshot: `${SITE}/img/home.webp`,
+    screenshot: `${SITE}/img/home-${PICTURES[lang]}.webp`,
     license: "https://www.gnu.org/licenses/gpl-3.0.html",
     isAccessibleForFree: true,
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
@@ -780,17 +784,17 @@ function home(lang) {
     <p class="lead">${t.lead}</p>
     ${cta}
     <p class="meta">${t.meta} <a href="#comecar">${t.howToInstall}</a>. <span data-version="${t.version}"></span></p>
-    ${shot("home", t.shotAlt, true)}
+    ${shot(lang, "home", t.shotAlt, true)}
   </div>
 </section>
-${autopick(t)}
+${autopick(lang, t)}
 <section id="recursos" class="wrap features" aria-label="${t.nav.features}">
 ${t.features
   .slice(1)
   .map(
     (f) => `  <article class="feature">
     <div class="copy"><h2>${f.h}</h2><p>${f.p}</p></div>
-    ${shot(f.img, f.alt, false, f.phone)}
+    ${shot(lang, f.img, f.alt, false, f.phone)}
   </article>`,
   )
   .join("\n")}

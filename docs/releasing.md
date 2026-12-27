@@ -43,7 +43,9 @@
   clears it too). Nothing changes on the server. The account page can go before the apps, not long
   after them: until then its "Clear the history" leaves the time watched.
 - **The site with the apps' release**: its help and home name buttons as the apps say them from
-  that release on ("Report a problem by email"), and say what add-ons are before anyone downloads.
+  that release on ("Report a problem by email"), say what add-ons are before anyone downloads, and
+  show the app as it is in that release, in each language (`node site/shots.mjs` takes the pictures
+  again; look at them before committing).
 - **The site and the account page, together** (fixes of 2026-12-26; nothing changes on the server):
   the browser now keeps the id of the account page's last session, for the next sign-in to end it,
   and the privacy policy says so. The same deploys bring the forgotten password changed with an
