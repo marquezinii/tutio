@@ -1,6 +1,7 @@
 // Dev-only stand-in for the Rust backend, used when the UI runs in a plain browser
 // (`pnpm dev` without Tauri). It talks to Cinemeta directly so screens can be designed
 // and reviewed with real artwork. Never bundled in production builds.
+import { localKey } from "./calendar";
 import { CINEMETA } from "./catalogs";
 import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { FINISHED, seriesEpisodes, upcoming } from "./episodes";
@@ -882,7 +883,7 @@ function mockFollowed() {
 /** Stand-in episodes around today (the preview reads no real air dates): each followed series
  * has one that just came out and two coming up. */
 function mockEpisodes(s: { metaId: string; metaType: string; name: string; poster?: string | null }, i: number): CalendarEpisode[] {
-  const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+  const day = (d: number) => localKey(new Date(Date.now() + d * 86_400_000));
   return [-(i + 1), i * 2 + 1, i * 3 + 8].map((d, n) => ({
     metaId: s.metaId,
     metaType: s.metaType,
