@@ -268,31 +268,4 @@
     min-width: 44px;
     font-size: 12px;
   }
-  /* A Windows contrast theme paints every background alike: how far the film is would not show. */
-  @media (forced-colors: active) {
-    .rail,
-    .knob {
-      forced-color-adjust: none;
-    }
-    .rail {
-      height: 7px;
-      background: Canvas;
-    }
-    .loaded,
-    .ghost {
-      background: none;
-    }
-    .part {
-      background: GrayText;
-    }
-    .rail > .played {
-      background: Highlight;
-    }
-    .knob {
-      background: CanvasText;
-    }
-    .track:focus-visible .knob {
-      transform: scale(1);
-    }
-  }
 </style>

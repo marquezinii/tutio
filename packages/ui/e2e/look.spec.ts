@@ -141,7 +141,7 @@ test("a Windows contrast theme still shows the keyboard's place, what is chosen 
   expect(await line(track)).toBe("solid");
 });
 
-test("a Windows contrast theme still shows how far the film is and how loud", async ({ page, context }) => {
+test("a Windows contrast theme leaves the player legible over the film", async ({ page, context }) => {
   await page.emulateMedia({ forcedColors: "active" });
   await webVersion(context, { "tt4000": {} });
   await watch(page);
@@ -150,6 +150,8 @@ test("a Windows contrast theme still shows how far the film is and how loud", as
   const played = page.locator(".rail > .played");
   await expect(played).toBeAttached();
   expect(await paint(played)).not.toBe(await paint(page.locator(".rail")));
-  const volume = page.getByRole("slider", { name: "Volume" });
-  expect(await volume.evaluate((e) => getComputedStyle(e).backgroundImage)).toContain("gradient");
+  // The shade behind the text, how loud it is, and black around the film.
+  for (const at of [page.locator(".ui .top"), page.getByRole("slider", { name: "Volume" })])
+    expect(await at.evaluate((e) => getComputedStyle(e).backgroundImage)).toContain("gradient");
+  expect(await paint(page.locator("video"))).toBe("rgb(0, 0, 0)");
 });

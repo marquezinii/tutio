@@ -2759,16 +2759,6 @@
   input[type="range"]:focus-visible {
     outline-offset: 6px;
   }
-  /* A Windows contrast theme takes the gradient out, and with it how loud it is. */
-  @media (forced-colors: active) {
-    input[type="range"] {
-      forced-color-adjust: none;
-      background: linear-gradient(to right, Highlight var(--fill, 0%), Canvas var(--fill, 0%));
-    }
-    input[type="range"]::-webkit-slider-thumb {
-      background: CanvasText;
-    }
-  }
   .source {
     display: flex;
     gap: 12px;

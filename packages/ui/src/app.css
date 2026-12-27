@@ -463,11 +463,21 @@ html.playing video.web-player {
    gone. What only a background or a shadow told gets a line: where the keyboard is, what is
    chosen, the switches. `!important`, over the components' own rules. */
 @media (forced-colors: active) {
+  :root {
+    --mark: Highlight;
+  }
+  /* The player keeps its own colours: they were made to be read over any picture, and a theme
+     would take away the shade behind them, and paint white around the film. */
+  html.playing,
+  .player {
+    forced-color-adjust: none;
+    --mark: var(--snow);
+  }
   :focus-visible {
-    outline: 3px solid Highlight !important;
+    outline: 3px solid var(--mark) !important;
   }
   :is(a, button):is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"])):not(:focus-visible) {
-    outline: 2px solid Highlight !important;
+    outline: 2px solid var(--mark) !important;
     outline-offset: -2px;
   }
   /* Settings and Add-ons. */
