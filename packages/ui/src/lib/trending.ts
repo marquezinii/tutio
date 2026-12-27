@@ -2,6 +2,8 @@ import { api } from "./api";
 import { cached, listMs } from "./cache";
 import type { MetaPreview } from "./types";
 
+/** Enough for whole rows on a wide screen (Search shows as many as fill them). */
+const COUNT = 24;
 /** As long as `api.catalog` holds a list: the first answer may be an old copy being renewed. */
 const KEPT_MS = 2 * 60_000;
 
@@ -20,7 +22,7 @@ export async function loadTrending(): Promise<MetaPreview[]> {
       // rather than keep "nothing" for the whole run. A failed load isn't cached.
       if (!c) throw NONE;
       const items = await api.catalog(c);
-      return items.filter((m, i) => items.findIndex((x) => x.id === m.id) === i).slice(0, 18);
+      return items.filter((m, i) => items.findIndex((x) => x.id === m.id) === i).slice(0, COUNT);
     });
   } catch (e) {
     if (e === NONE) return [];

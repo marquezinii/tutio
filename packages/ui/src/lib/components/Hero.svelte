@@ -11,6 +11,7 @@
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import Icon from "./Icon.svelte";
   import TitleLogo from "./TitleLogo.svelte";
+  import WideArt from "./WideArt.svelte";
 
   // `onlibrary`: a title was added to or removed from the library from here. `onerror`: a
   // short message for the person (the page shows it).
@@ -24,7 +25,6 @@
   let index = $state(0);
   // Mouse over it, keyboard focus in it or a hidden window hold the slide (never a tap).
   const pause = new HeroPause();
-  let loaded = $state<Record<string, boolean>>({});
   let logoFailed = $state<Record<string, boolean>>({});
   // Rotation stops with reduced motion or when the person turned it off in Settings.
   const rotate = $derived(!calm() && ui.heroAutoplay);
@@ -167,14 +167,7 @@
       <div class="art" aria-hidden="true">
         {#each items as m, i (`${m.id}:${i}`)}
           {#if near(i) && m.background}
-            <img
-              src={m.background}
-              alt=""
-              decoding="async"
-              fetchpriority={i === index ? "high" : "low"}
-              class:show={i === index && loaded[m.id]}
-              onload={() => (loaded = { ...loaded, [m.id]: true })}
-            />
+            <WideArt src={m.background} show={i === index} wait={pause.unseen} priority={i === index ? "high" : "low"} />
           {/if}
         {/each}
       </div>
@@ -243,7 +236,7 @@
     <div class="dots"></div>
   </div>
 {:else}
-  <div class="hero placeholder skeleton"></div>
+  <div class="hero placeholder skeleton"><div class="shade"></div></div>
 {/if}
 
 <style>
@@ -261,24 +254,23 @@
     inset: 0;
     z-index: -1;
   }
-  .art img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: center 20%;
-    opacity: 0;
-    transition: opacity var(--t-slow) ease;
-  }
-  .art img.show {
-    opacity: 1;
-  }
-  /* Bottom fades into the page, the left side keeps the copy legible on any artwork. */
+  /* The bottom fades into the page, in steps with no edge to notice, and the left side keeps the
+     copy legible on any artwork. */
   .shade {
-    background:
-      linear-gradient(to top, var(--ink) 0%, rgba(13, 16, 25, 0.6) 22%, transparent 55%),
-      linear-gradient(to right, rgba(13, 16, 25, 0.88) 0%, rgba(13, 16, 25, 0.45) 38%, transparent 68%);
+    --foot: linear-gradient(
+      to top,
+      var(--ink) 0%,
+      rgba(13, 16, 25, 0.6) 22%,
+      rgba(13, 16, 25, 0.36) 34%,
+      rgba(13, 16, 25, 0.16) 46%,
+      rgba(13, 16, 25, 0.05) 57%,
+      transparent 68%
+    );
+    background: var(--foot), linear-gradient(to right, rgba(13, 16, 25, 0.88) 0%, rgba(13, 16, 25, 0.45) 38%, transparent 68%);
+  }
+  .placeholder .shade {
+    z-index: 1;
+    background: var(--foot);
   }
   .copy {
     width: min(620px, 52vw);
@@ -429,6 +421,21 @@
   .stage {
     display: contents;
   }
+  /* A very wide window would leave a strip of the picture, half of it under the shade: the words
+     keep to the page's own colour on the left, and the picture has the rest. */
+  @media (min-width: 2100px) {
+    .hero {
+      height: clamp(520px, 80vh, max(820px, 32vw));
+    }
+    .art {
+      left: auto;
+      width: 72%;
+      mask-image: linear-gradient(to right, transparent, rgba(0, 0, 0, 0.35) 14%, #000 38%);
+    }
+    .shade {
+      background: var(--foot), linear-gradient(to right, rgba(13, 16, 25, 0.88) 0, rgba(13, 16, 25, 0.45) 720px, transparent 1240px);
+    }
+  }
   /* Phone: the title as a rounded card over a glow of its own colours, like the streaming
      apps; swiping sideways changes title, the dots sit under the card. */
   :global(html.mobile) .hero {
@@ -501,8 +508,7 @@
   }
   :global(html.mobile) .facts {
     justify-content: center;
-    flex-wrap: nowrap;
-    gap: 12px;
+    gap: 4px 12px;
     margin-top: 12px;
     font-size: 13px;
     white-space: nowrap;
@@ -510,15 +516,18 @@
   :global(html.mobile) .desc {
     display: none;
   }
+  /* With the system's letters enlarged the two buttons take a line each. */
   :global(html.mobile) .actions {
+    flex-wrap: wrap;
     width: 100%;
     margin-top: 16px;
     gap: 10px;
   }
   :global(html.mobile) .actions .btn {
     flex: 1;
-    height: 42px;
-    padding: 0 12px;
+    height: auto;
+    min-height: 42px;
+    padding: 6px 12px;
     justify-content: center;
     font-size: 14.5px;
   }
@@ -530,5 +539,54 @@
   }
   :global(html.mobile) .rotation {
     bottom: 6px;
+  }
+  /* Held sideways: the card is as wide as the screen, with the words on its left and the dots in
+     its corner. */
+  @media (orientation: landscape) and (max-height: 480px) {
+    :global(html.mobile) .hero {
+      padding-top: calc(var(--topbar-h) + 4px);
+    }
+    :global(html.mobile) .stage {
+      width: 100%;
+      height: calc(100vh - var(--topbar-h) - var(--bottomnav-h) - 20px);
+      aspect-ratio: auto;
+    }
+    :global(html.mobile) .shade {
+      background:
+        linear-gradient(to right, rgba(8, 10, 16, 0.9), rgba(8, 10, 16, 0.5) 38%, transparent 68%),
+        linear-gradient(to top, rgba(8, 10, 16, 0.6), transparent 50%);
+    }
+    :global(html.mobile) .copy {
+      align-items: flex-start;
+      width: min(400px, 56%);
+      padding: 0 0 20px 24px;
+      text-align: left;
+    }
+    :global(html.mobile) .logo {
+      --logo-x: left;
+      --logo-w: 300px;
+      --logo-h: 84px;
+      justify-content: flex-start;
+    }
+    :global(html.mobile) .facts {
+      justify-content: flex-start;
+    }
+    :global(html.mobile) .actions {
+      width: 300px;
+    }
+    :global(html.mobile) .dots {
+      position: absolute;
+      right: calc(var(--gutter) + 14px);
+      bottom: 16px;
+      margin: 0;
+    }
+    :global(html.mobile) .dots.beside {
+      right: calc(var(--gutter) + 46px);
+    }
+    :global(html.mobile) .rotation {
+      z-index: 1;
+      right: calc(var(--gutter) + 14px);
+      bottom: 16px;
+    }
   }
 </style>

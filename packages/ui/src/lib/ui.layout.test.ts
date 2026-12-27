@@ -13,7 +13,7 @@ it("the_posters_change_size_with_the_arrangement_of_the_screen", async () => {
   expect(width()).toBe("clamp(140px, 11vw, 186px)");
   Object.assign(window, { innerWidth: 500 });
   window.dispatchEvent(new Event("resize"));
-  expect(width()).toBe("112px");
+  expect(width()).toBe("clamp(92px, calc((min(100vw, 100vh) - 52px) / 3.35), 132px)");
   Object.assign(window, { innerWidth: 1280 });
   window.dispatchEvent(new Event("resize"));
   expect(width()).toBe("clamp(140px, 11vw, 186px)");

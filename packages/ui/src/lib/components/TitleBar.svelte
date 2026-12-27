@@ -89,12 +89,14 @@
   }
 
   const isActive = (href: string) => inSection(page.url.pathname, href);
+  /** Artwork goes up under the bar on these pages. */
+  const over = $derived(!bare && !layout.mobile && /^\/($|detail\/|for-you$)/.test(page.url.pathname));
 </script>
 
 <!-- The window has no other frame: under a dialog its buttons and the bar they sit on (the drag
      area) stay usable, and bare, under Welcome and "who's watching?", all of it does.
      Tucked away on a phone (html.bar-hidden), it comes back for a keyboard that reaches it. -->
-<header class="bar" class:solid class:bare class:mobile={layout.mobile} class:web={inWeb} data-tauri-drag-region data-modal-keep={bare || undefined} onfocusin={(e) => (e.target as Element).matches(":focus-visible") && document.documentElement.classList.remove("bar-hidden")}>
+<header class="bar" class:solid class:bare class:over class:mobile={layout.mobile} class:web={inWeb} data-tauri-drag-region data-modal-keep={bare || undefined} onfocusin={(e) => (e.target as Element).matches(":focus-visible") && document.documentElement.classList.remove("bar-hidden")}>
   {#if !bare && layout.mobile}
     <!-- Phone: brand and profile; search and the sections live in the bottom bar. -->
     <a class="brand" href="/" aria-label={t("nav.homeLink")}>
@@ -250,6 +252,31 @@
   }
   .bar.solid::before {
     opacity: 1;
+  }
+  /* Over artwork the scrim goes on past the bar and ends by degrees, or it reads as a dark band
+     stuck to the window. */
+  .bar.over:not(.solid) {
+    background: none;
+  }
+  .bar.over::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: -2;
+    height: 120px;
+    background: linear-gradient(
+      rgba(8, 10, 16, 0.8),
+      rgba(8, 10, 16, 0.7) 22%,
+      rgba(8, 10, 16, 0.5) 42%,
+      rgba(8, 10, 16, 0.26) 62%,
+      rgba(8, 10, 16, 0.09) 82%,
+      transparent
+    );
+    transition: opacity var(--t-med) var(--ease-out);
+    pointer-events: none;
+  }
+  .bar.over.solid::after {
+    opacity: 0;
   }
   /* No window controls at the end: the profile lines up with the page. */
   .bar.web:not(.mobile) {
@@ -410,6 +437,10 @@
   .controls .close:hover {
     background: #c42b1c;
     color: #fff;
+  }
+  /* Thin grey lines get lost in a bright picture. */
+  .bar.over:not(.solid) :is(nav a:not(.active, :hover), .tool:not(:hover), .controls button:not(:hover)) {
+    color: rgba(245, 245, 245, 0.84);
   }
   .bar.mobile {
     transition:

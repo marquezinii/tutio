@@ -492,6 +492,24 @@
     background: transparent;
     backdrop-filter: none;
   }
+  /* Held sideways there is no height for a line of their own: they are in the top bar. */
+  @media (orientation: landscape) and (max-height: 480px) {
+    :global(html.mobile) .rows.bare {
+      padding-top: calc(var(--topbar-h) + 16px);
+    }
+    :global(html.mobile) .chips {
+      top: 0;
+      left: calc(120px + var(--safe-left));
+      right: calc(64px + var(--safe-right));
+      z-index: 51;
+      align-items: center;
+      height: var(--topbar-h);
+      padding: var(--safe-top) 0 0;
+    }
+    .chips::before {
+      display: none;
+    }
+  }
   .chip {
     display: inline-flex;
     align-items: center;

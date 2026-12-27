@@ -14,9 +14,25 @@
     { href: "/settings", icon: "settings", label: () => t("nav.settings") },
   ];
   const isActive = (href: string) => inSection(page.url.pathname, href);
+
+  // What sits over the bar (and the page's own foot) keeps clear of it by its real height: it is
+  // taller with the system's letters enlarged, and lower with the phone held sideways.
+  function measured(nav: HTMLElement) {
+    const root = document.documentElement.style;
+    const measure = () => root.setProperty("--bottomnav-h", `${nav.offsetHeight}px`);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(nav, { box: "border-box" });
+    return {
+      destroy() {
+        ro.disconnect();
+        root.removeProperty("--bottomnav-h");
+      },
+    };
+  }
 </script>
 
-<nav class="bottom" aria-label={t("nav.main")}>
+<nav class="bottom" aria-label={t("nav.main")} use:measured>
   {#each items as item (item.href)}
     {@const on = isActive(item.href)}
     <a href={item.href} class:on aria-current={on ? "page" : undefined}>
@@ -89,10 +105,35 @@
     background: rgba(245, 245, 245, 0.14);
   }
   .label {
-    max-width: 100%;
+    /* About its fifth of the bar: with the system's letters at twice the size the last name would
+       be off the screen. */
+    max-width: 21.5vw;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* Held sideways there is little height: the name beside its icon, and the bar no taller than a
+     thumb needs. */
+  @media (orientation: landscape) and (max-height: 480px) {
+    .bottom {
+      padding-block: 0 var(--safe-bottom);
+    }
+    a {
+      flex-direction: row;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 0 2px;
+      font-size: 12.5px;
+    }
+    .pill {
+      flex: none;
+      width: 40px;
+      height: 28px;
+    }
+    .dot {
+      right: 7px;
+    }
   }
   @media (prefers-reduced-transparency: reduce) {
     .bottom {

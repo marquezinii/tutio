@@ -18,6 +18,8 @@
   --topbar-h: 60px;
   --gutter: clamp(28px, 4vw, 64px);
   --poster-w: clamp(140px, 11vw, 186px);
+  /* Under each row of titles. */
+  --row-gap: 40px;
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Ubuntu, sans-serif;
   --font-display: "Outfit Variable", var(--font-ui);
@@ -43,7 +45,9 @@ html.mobile {
   --topbar-h: calc(54px + var(--safe-top));
   --bottomnav-h: calc(62px + var(--safe-bottom));
   --gutter: 16px;
-  --poster-w: 116px;
+  /* The medium size of ui.svelte.ts, which sets the person's. */
+  --poster-w: clamp(92px, calc((min(100vw, 100vh) - 52px) / 3.35), 132px);
+  --row-gap: 26px;
   -webkit-tap-highlight-color: transparent;
 }
 html.mobile body {
@@ -156,6 +160,13 @@ img {
 .page-title {
   font-size: 34px;
   margin-bottom: 24px;
+}
+/* A phone's screen is for the titles. */
+html.mobile .page {
+  padding-top: calc(var(--topbar-h) + 12px);
+}
+html.mobile .page-title {
+  font-size: 28px;
 }
 
 .btn {
@@ -446,4 +457,44 @@ video.web-player {
 }
 html.playing video.web-player {
   display: block;
+}
+
+/* A Windows contrast theme: the system's few colours take the place of these, and the shadows are
+   gone. What only a background or a shadow told gets a line: where the keyboard is, what is
+   chosen, the switches. `!important`, over the components' own rules. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 3px solid Highlight !important;
+  }
+  :is(a, button):is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"])):not(:focus-visible) {
+    outline: 2px solid Highlight !important;
+    outline-offset: -2px;
+  }
+  /* Settings and Add-ons. */
+  .switch .track {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  .switch .track::after {
+    background: CanvasText !important;
+  }
+  .switch input:checked + .track {
+    background: Highlight !important;
+  }
+  .switch input:checked + .track::after {
+    background: HighlightText !important;
+  }
+  .switch input:focus-visible + .track {
+    outline: 3px solid Highlight !important;
+    outline-offset: 3px !important;
+  }
+  /* These are the colours, not a decoration. */
+  .swatch-row button,
+  .swatches button,
+  .sub-preview {
+    forced-color-adjust: none;
+  }
+  :is(.swatch-row, .swatches, .avatars, .sorts, .sources) button {
+    outline-offset: 2px !important;
+  }
 }

@@ -265,6 +265,10 @@
     inset: calc(var(--topbar-h) + 28px) var(--gutter) auto;
     z-index: 2;
   }
+  /* Where the page's own head is (`.page`). */
+  :global(html.mobile) .over {
+    top: calc(var(--topbar-h) + 12px);
+  }
   .over :global(.head) {
     justify-content: space-between;
   }
@@ -310,6 +314,9 @@
   .without-best {
     margin-top: 0;
     padding-top: calc(var(--topbar-h) + 136px);
+  }
+  :global(html.mobile) .without-best {
+    padding-top: calc(var(--topbar-h) + 120px);
   }
   .note {
     display: flex;

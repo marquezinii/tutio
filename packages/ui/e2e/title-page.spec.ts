@@ -90,6 +90,20 @@ test("a black logo is turned light and lines up with the text under it", async (
   expect(box.width / box.height).toBeCloseTo(200 / 60, 1);
 });
 
+test("the name is written while the logo is on its way", async ({ page }) => {
+  await home(page, { about: { logo: "https://logos.test/black.png" } });
+  let answer = () => {};
+  const held = new Promise<void>((r) => (answer = r));
+  await page.route("https://logos.test/**", async (route) => (await held, route.fallback()));
+  await open(page, MOVIE);
+  const written = page.locator("h1 .written");
+  await expect(written).toHaveText("Bad Day");
+  await expect(written).toHaveCSS("opacity", "1");
+  answer();
+  await expect(page.getByRole("heading", { name: "Bad Day", level: 1 }).getByRole("img")).toHaveCSS("opacity", "1");
+  await expect(written).toHaveCount(0);
+});
+
 test("a logo whose site doesn't let it be read still shows, as it is", async ({ page }) => {
   await home(page, { about: { logo: "https://logos.test/black.png" }, noCors: true });
   await open(page, MOVIE);
@@ -165,7 +179,7 @@ test("a series left in the middle of an episode says where, and can start it ove
   // The mock has the series half way through its third episode, and the two before it unmarked.
   await open(page, SERIES);
   await expect(page.getByRole("button", { name: "Resume 15:00" })).toBeVisible();
-  await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30:00 left/);
+  await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30 min left/);
   await page.getByRole("button", { name: "Watch from the start" }).click();
   await expect(page).toHaveURL(/\/player/);
 });
@@ -185,8 +199,11 @@ test("marking a season as seen leaves out what hasn't come out", async ({ page }
   const rows = page.locator("ol > li");
   // Nor does "the ones before" offer it.
   await rows.nth(2).hover();
+  const at = (await rows.nth(2).boundingBox())!.y;
   await page.getByRole("button", { name: "Mark episode 3 as seen" }).click();
   await expect(page.locator(".earlier")).toContainText("The episode before this one");
+  // The list stays under the pointer.
+  expect((await rows.nth(2).boundingBox())!.y).toBe(at);
   await page.getByRole("button", { name: "Mark season as seen" }).click();
   await expect(rows.nth(0)).toHaveClass(/\bseen\b/);
   await expect(rows.nth(1)).not.toHaveClass(/\bseen\b/);
@@ -213,7 +230,7 @@ test("picking sources by hand, Watch still means the episode to watch next", asy
   // The mock has the series half way through its third episode, and the two before it unmarked.
   await open(page, SERIES);
   await expect(page.getByRole("button", { name: "Resume 15:00" })).toBeVisible();
-  await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30:00 left/);
+  await expect(page.locator(".progress")).toHaveText(/S1 E3\s*30 min left/);
   await page.getByRole("button", { name: "Watch S1 E3" }).click();
   await expect(sources(page).getByRole("heading", { name: "Sources" })).toContainText("S1 E3, Three");
 });
@@ -318,33 +335,40 @@ test.describe("on a phone", () => {
     expect(new Set(tops).size).toBe(1);
   });
 
-  test("the lists panel doesn't grow under the bottom bar when the lists arrive", async ({ page, context }) => {
+  test("the lists open as a sheet over the bottom bar, and a new one is made in it", async ({ page, context }) => {
     const core = await webVersion(context);
+    let lists = [0, 1, 2, 3, 4].map((i) => ({ uid: `l${i}`, name: `List ${i}`, items: 0 }));
+    let holding: string[] = [];
     let answer = () => {};
     const held = new Promise<void>((r) => (answer = r));
-    core.answers.lists_list = async () => {
-      await held;
-      return [0, 1, 2, 3, 4].map((i) => ({ uid: `l${i}`, name: `List ${i}`, items: 0 }));
+    core.answers.lists_list = async () => (await held, lists);
+    core.answers.lists_with = () => holding;
+    core.answers.list_create = ({ name }: { name: string }) => {
+      const list = { uid: "new", name, items: 0 };
+      lists = [...lists, list];
+      return list;
     };
+    core.answers.list_add = ({ uid }: { uid: string }) => void (holding = [...holding, uid]);
     await page.goto("/detail/movie/tt4000");
     const button = page.getByRole("button", { name: "Lists", exact: true });
-    const bar = page.locator("nav.bottom");
-    await expect(button).toBeVisible();
-    // Room below the button for the panel while it loads, not for the panel with its lists.
-    const at = (await button.boundingBox())!;
-    const height = page.viewportSize()!.height - (await bar.boundingBox())!.y;
-    await page.setViewportSize({ width: page.viewportSize()!.width, height: Math.round(at.y + at.height + 190 + height) });
     await button.tap();
-    const panel = page.locator("#list-picker");
-    await expect(panel).toContainText("…");
+    const sheet = page.getByRole("dialog", { name: "Save to a list" });
+    await expect(sheet).toContainText("…");
     answer();
-    await expect(panel.getByRole("checkbox")).toHaveCount(5);
-    await expect
-      .poll(async () => {
-        const [p, b] = [(await panel.boundingBox())!, (await bar.boundingBox())!];
-        return p.y + p.height <= b.y;
-      })
-      .toBe(true);
+    const boxes = sheet.getByRole("checkbox");
+    await expect(boxes).toHaveCount(5);
+    await expect(boxes.first()).toBeInViewport({ ratio: 1 });
+    // The last row can be reached: nothing of the page's is over it.
+    await sheet.getByRole("button", { name: "New list" }).tap();
+    const name = sheet.getByRole("textbox", { name: "New list" });
+    await expect(name).toBeFocused();
+    await name.fill("Sunday films");
+    await sheet.getByRole("button", { name: "Create" }).tap();
+    await expect(sheet.getByRole("checkbox", { name: "Sunday films" })).toBeChecked();
+    // A tap on the dimmed page closes it, and the page is as it was.
+    await page.touchscreen.tap(20, 20);
+    await expect(sheet).toHaveCount(0);
+    await expect(button).toBeFocused();
   });
 });
 
@@ -788,8 +812,13 @@ test.describe("the list of sources", () => {
       const title = page.getByRole("heading", { level: 1 });
       await expect(title).toBeVisible();
       expect(await title.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
-      // On one line, not broken.
-      expect((await title.boundingBox())!.height).toBeLessThan(60);
+      // On one line, not broken (the heading itself keeps the room of a logo).
+      const words = await title.evaluate((e) => {
+        const all = document.createRange();
+        all.selectNodeContents(e);
+        return all.getBoundingClientRect().height;
+      });
+      expect(words).toBeLessThan(60);
     });
   });
 });

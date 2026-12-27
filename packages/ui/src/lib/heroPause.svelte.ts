@@ -14,8 +14,13 @@ export class HeroPause {
   #hidden = $state(false);
   #offscreen = $state(false);
 
+  /** Nobody can see it. */
+  get unseen(): boolean {
+    return this.#hidden || this.#offscreen;
+  }
+
   get paused(): boolean {
-    return this.#hover || this.#keyFocus || this.#hidden || this.#offscreen;
+    return this.#hover || this.#keyFocus || this.unseen;
   }
 
   pointerEnter(pointerType: string) {

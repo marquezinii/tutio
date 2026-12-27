@@ -53,6 +53,7 @@ Becos sem saída conhecidos e o que cada um mostra:
 | Conectado a uma rede sem internet (página de login do hotel, linha caída) | "Você está conectado, mas nada responde…" | Nenhuma: recomeça sozinho quando algo responde · Tentar de novo |
 | Página de Addons vazia | "Nenhum addon ainda. O Tutio não tem filmes nem séries próprios…" (para quem não é o principal, com a trava: "{nome do principal} ainda não instalou nenhum addon") | Colar o endereço · Importar |
 | Lista de add-ons não carregou | "Não foi possível carregar os catálogos…" | Tentar de novo |
+| Busca: nada encontrado | "Nada encontrado para “{busca}”…" | Os títulos "Em alta", logo abaixo (abrir um deles não guarda a busca entre as recentes) |
 | Busca: parte dos catálogos não respondeu | "Não foi possível carregar este catálogo de {addon}.", uma vez por add-on, abaixo do que foi achado ou do "nada encontrado" | Tentar de novo |
 | Fileiras todas escondidas | "Todas as fileiras estão escondidas." | Escolher fileiras (Ajustes) |
 | Biblioteca vazia | "Sua biblioteca está vazia" | Explorar títulos |

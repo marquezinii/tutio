@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatDate, t } from "#lib/i18n/index.svelte.ts";
   import type { Progress, Video } from "#lib/types.ts";
-  import { episodeLabel, formatTime, resume } from "#lib/playback.svelte.ts";
+  import { episodeLabel, leftText, resume } from "#lib/playback.svelte.ts";
   import Icon from "./Icon.svelte";
   import { ART_RETRY_MS, artCandidates, cardBackground } from "#lib/ui.svelte.ts";
   import { localized, onVisible, request } from "#lib/localize.svelte.ts";
@@ -87,7 +87,7 @@
     <div class="play"><Icon name="tplay" size={22} fill /></div>
     <div class="meta">
       <span class="title">{name}</span>
-      <span class="sub">{#if episode}<b>{episode}</b>{/if}{comes ? t("player.comingOn", { date: formatDate(comes, { day: "numeric", month: "short", year: "numeric" }) }) : upNext ? t("resume.upNext") : t("resume.left", { time: formatTime(left) })}</span>
+      <span class="sub">{#if episode}<b>{episode}</b>{/if}{comes ? t("player.comingOn", { date: formatDate(comes, { day: "numeric", month: "short", year: "numeric" }) }) : upNext ? t("resume.upNext") : t("resume.left", { time: leftText(left) })}</span>
     </div>
     {#if !upNext}<div class="bar"><div style:transform={`scaleX(${pct / 100})`}></div></div>{/if}
   </div>
@@ -159,6 +159,10 @@
     flex: 0 0 auto;
     display: block;
     outline: none;
+  }
+  /* Wide enough for most names, and for a part of the next one to show. */
+  :global(html.mobile) .card {
+    width: calc(var(--poster-w) * 2.05);
   }
   .art {
     position: relative;
@@ -306,5 +310,14 @@
     height: 100%;
     background: var(--snow);
     transform-origin: left;
+  }
+  @media (forced-colors: active) {
+    .bar {
+      height: 5px;
+      border: 1px solid CanvasText;
+    }
+    .bar div {
+      background: Highlight;
+    }
   }
 </style>

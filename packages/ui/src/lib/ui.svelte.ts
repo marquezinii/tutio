@@ -66,11 +66,12 @@ const POSTER_W: Record<PosterSize, string> = {
   medium: "clamp(140px, 11vw, 186px)",
   large: "clamp(170px, 14vw, 236px)",
 };
-// Phones: about three and a half posters across a row, as in the streaming apps.
+// Phones: about a third of one more poster at the edge, on any of them, so a row is seen to go on.
+// (52px: the margin and the three gaps before it.) Held sideways they keep their size.
 const POSTER_W_PHONE: Record<PosterSize, string> = {
-  small: "96px",
-  medium: "112px",
-  large: "132px",
+  small: "clamp(76px, calc((min(100vw, 100vh) - 64px) / 4.3), 104px)",
+  medium: "clamp(92px, calc((min(100vw, 100vh) - 52px) / 3.35), 132px)",
+  large: "clamp(120px, calc((min(100vw, 100vh) - 40px) / 2.4), 170px)",
 };
 
 function apply() {

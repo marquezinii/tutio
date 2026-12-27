@@ -95,6 +95,23 @@ for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 700 }]) 
   });
 }
 
+test("a row's arrows bring whole posters in line with its title, both ways", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 700 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openHome(page, { films: 60 });
+  const films = await scrollToRow(page, "Popular movies");
+  await films.locator(".track").hover();
+  const margin = (await films.locator("a.card").first().boundingBox())!.x;
+  /** Whose poster is at the margin. */
+  const first = () => films.locator("a.card").evaluateAll((all, x) => all.findIndex((c) => Math.abs(c.getBoundingClientRect().left - x) < 2), margin);
+  const stops: number[] = [];
+  for (const way of ["Next", "Next", "Previous", "Previous"]) {
+    await films.locator(".track").getByRole("button", { name: way }).click();
+    stops.push(await first());
+  }
+  expect(stops).toEqual([7, 14, 7, 0]);
+});
+
 // Channels and videos come with wide pictures: their rows are lower than the others.
 test("a row of wide pictures keeps its place at its own height", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 400 });
@@ -139,13 +156,13 @@ test("a row whose add-on didn't answer can be asked again there", async ({ page 
 test("a card taken out of Continue watching by mistake can be put back", async ({ page }) => {
   await openHome(page);
   const going = row(page, "Continue watching");
-  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30:00 left");
+  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30 min left");
   await going.getByRole("link", { name: /Show 1/ }).hover();
   await page.getByRole("button", { name: "Remove Show 1 from Continue watching" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Show 1 removed from Continue watching" })).toBeVisible();
   await expect(going.getByRole("link", { name: /Show 1/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30:00 left");
+  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30 min left");
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
 

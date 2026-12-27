@@ -12,6 +12,7 @@
   import { api } from "#lib/api.ts";
   import { catalogName, exploreKey, typeRank } from "#lib/catalogs.ts";
   import DiscoverHead from "#lib/components/DiscoverHead.svelte";
+  import GridPlaceholders from "#lib/components/GridPlaceholders.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import KidsReason from "#lib/components/KidsReason.svelte";
   import PosterCard from "#lib/components/PosterCard.svelte";
@@ -19,7 +20,9 @@
   import { genreLabel } from "#lib/genres.ts";
   import { locale, t, tn } from "#lib/i18n/index.svelte.ts";
   import { inTab } from "#lib/pageStorage.ts";
+  import { layout } from "#lib/layout.svelte.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { PosterGrid } from "#lib/posterGrid.svelte.ts";
   import { savedObject, text } from "#lib/saved.ts";
   import { seenFilter } from "#lib/seenTitles.svelte.ts";
   import { isKids, viewerStorageKey } from "#lib/session.svelte.ts";
@@ -195,6 +198,7 @@
   // Its button leaves as it is pressed. From the keyboard, the first title found takes the
   // focus, or what is said when there was none.
   let grid = $state<HTMLElement>();
+  const fit = new PosterGrid();
   let lookedFrom = -1;
   function pressKeepLooking(e: MouseEvent) {
     lookedFrom = e.detail === 0 ? shown.length : -1;
@@ -250,6 +254,14 @@
 
 <svelte:head><title>{t("discover.title")} | Tutio</title></svelte:head>
 
+{#snippet lists()}
+  {#each forType as c, i (`${exploreKey(c)}:${i}`)}
+    <button aria-pressed={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
+      {catalogName(c)}{#if multiAddon}<small>{c.addonName}</small>{/if}
+    </button>
+  {/each}
+{/snippet}
+
 <div class="page">
   <DiscoverHead current="/discover">
     {#if types.length > 1}
@@ -264,9 +276,7 @@
   </DiscoverHead>
 
   {#if catalogs === null}
-    <div class="poster-grid">
-      {#each Array(18) as _, i (i)}<div class="ph skeleton"></div>{/each}
-    </div>
+    <div class="poster-grid" use:fit.watch><GridPlaceholders n={fit.screenful} /></div>
   {:else if listFailed}
     <div class="empty">
       <h2>{t("discover.loadFailed")}</h2>
@@ -282,13 +292,14 @@
     </div>
   {:else}
     {#if forType.length > 1}
-      <div class="sorts" role="group" aria-label={t("discover.list")}>
-        {#each forType as c, i (`${exploreKey(c)}:${i}`)}
-          <button aria-pressed={current === c} class:active={current === c} onclick={() => pickCatalog(c)}>
-            {catalogName(c)}{#if multiAddon}<small>{c.addonName}</small>{/if}
-          </button>
-        {/each}
-      </div>
+      {#if layout.mobile}
+        <!-- One line, which scrolls: the titles start higher. -->
+        <div class="sorts">
+          <ScrollRow label={t("discover.list")} current={current && exploreKey(current)}>{@render lists()}</ScrollRow>
+        </div>
+      {:else}
+        <div class="sorts" role="group" aria-label={t("discover.list")}>{@render lists()}</div>
+      {/if}
     {/if}
 
     {#if current && current.genres.length}
@@ -314,13 +325,13 @@
       </p>
     {/if}
 
-    <div class="poster-grid" bind:this={grid}>
+    <div class="poster-grid" bind:this={grid} use:fit.watch>
       {#each shown as meta (meta.id)}
         <PosterCard {meta} />
       {/each}
       <!-- Between two pages with nothing to show the placeholders stay, or they would blink. -->
       {#if loading || (hiddenPages > 0 && !resting && !done && !failed)}
-        {#each Array(shown.length ? 6 : 18) as _, i (i)}<div class="ph skeleton"></div>{/each}
+        <GridPlaceholders n={shown.length ? fit.after(shown.length) : fit.screenful} />
       {/if}
     </div>
 
@@ -397,6 +408,16 @@
     border-radius: 2px;
     background: var(--snow);
   }
+  :global(html.mobile) .sorts {
+    --gap: 22px;
+    display: block;
+    margin-bottom: 8px;
+  }
+  :global(html.mobile) .sorts button {
+    flex: none;
+    min-height: 44px;
+    white-space: nowrap;
+  }
   .tabs button:hover,
   .sorts button:hover,
   .chips button:hover {
@@ -417,6 +438,9 @@
   }
   .chips {
     margin: 0 0 26px;
+  }
+  :global(html.mobile) .chips {
+    margin-bottom: 16px;
   }
   .chips button {
     padding: 6px 14px;
@@ -444,10 +468,6 @@
   }
   .seen-note button:hover {
     color: var(--snow);
-  }
-  .ph {
-    aspect-ratio: 2 / 3;
-    border-radius: var(--radius-m);
   }
   .end {
     display: flex;

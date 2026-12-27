@@ -188,6 +188,9 @@ export function formatTime(secs: number | null | undefined): string {
   return h > 0 ? `${h}:${m.toString().padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
+/** How long is left of something, as one plans an evening: "30 min", "1h 3m". */
+export const leftText = (secs: number): string => runtimeText(`${Math.max(1, Math.ceil(secs / 60))} min`);
+
 /** The kinds of content the app has its own words for (`type.<kind>` and `type.<kind>.one`). */
 const KNOWN_TYPES = new Set(["movie", "series", "channel", "tv"]);
 

@@ -10,6 +10,7 @@
   import { artCandidates } from "#lib/ui.svelte.ts";
   import Icon from "./Icon.svelte";
   import TitleLogo from "./TitleLogo.svelte";
+  import WideArt from "./WideArt.svelte";
 
   /**
    * How "For you" opens: one title, and the reason it is there, drawn from what the profile
@@ -31,7 +32,6 @@
   const id = $derived(meta.id);
   const loc = $derived(localized(meta));
   let gaveUp = $state(false);
-  let loaded = $state<string | null>(null);
   let logoFailed = $state<string | null>(null);
   let seedFailed = $state<string | null>(null);
   $effect(() => {
@@ -74,16 +74,7 @@
 <section class="best" aria-label={t("forYou.best")}>
   <div class="art" aria-hidden="true">
     {#if meta.background}
-      {#key id}
-        <img
-          src={meta.background}
-          alt=""
-          decoding="async"
-          fetchpriority="high"
-          class:show={loaded === id}
-          onload={() => (loaded = id)}
-        />
-      {/key}
+      <WideArt src={meta.background} />
     {/if}
   </div>
   <div class="shade" aria-hidden="true"></div>
@@ -147,17 +138,6 @@
     position: absolute;
     inset: 0;
     z-index: -1;
-  }
-  .art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: center 20%;
-    opacity: 0;
-    transition: opacity var(--t-slow) ease;
-  }
-  .art img.show {
-    opacity: 1;
   }
   .shade {
     background:
@@ -268,8 +248,8 @@
   }
   :global(html.mobile) .shade {
     background:
-      linear-gradient(to top, var(--ink) 4%, rgba(13, 16, 25, 0.55) 42%, transparent 74%),
-      linear-gradient(to bottom, rgba(13, 16, 25, 0.88) 0%, rgba(13, 16, 25, 0.66) 34%, transparent 62%);
+      linear-gradient(to top, var(--ink) 2%, rgba(13, 16, 25, 0.62) 24%, transparent 48%),
+      linear-gradient(to bottom, rgba(13, 16, 25, 0.74) 0%, rgba(13, 16, 25, 0.6) 36%, transparent 60%);
   }
   :global(html.mobile) .why {
     margin-bottom: 14px;
