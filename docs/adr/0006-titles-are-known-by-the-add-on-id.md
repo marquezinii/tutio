@@ -23,6 +23,7 @@ and a wrong match would mix two people's histories in a way nobody can undo.
 - When a title's own page names its IMDb id (as its id, or as the video a film plays:
   `behaviorHints.defaultVideoId`), Tutio goes by that one (`AddonClient::meta`): it is the add-on's
   word, not a mapping of ours. Nothing kept under the card's id is rewritten; the title's page
-  reads both.
+  reads both. The device remembers the pairs it met (`ui/lib/titleIds.ts`), so that the card shows what
+  its page keeps: the seen mark, and the library button of Home's highlight.
 - Reading a season and an episode out of an id is a guess per format (`autopick::episode_of`,
   `import::meta_id_of`, the player's file hint), made where it is needed; nothing stores them.

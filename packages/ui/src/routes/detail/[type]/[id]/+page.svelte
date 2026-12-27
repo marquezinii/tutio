@@ -31,6 +31,7 @@
   import SeasonPicker from "#lib/components/SeasonPicker.svelte";
   import { TouchedMarks, landSeen, saveMarks } from "#lib/marks.ts";
   import { noteSeen, refreshSeen } from "#lib/seenTitles.svelte.ts";
+  import { noteTitleId } from "#lib/titleIds.ts";
   import { now } from "#lib/today.svelte.ts";
   import { nothingPlays } from "#lib/sources.ts";
   import { type SourceGroup, keptSources, openTitleView, sourcesAsked } from "#lib/titleView.ts";
@@ -338,7 +339,10 @@
         meta = m;
         // Its IMDb id took the place of the one in the address (`AddonClient::meta`), which a
         // card saved it to the library by.
-        if (m.id !== metaId) lookUp(m.id, metaId);
+        if (m.id !== metaId) {
+          noteTitleId(metaId, m.id);
+          lookUp(m.id, metaId);
+        }
         const target = wanted ? m.videos.find((v) => v.id === wanted) : undefined;
         season = target ? (target.season ?? 0) : (seasons[0]?.season ?? null);
         openedAt = target?.id ?? null;

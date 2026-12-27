@@ -4,6 +4,7 @@
   import { genreLabel } from "#lib/genres.ts";
   import { errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
   import { LibraryButton } from "#lib/libraryButton.svelte.ts";
+  import { pageIdOf } from "#lib/titleIds.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import type { Match, MetaPreview } from "#lib/types.ts";
   import { artCandidates } from "#lib/ui.svelte.ts";
@@ -54,7 +55,7 @@
     { list: () => api.library(), add: (m) => api.addToLibrary(m), remove: (x) => api.removeFromLibrary(x) },
     () => onerror(t("detail.libraryReadFailed")),
   );
-  $effect(() => library.open(id));
+  $effect(() => library.open(id, pageIdOf(id)));
   $effect(() => {
     const off = listen("sync-changed", () => library.refresh());
     return () => {

@@ -4,6 +4,7 @@
   import { api, listen } from "#lib/api.ts";
   import { HeroPause } from "#lib/heroPause.svelte.ts";
   import { LibraryButton } from "#lib/libraryButton.svelte.ts";
+  import { pageIdOf } from "#lib/titleIds.ts";
   import type { MetaPreview } from "#lib/types.ts";
   import { calm, saveUi, ui } from "#lib/ui.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
@@ -59,7 +60,7 @@
   );
   const currentId = $derived(current?.id);
   $effect(() => {
-    if (currentId) library.open(currentId);
+    if (currentId) library.open(currentId, pageIdOf(currentId));
   });
   // Another device changed the library: the button follows, like the My List row below.
   $effect(() => {

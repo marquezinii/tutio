@@ -8,6 +8,7 @@ const { noteCalendar } = await import("./newEpisodes.svelte");
 const { session } = await import("./session.svelte");
 const { cacheExpire } = await import("./cache");
 const { ui } = await import("./ui.svelte");
+const { noteTitleId } = await import("./titleIds");
 
 const newEpisodeOf = (...newEpisodes: string[]) => noteCalendar({ episodes: [], followed: 1, missing: 0, newEpisodes });
 const mark = (itemId: string, metaId = itemId, metaType = "movie") => ({ itemId, metaId, metaType, name: metaId });
@@ -41,6 +42,15 @@ describe("the titles a profile has seen", () => {
     seenTitles.mockResolvedValue(["tt2"]);
     await refreshSeen();
     expect([showsSeen("tt1"), showsSeen("tt2")]).toEqual([false, true]);
+  });
+
+  // A TMDB catalog lists the film by TMDB's id; its page, and so its mark, go by IMDb's.
+  it("include_a_card_whose_page_goes_by_another_id", async () => {
+    seenTitles.mockResolvedValue(["tt0133093"]);
+    await refreshSeen();
+    expect(showsSeen("tmdb:603")).toBe(false);
+    noteTitleId("tmdb:603", "tt0133093");
+    expect([showsSeen("tmdb:603"), showsSeen("tmdb:604")]).toEqual([true, false]);
   });
 
   // A page and its rows open together: one ask, not ten.

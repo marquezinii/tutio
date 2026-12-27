@@ -7,6 +7,7 @@ import { api } from "./api";
 import { cacheRevision } from "./cache";
 import { hasNewEpisode } from "./newEpisodes.svelte";
 import { isKids, viewer } from "./session.svelte";
+import { pageIdOf } from "./titleIds";
 import type { SeenMark } from "./types";
 import { ui } from "./ui.svelte";
 
@@ -16,11 +17,14 @@ let seen = $state.raw<{ who: string; ids: ReadonlySet<string> } | null>(null);
 let out: { who: string; revision: number; asked: number; answer: Promise<void> } | null = null;
 
 const known = () => (seen?.who === viewer() ? seen.ids : null);
+/** By the id of the title's card, or the one its page goes by. */
+const has = (ids: ReadonlySet<string>, id: string) => ids.has(id) || ids.has(pageIdOf(id) ?? id);
 
 /** The title was seen whole, as far as it goes. A series with a new episode wasn't: its own
  * badge says so, in the check's place. */
 export function showsSeen(id: string): boolean {
-  return !!known()?.has(id) && !hasNewEpisode(id);
+  const ids = known();
+  return !!ids && has(ids, id) && !hasNewEpisode(id);
 }
 
 /** Asks again. What was there stays when it fails, or when the answer comes after a switch to
@@ -68,7 +72,7 @@ export const FIRST_SEEN_WAIT_MS = 1000;
  * everything: children see the same film again and again, and the switch is a grown-up's. */
 export function seenNow(): ((id: string) => boolean) | null {
   const ids = ui.hideSeen && !isKids() ? known() : null;
-  return ids && ((id) => ids.has(id) && !hasNewEpisode(id));
+  return ids && ((id) => has(ids, id) && !hasNewEpisode(id));
 }
 
 /**
