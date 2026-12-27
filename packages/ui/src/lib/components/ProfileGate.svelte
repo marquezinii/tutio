@@ -40,6 +40,8 @@
   const back = $derived(mayGoBack() ? () => void open(session.active) : undefined);
   $effect(() => {
     if (back) return closeOnBack(back);
+    // After a while without use a page waits under it: Back would walk that page's history unseen.
+    if (pageWaits()) return closeOnBack(() => {});
   });
 
   /** Settings opens as the profile in use, which nobody chose yet: its PIN is asked too. */
