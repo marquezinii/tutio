@@ -366,6 +366,17 @@ release is published; each GitHub release also lists every commit.
 - For screen readers, the keyboard and reduced motion: titles, errors and the next episode are
   announced, the clock is no longer read every second, the control in use is never hidden under a
   bar, and nothing flashes or stands still when it is loading.
+- Home's highlight is sharp and evenly lit on large screens, and the top bar fades into the artwork
+  instead of ending in a dark band.
+- A row's arrows stop at whole posters. Posters no longer jump as Explore and Library load, and a
+  search that finds nothing offers what is popular.
+- What is left of a title reads "30 min left" instead of "30:00 left".
+- On a phone, a title's artwork shows clearly with the logo below the faces, For you's is no longer
+  blacked out, rows show part of the next poster, and Library and Explore start much higher up.
+- On a phone, "Save to a list" opens as a sheet from the bottom, and Home fits a phone held sideways.
+- Marking an episode as seen no longer moves the list, episodes without a picture show the title's
+  artwork, and a title's name is there while its logo loads.
+- Everything stays in view with a Windows contrast theme, or with Android's text enlarged.
 
 ### Add-ons and browsing
 - **Search finds more, and says more.** A sequel by its number ("gladiator 2"), "rick e morty"
