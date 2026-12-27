@@ -1,9 +1,15 @@
 <script lang="ts">
-  import { errorText, t } from "$lib/i18n/index.svelte";
-  import { api } from "$lib/api";
-  import Icon from "$lib/components/Icon.svelte";
-  import type { Addon, AddonsAccess } from "$lib/types";
-  import type { MessageKey } from "$lib/i18n/en";
+  import { tick } from "svelte";
+  import { afterNavigate } from "$app/navigation";
+  import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
+  import { needsApp, setupPage } from "#lib/addonSetup.ts";
+  import { api, inWeb, listen } from "#lib/api.ts";
+  import { addonLink } from "#lib/addonLink.svelte.ts";
+  import { CINEMETA } from "#lib/catalogs.ts";
+  import Icon from "#lib/components/Icon.svelte";
+  import { typeLabel } from "#lib/playback.svelte.ts";
+  import type { Addon, AddonsAccess } from "#lib/types.ts";
+  import type { MessageKey } from "#lib/i18n/en.ts";
 
   let addons = $state<Addon[]>([]);
   let url = $state("");
@@ -14,16 +20,37 @@
   let armed = $state<string | null>(null);
   const editable = $derived(access?.editable ?? true);
 
+  // Sent here by a title that found nothing to play: the way back to it.
+  let fromTitle = $state(false);
+  afterNavigate(({ from }) => (fromTitle = /^\/(detail\/|player)/.test(from?.url.pathname ?? "")));
+
   // Set once the list has answered: an empty list before that is "not here yet", not "none".
   let loaded = $state(false);
+  // New orders on their way to the database: until they are there, the list on screen is right.
+  let ordering = 0;
   const load = () =>
     api
       .addons()
-      .then((a) => ((addons = a), (loaded = true)))
+      .then((a) => {
+        if (!ordering) addons = a;
+        loaded = true;
+      })
       .catch((e) => (error = String(e)));
+  const loadAccess = () => api.addonsAccess().then((a) => (access = a)).catch(() => {});
   $effect(() => {
     load();
-    api.addonsAccess().then((a) => (access = a)).catch(() => {});
+    loadAccess();
+    // Add-ons installed on another device, and the lock switched on the account's page.
+    const offSync = listen("sync-changed", () => {
+      load();
+      loadAccess();
+    });
+    // The ones Tutio installs by itself (R-ADD-1), and what one gained since (R-ADD-10).
+    const offAddons = listen("addons-changed", load);
+    return () => {
+      offSync.then((f) => f());
+      offAddons.then((f) => f());
+    };
   });
 
   async function attempt(work: () => Promise<unknown>) {
@@ -36,14 +63,38 @@
     await load();
   }
 
+  // An "Install" button on the web filled the address in (R-ADD-2). Any page can: who asks is
+  // said while it is still that address, and only the person's own press installs it.
+  let linked = $state<string | null>(null);
+  $effect(() => {
+    if (!addonLink.asked) return;
+    url = linked = addonLink.asked;
+    error = null;
+    addonLink.asked = null;
+  });
+  const askedFrom = $derived(linked && url === linked ? new URL(linked).host : null);
+
+  let tried = $state("");
+  // The add-on just refused isn't set up yet: the page where that is done (R-ADD-11).
+  const toSetUp = $derived(error?.includes("addon_needs_setup") ? setupPage(tried) : null);
+  const unreachable = $derived(inWeb && !!error?.includes("request_failed") && needsApp(tried, location.protocol));
+  let installed = $state<Addon | null>(null);
+  async function add(address: string) {
+    tried = address;
+    installed = null;
+    installed = await api.installAddon(address);
+  }
+
   async function install(e: SubmitEvent) {
     e.preventDefault();
     if (!url.trim()) return;
     busy = true;
     error = null;
+    const installing = url;
     try {
-      await api.installAddon(url);
-      url = "";
+      await add(installing);
+      // Another link may have come meanwhile.
+      if (url === installing) url = "";
       await load();
     } catch (err) {
       error = String(err);
@@ -58,12 +109,13 @@
       return;
     }
     armed = null;
+    if (installed?.transportUrl === a.transportUrl) installed = null;
     attempt(() => api.removeAddon(a.transportUrl));
   }
 
   // Free add-ons with no pirated content: catalogs, subtitles, public-domain films.
   const RECOMMENDED: { url: string; name: string; text: MessageKey }[] = [
-    { url: "https://v3-cinemeta.strem.io/manifest.json", name: "Cinemeta", text: "addons.recCinemeta" },
+    { url: CINEMETA, name: "Cinemeta", text: "addons.recCinemeta" },
     { url: "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json", name: "Streaming Catalogs", text: "addons.recStreaming" },
     { url: "https://opensubtitles-v3.strem.io/manifest.json", name: "OpenSubtitles", text: "addons.recSubtitles" },
     { url: "https://caching.stremio.net/publicdomainmovies.now.sh/manifest.json", name: "Public Domain Movies", text: "addons.recPublicDomain" },
@@ -72,46 +124,45 @@
   let adding = $state<string | null>(null);
   async function addRecommended(r: (typeof RECOMMENDED)[number]) {
     adding = r.url;
-    await attempt(() => api.installAddon(r.url));
+    await attempt(() => add(r.url));
     adding = null;
   }
 
   const toggle = (a: Addon) => attempt(() => api.setAddonEnabled(a.transportUrl, !a.enabled));
 
-  /**
-   * An add-on's own settings page (keys, providers, languages), as Stremio opens it:
-   * `…/manifest.json` → `…/configure`, in the system browser. It hands back a new address,
-   * installed here like any other. Only https.
-   */
-  function configureUrl(a: Addon): string | null {
-    if (!a.manifest.behaviorHints.configurable) return null;
-    try {
-      const u = new URL(a.transportUrl);
-      if (u.protocol !== "https:" || !/\/manifest\.json$/.test(u.pathname)) return null;
-      u.pathname = u.pathname.replace(/\/manifest\.json$/, "/configure");
-      return u.toString();
-    } catch {
-      return null;
-    }
-  }
   function configure(url: string) {
     api.openLink(url).catch((e) => (error = String(e)));
   }
 
-  function move(i: number, dir: -1 | 1) {
+  // Where the add-on just moved is now, read out.
+  let place = $state("");
+  async function move(button: HTMLButtonElement, i: number, dir: -1 | 1) {
     const j = i + dir;
     if (j < 0 || j >= addons.length) return;
     const next = [...addons];
     [next[i], next[j]] = [next[j], next[i]];
-    addons = next; // instant feedback, then persist (reloads the real order on failure)
-    api.reorderAddons(next.map((a) => a.transportUrl)).catch((e) => {
-      error = String(e);
-      load();
-    });
+    addons = next; // instant feedback, then persist and take what is there
+    ordering++;
+    api
+      .reorderAddons(next.map((a) => a.transportUrl))
+      .catch((e) => (error = String(e)))
+      .finally(() => {
+        if (--ordering === 0) load();
+      });
+    place = t("addons.place", { name: next[j].manifest.name, place: j + 1, total: next.length });
+    // The row that moves takes the focus out of its button, and so does the end of the list.
+    const focused = document.activeElement === button;
+    await tick();
+    if (focused) (button.disabled ? button.parentElement?.querySelector<HTMLElement>("button:enabled") : button)?.focus();
   }
 </script>
 
+<svelte:head><title>{t("addons.title")} | Tutio</title></svelte:head>
+
 <div class="page addons">
+  {#if fromTitle}
+    <button class="icon-btn back" onclick={() => history.back()} aria-label={t("common.back")}><Icon name="back" size={22} /></button>
+  {/if}
   <h1 class="page-title">{t("addons.title")}</h1>
   <p class="muted lead">
     {t("addons.lead")} <a class="inline" href="/import">{t("addons.importLink")}</a>
@@ -120,14 +171,45 @@
   {#if !editable && access}
     <p class="locked"><Icon name="check" size={16} />{t("addons.lockedBy", { main: access.mainName })}</p>
   {:else}
+  {#if askedFrom}<p class="asked" role="status">{t("addons.fromLink", { host: askedFrom })}</p>{/if}
   <form onsubmit={install}>
-    <input class="field" placeholder="https://example.com/manifest.json" bind:value={url} disabled={busy} />
-    <button class="btn primary" disabled={busy}>
-      <Icon name="plus" size={18} />{busy ? t("addons.installing") : t("addons.install")}
-    </button>
+    <label for="addon-url">{t("addons.urlLabel")}</label>
+    <small id="addon-url-hint" class="muted">{t("addons.urlHint")}</small>
+    <div class="line">
+      <input
+        id="addon-url"
+        class="field"
+        type="text"
+        inputmode="url"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false"
+        placeholder="https://example.com/manifest.json"
+        aria-describedby="addon-url-hint"
+        bind:value={url}
+        disabled={busy}
+      />
+      <button class="btn primary" disabled={busy || !url.trim()}>
+        <Icon name="plus" size={18} />{busy ? t("addons.installing") : t("addons.install")}
+      </button>
+    </div>
   </form>
   {/if}
-  {#if error}<p class="err" role="alert">{errorText(error)}</p>{/if}
+  <div role="status">
+    {#if installed && !error}<p class="done"><Icon name="check" size={16} />{t("addons.installed", { name: installed.manifest.name })}</p>{/if}
+  </div>
+  {#if error}
+    <p class="err" role="alert">{unreachable ? t("addons.needsApp") : errorTextOr(error, "err.unexpected")}</p>
+    {#if unreachable}
+      <a class="btn small" href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
+    {/if}
+    {#if toSetUp}
+      {@const page = toSetUp}
+      <button class="btn small" onclick={() => configure(page)} title={t("addons.configureHint")}>
+        <Icon name="settings" size={16} />{t("addons.configure")}
+      </button>
+    {/if}
+  {/if}
 
   {#if loaded && addons.length === 0}
     <p class="muted empty">
@@ -139,15 +221,20 @@
     </p>
   {/if}
 
+  {#if addons.length}
+    <h2 class="yours">{t("addons.yours")}</h2>
+    {#if editable && addons.length > 1}<p class="muted order-hint">{t("addons.orderHint")}</p>{/if}
+  {/if}
+  <p class="said" role="status">{place}</p>
   <ul>
     {#each addons as a, i (a.transportUrl)}
-      <li class:off={!a.enabled}>
+      <li class:off={!a.enabled} class:wraps={armed === a.transportUrl}>
         {#if editable}
         <div class="order">
-          <button class="icon-btn mini" onclick={() => move(i, -1)} disabled={i === 0} aria-label={t("addons.moveUp", { name: a.manifest.name })}>
+          <button class="icon-btn mini" onclick={(e) => move(e.currentTarget, i, -1)} disabled={i === 0} aria-label={t("addons.moveUp", { name: a.manifest.name })}>
             <Icon name="left" size={16} />
           </button>
-          <button class="icon-btn mini" onclick={() => move(i, 1)} disabled={i === addons.length - 1} aria-label={t("addons.moveDown", { name: a.manifest.name })}>
+          <button class="icon-btn mini" onclick={(e) => move(e.currentTarget, i, 1)} disabled={i === addons.length - 1} aria-label={t("addons.moveDown", { name: a.manifest.name })}>
             <Icon name="right" size={16} />
           </button>
         </div>
@@ -163,15 +250,15 @@
           <div class="name">{a.manifest.name} <span class="muted">v{a.manifest.version}</span></div>
           {#if a.manifest.description}<div class="muted desc">{a.manifest.description}</div>{/if}
           <div class="tags">
-            {#each a.manifest.types as ty, i (`${ty}:${i}`)}<span>{ty}</span>{/each}
+            {#each a.manifest.types as ty, i (`${ty}:${i}`)}<span>{typeLabel(ty)}</span>{/each}
             {#if a.manifest.behaviorHints.p2p}<span>p2p</span>{/if}
           </div>
         </div>
         {#if editable}
-        {@const setup = configureUrl(a)}
+        {@const setup = a.manifest.behaviorHints.configurable ? setupPage(a.transportUrl) : null}
         {#if setup}
           <button class="btn small" onclick={() => configure(setup)} title={t("addons.configureHint")}>
-            <Icon name="settings" size={16} /><span class="cfg">{t("addons.configure")}</span>
+            <Icon name="settings" size={16} /><span>{t("addons.configure")}</span>
           </button>
         {/if}
         <label class="switch" title={a.enabled ? t("addons.enabled") : t("addons.disabled")}>
@@ -188,6 +275,7 @@
         >
           <Icon name="trash" size={18} />
         </button>
+        {#if armed === a.transportUrl}<p class="confirm">{t("addons.confirmRemove", { name: a.manifest.name })}</p>{/if}
         {/if}
       </li>
     {/each}
@@ -266,17 +354,48 @@
     background: rgba(240, 122, 122, 0.2);
     color: var(--danger);
   }
+  .asked {
+    padding: 14px 16px;
+    border-radius: var(--radius-m);
+    background: var(--ink-2);
+    margin: 0 0 20px;
+    overflow-wrap: anywhere;
+  }
   .lead {
     margin: -12px 0 24px;
     font-size: 15px;
-    max-width: 640px;
+    /* About 78 characters a line. */
+    max-width: 540px;
   }
   form {
+    display: grid;
+    gap: 8px;
+  }
+  form label {
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--slate-2);
+  }
+  form small {
+    margin-top: -6px;
+    font-size: 13.5px;
+  }
+  .line {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
   }
+  .yours {
+    margin-top: 36px;
+    font-size: 20px;
+  }
+  .order-hint {
+    margin: 4px 0 0;
+    font-size: 14px;
+  }
   form .field {
-    flex: 1;
+    flex: 1 1 260px;
+    min-width: 0;
   }
   form .btn {
     height: 46px;
@@ -284,10 +403,31 @@
   .err {
     color: var(--danger);
   }
+  .back {
+    margin: 0 0 12px -8px;
+  }
+  .done {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 14px 0 0;
+    color: var(--ok);
+    overflow-wrap: anywhere;
+  }
+  /* Read out, not drawn: the list shows it. */
+  .said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   ul {
     list-style: none;
     padding: 0;
-    margin: 28px 0 0;
+    margin: 14px 0 0;
     display: grid;
     gap: 10px;
   }
@@ -299,9 +439,41 @@
     border-radius: var(--radius-l);
     background: var(--ink-2);
   }
-  /* Phones: the gear alone, the row is narrow. */
-  :global(html.mobile) .cfg {
-    display: none;
+  /* The words for the second tap, on a line of their own: the bin stays under the finger. */
+  li.wraps {
+    flex-wrap: wrap;
+  }
+  .confirm {
+    flex-basis: 100%;
+    margin: 0;
+    text-align: right;
+    font-size: 13.5px;
+    color: var(--danger);
+    overflow-wrap: anywhere;
+  }
+  /* Phones: what the add-on is on one line, what you can do with it on the next. */
+  :global(html.mobile) li {
+    flex-wrap: wrap;
+    gap: 12px 8px;
+    padding: 14px;
+  }
+  :global(html.mobile) .logo {
+    order: -2;
+    width: 44px;
+    height: 44px;
+  }
+  :global(html.mobile) .info {
+    order: -1;
+    flex-basis: calc(100% - 60px);
+    margin-left: 4px;
+  }
+  :global(html.mobile) .order {
+    flex-direction: row;
+    margin-right: auto;
+  }
+  :global(html.mobile) .mini {
+    width: 44px;
+    height: 40px;
   }
   .logo {
     width: 52px;
@@ -316,7 +488,7 @@
   .logo img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
   }
   .info {
     flex: 1;
@@ -331,6 +503,7 @@
   }
   .tags {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin-top: 8px;
   }

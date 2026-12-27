@@ -1,11 +1,14 @@
 import { goto } from "$app/navigation";
-import { loadPlayerPrefs } from "./playerPrefs.svelte";
+import { playerPrefs } from "./playerPrefs.svelte";
+import { viewer } from "./session.svelte";
+import type { PickedDub } from "./player/audio";
 import type { Binge, Candidate, MetaPreview, Progress, SourceMode, Stream, Video } from "./types";
-import { t } from "./i18n/index.svelte";
+import { locale, t } from "./i18n/index.svelte";
 import type { MessageKey } from "./i18n/en";
+import { savedObject } from "./saved";
 
 /** What the player page should play next. Set before navigating to /player. */
-export interface PlaybackRequest {
+interface PlaybackRequest {
   /** A specific link (picked by hand or saved). Absent: automatic mode picks one. */
   stream?: Stream;
   /** Addon that served `stream`, so its result counts toward that addon's history. */
@@ -17,19 +20,32 @@ export interface PlaybackRequest {
   speed?: number;
   /** The link the previous episode played from: automatic mode prefers the same release. */
   binge?: Binge;
+  /** The audio track picked by hand in the previous episode: this one's closest is played. */
+  dub?: PickedDub;
+  /** The address of the title's page, when it is right behind the player in the history. */
+  fromTitle?: string;
   meta: MetaPreview;
   video?: Video;
   videoId: string;
 }
 
-export const playback = $state<{ request: PlaybackRequest | null }>({ request: null });
+// A navigation hands one request to the player. Browser history must never replay a previous
+// viewer's source or revive a request after the player has consumed it.
+let pending: { who: string; request: PlaybackRequest } | null = null;
 
-/** Source choice mode, loaded at startup and changed in Settings. */
-export const sourcePrefs = $state<{ mode: SourceMode }>({ mode: "auto" });
+export function queuePlayback(request: PlaybackRequest) {
+  pending = { who: viewer(), request };
+}
 
-export async function loadSourcePrefs() {
-  const p = await loadPlayerPrefs();
-  sourcePrefs.mode = p.sourceMode === "manual" ? "manual" : "auto";
+export function takePlayback(): PlaybackRequest | null {
+  const next = pending;
+  pending = null;
+  return next?.who === viewer() ? next.request : null;
+}
+
+/** Settings, Resume and the title page all read the same saved choice. */
+export function sourceMode(): SourceMode {
+  return playerPrefs.sourceMode === "manual" ? "manual" : "auto";
 }
 
 /** Same identity the backend uses (`autopick::source_key`), to skip sources already tried. */
@@ -47,6 +63,20 @@ export function streamKey(s: Stream): string {
 export function isTorrentStream(s: Stream): boolean {
   if (s.url && !s.url.startsWith("magnet:")) return false;
   return !!s.infoHash || !!s.url?.startsWith("magnet:");
+}
+
+/** Sources that are only a page of another site ("watch it on Netflix"): opened outside Tutio. */
+export function isOutsideLink(s: Stream): boolean {
+  return !s.url && !s.infoHash && !s.ytId && /^https:\/\//i.test(s.externalUrl ?? "");
+}
+
+/**
+ * The sources of an add-on's answer worth a line in the list: what the player plays, and pages of
+ * other sites, which a kids profile isn't sent to. The rest (YouTube, an odd address) would only
+ * fail. The order is the backend's `Stream::source()`.
+ */
+export function listedStreams(streams: Stream[], kids: boolean): Stream[] {
+  return streams.filter((s) => s.url || s.infoHash || (!kids && isOutsideLink(s)));
 }
 
 /** The link an episode played from, for the next episode to prefer the same release. */
@@ -70,6 +100,18 @@ export function runtimeMinutes(runtime?: string | null): number | undefined {
 }
 
 /**
+ * An add-on's runtime as a title's page says it: "142 min" is "2h 22m" (each language's own
+ * short units). Under an hour, or in words this can't read, it stays as it came.
+ */
+export function runtimeText(runtime: string): string {
+  const mins = runtimeMinutes(runtime);
+  if (mins === undefined || mins < 60) return runtime;
+  const part = (n: number, unit: string) =>
+    new Intl.NumberFormat(locale(), { style: "unit", unit, unitDisplay: "narrow" }).format(n);
+  return [part(Math.floor(mins / 60), "hour"), mins % 60 ? part(mins % 60, "minute") : ""].filter(Boolean).join(" ");
+}
+
+/**
  * Below how many seconds a file can't be the film or episode but a debrid service's
  * "downloading…" or error clip (Torrentio, Comet and MediaFusion answer an uncached file with
  * one), which would otherwise "play", count as a success and end the title in seconds. 0: no
@@ -81,27 +123,31 @@ export function placeholderLimit(type: string, runtimeMins?: number): number {
   return runtimeMins !== undefined && runtimeMins >= 20 ? 120 : 60;
 }
 
-/** Whether a file `durationSecs` long is such a clip (see `placeholderLimit`). */
-export function placeholderClip(durationSecs: number, type: string, runtimeMins?: number): boolean {
-  return durationSecs > 0 && durationSecs < placeholderLimit(type, runtimeMins);
-}
-
 /**
- * Season and episode from an id like "tt0944947:2:5". Other add-ons use ids such as
- * "kitsu:12345:5" (show, then episode), which are not seasons.
+ * Season and episode from an id like "tt0944947:2:5". A Kitsu id ("kitsu:12345:5") is the show,
+ * then the episode, with no season.
  */
 export function episodeOf(videoId: string): Video | undefined {
   const parts = videoId.split(":");
-  if (parts.length < 3 || parts[0] === "kitsu") return undefined;
+  if (parts.length < 3) return undefined;
   const season = Number(parts[parts.length - 2]);
   const episode = Number(parts[parts.length - 1]);
-  const plausible = Number.isInteger(season) && Number.isInteger(episode) && season >= 0 && season <= 100;
+  if (!Number.isInteger(episode)) return undefined;
+  if (parts[0] === "kitsu") return { id: videoId, episode };
+  const plausible = Number.isInteger(season) && season >= 0 && season <= 100;
   return plausible ? { id: videoId, season, episode } : undefined;
+}
+
+/** The episode an id names, as the cards say it: "S1 E2", or "Episode 41" without seasons. */
+export function episodeLabel(videoId: string): string | null {
+  const v = episodeOf(videoId);
+  if (!v) return null;
+  return v.season == null ? t("detail.episode", { n: v.episode ?? "" }) : t("episode.short", { s: v.season, e: v.episode ?? 0 });
 }
 
 /** Start playing right away; the player finds the best source itself. */
 export function playAuto(meta: MetaPreview, videoId: string, video?: Video, fromStart = false) {
-  playback.request = { meta, video: video ?? episodeOf(videoId), videoId, fromStart };
+  queuePlayback({ meta, video: video ?? episodeOf(videoId), videoId, fromStart });
   goto("/player");
 }
 
@@ -114,20 +160,20 @@ export function resume(p: Progress): boolean {
   let stream: Stream | undefined;
   if (p.stream) {
     try {
-      stream = JSON.parse(p.stream) as Stream;
+      const saved = savedObject(p.stream);
+      if (saved.url || saved.infoHash || saved.ytId || saved.externalUrl) stream = saved as unknown as Stream;
     } catch {
       stream = undefined;
     }
   }
-  if (!stream && sourcePrefs.mode !== "auto") return false;
-  playback.request = {
+  if (!stream && sourceMode() !== "auto") return false;
+  queuePlayback({
     stream,
     meta: { id: p.metaId, type: p.metaType, name: p.name, poster: p.poster, background: p.background, genres: [] },
-    // An episode id without seasons (kitsu:12:5) is still an episode: the player needs it to
-    // find the next one.
+    // An id that doesn't say which episode is still one: the player needs it to find the next.
     video: episodeOf(p.videoId) ?? (p.videoId !== p.metaId ? { id: p.videoId } : undefined),
     videoId: p.videoId,
-  };
+  });
   goto("/player");
   return true;
 }
@@ -142,17 +188,21 @@ export function formatTime(secs: number | null | undefined): string {
   return h > 0 ? `${h}:${m.toString().padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
-const KNOWN_TYPES = ["movie", "series", "channel", "tv"] as const;
+/** How long is left of something, as one plans an evening: "30 min", "1h 3m". */
+export const leftText = (secs: number): string => runtimeText(`${Math.max(1, Math.ceil(secs / 60))} min`);
+
+/** The kinds of content the app has its own words for (`type.<kind>` and `type.<kind>.one`). */
+const KNOWN_TYPES = new Set(["movie", "series", "channel", "tv"]);
 
 /** An add-on's own type ("anime", "podcasts") as a label: "Anime". */
 const capitalized = (type: string) => type.charAt(0).toLocaleUpperCase() + type.slice(1);
 
 /** Plural label for a content type ("Movies"); unknown addon types show as they come, capitalized. */
 export function typeLabel(type: string): string {
-  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}` as MessageKey) : capitalized(type);
+  return KNOWN_TYPES.has(type) ? t(`type.${type}` as MessageKey) : capitalized(type);
 }
 
 /** Singular label for a content type ("Movie"). */
 export function typeLabelOne(type: string): string {
-  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`type.${type}.one` as MessageKey) : capitalized(type);
+  return KNOWN_TYPES.has(type) ? t(`type.${type}.one` as MessageKey) : capitalized(type);
 }

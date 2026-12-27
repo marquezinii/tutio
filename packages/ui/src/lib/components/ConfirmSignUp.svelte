@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { api } from "$lib/api";
-  import { errorText, t } from "$lib/i18n/index.svelte";
+  import { api } from "#lib/api.ts";
+  import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
+  import { holdUpdatesWhileOpen } from "#lib/updater.svelte.ts";
 
   /**
    * Last step of creating an account: the code emailed to the address. The server answers
@@ -17,17 +18,10 @@
   let code = $state("");
   let busy = $state(false);
   let error = $state<string | null>(null);
-
-  // The person goes to their email for the code: an update must not restart the app under this
-  // screen meanwhile (Android). Renewed while it stays open; on leaving, the hold runs out by
-  // itself instead of being lifted, which would also lift one a link just set.
-  $effect(() => {
-    const renew = () => api.holdUpdates(15 * 60 * 1000);
-    renew();
-    const timer = setInterval(renew, 10 * 60 * 1000);
-    return () => clearInterval(timer);
-  });
   let note = $state<string | null>(null);
+
+  // The person goes to their email for the code: no update restarts the app under this screen.
+  $effect(() => holdUpdatesWhileOpen());
 
   async function confirm(e: SubmitEvent) {
     e.preventDefault();
@@ -37,7 +31,7 @@
       await api.syncConfirmSignUp(email, code, password);
       await ondone();
     } catch (err) {
-      error = errorText(err);
+      error = errorTextOr(err, "err.sync_auth_failed");
     } finally {
       busy = false;
     }
@@ -51,7 +45,7 @@
       await api.syncSignUp(email, password);
       note = t("reset.resent");
     } catch (err) {
-      error = errorText(err);
+      error = errorTextOr(err, "err.sync_auth_failed");
     } finally {
       busy = false;
     }

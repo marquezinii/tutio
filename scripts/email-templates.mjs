@@ -11,64 +11,132 @@ const COPY = {
     en: {
       title: "Your code to create your Tutio account",
       intro: "Someone (hopefully you) is creating a Tutio account with {{ .Email }}. Type this code in the app to finish:",
-      expiry: "The code works for one hour.",
+      expiry: "The code works for 15 minutes.",
       ignore: "Didn't ask for it? Ignore this email: no account is created without the code.",
     },
     "pt-BR": {
       title: "Seu código para criar a conta do Tutio",
       intro: "Alguém (esperamos que você) está criando uma conta do Tutio com {{ .Email }}. Digite este código no app para concluir:",
-      expiry: "O código vale por uma hora.",
+      expiry: "O código vale por 15 minutos.",
       ignore: "Não foi você? Ignore este e-mail: nenhuma conta é criada sem o código.",
     },
     es: {
       title: "Tu código para crear tu cuenta de Tutio",
       intro: "Alguien (esperamos que tú) está creando una cuenta de Tutio con {{ .Email }}. Escribe este código en la app para terminar:",
-      expiry: "El código vale por una hora.",
+      expiry: "El código vale durante 15 minutos.",
       ignore: "¿No lo pediste? Ignora este correo: no se crea ninguna cuenta sin el código.",
     },
     fr: {
       title: "Votre code pour créer votre compte Tutio",
       intro: "Quelqu'un (vous, espérons-le) crée un compte Tutio avec {{ .Email }}. Saisissez ce code dans l'application pour terminer :",
-      expiry: "Le code est valable une heure.",
+      expiry: "Le code est valable 15 minutes.",
       ignore: "Ce n'était pas vous ? Ignorez cet e-mail : aucun compte n'est créé sans le code.",
     },
     de: {
       title: "Dein Code für dein Tutio-Konto",
       intro: "Jemand (hoffentlich du) erstellt ein Tutio-Konto mit {{ .Email }}. Gib diesen Code in der App ein, um fertig zu werden:",
-      expiry: "Der Code gilt eine Stunde.",
+      expiry: "Der Code gilt 15 Minuten.",
       ignore: "Das warst nicht du? Ignoriere diese E-Mail: Ohne den Code wird kein Konto erstellt.",
+    },
+  },
+  // "Get a code by email instead" (R-SYNC-12): signs a device in to an existing account. It
+  // never creates one (the app asks with create_user: false).
+  magic_link: {
+    en: {
+      title: "Your code to sign in to Tutio",
+      intro: "Someone (hopefully you or your family) wants to sign a device in to the Tutio account {{ .Email }}. Type this code on that device:",
+      expiry: "The code works once, for 15 minutes.",
+      ignore: "Didn't ask for it? Ignore this email: nobody signs in without the code, and your password stays the same.",
+    },
+    "pt-BR": {
+      title: "Seu código para entrar no Tutio",
+      intro: "Alguém (esperamos que você ou sua família) quer entrar com um aparelho na conta do Tutio {{ .Email }}. Digite este código nesse aparelho:",
+      expiry: "O código vale uma vez, por 15 minutos.",
+      ignore: "Não foi você? Ignore este e-mail: ninguém entra sem o código, e sua senha continua a mesma.",
+    },
+    es: {
+      title: "Tu código para entrar en Tutio",
+      intro: "Alguien (esperamos que tú o tu familia) quiere entrar con un dispositivo en la cuenta de Tutio {{ .Email }}. Escribe este código en ese dispositivo:",
+      expiry: "El código sirve una vez, durante 15 minutos.",
+      ignore: "¿No lo pediste? Ignora este correo: nadie entra sin el código, y tu contraseña no cambia.",
+    },
+    fr: {
+      title: "Votre code pour vous connecter à Tutio",
+      intro: "Quelqu'un (vous ou un proche, espérons-le) veut connecter un appareil au compte Tutio {{ .Email }}. Saisissez ce code sur cet appareil :",
+      expiry: "Le code ne sert qu'une fois, pendant 15 minutes.",
+      ignore: "Ce n'était pas vous ? Ignorez cet e-mail : personne ne se connecte sans le code, et votre mot de passe ne change pas.",
+    },
+    de: {
+      title: "Dein Code für die Anmeldung bei Tutio",
+      intro: "Jemand (hoffentlich du oder deine Familie) möchte ein Gerät beim Tutio-Konto {{ .Email }} anmelden. Gib diesen Code auf diesem Gerät ein:",
+      expiry: "Der Code gilt einmal, 15 Minuten lang.",
+      ignore: "Das warst nicht du? Ignoriere diese E-Mail: Ohne den Code meldet sich niemand an, und dein Passwort bleibt gleich.",
     },
   },
   recovery: {
     en: {
       title: "Your code to set a new password",
       intro: "Someone (hopefully you) asked to set a new password for the Tutio account {{ .Email }}. Type this code in the app:",
-      expiry: "The code works for one hour.",
+      expiry: "The code works for 15 minutes.",
       ignore: "Didn't ask for it? Ignore this email: your password stays the same.",
     },
     "pt-BR": {
       title: "Seu código para criar uma nova senha",
       intro: "Alguém (esperamos que você) pediu para criar uma nova senha na conta do Tutio {{ .Email }}. Digite este código no app:",
-      expiry: "O código vale por uma hora.",
+      expiry: "O código vale por 15 minutos.",
       ignore: "Não foi você? Ignore este e-mail: sua senha continua a mesma.",
     },
     es: {
       title: "Tu código para crear una contraseña nueva",
       intro: "Alguien (esperamos que tú) pidió crear una contraseña nueva para la cuenta de Tutio {{ .Email }}. Escribe este código en la app:",
-      expiry: "El código vale por una hora.",
+      expiry: "El código vale durante 15 minutos.",
       ignore: "¿No lo pediste? Ignora este correo: tu contraseña no cambia.",
     },
     fr: {
       title: "Votre code pour créer un nouveau mot de passe",
       intro: "Quelqu'un (vous, espérons-le) a demandé un nouveau mot de passe pour le compte Tutio {{ .Email }}. Saisissez ce code dans l'application :",
-      expiry: "Le code est valable une heure.",
+      expiry: "Le code est valable 15 minutes.",
       ignore: "Ce n'était pas vous ? Ignorez cet e-mail : votre mot de passe ne change pas.",
     },
     de: {
       title: "Dein Code für ein neues Passwort",
       intro: "Jemand (hoffentlich du) möchte ein neues Passwort für das Tutio-Konto {{ .Email }} festlegen. Gib diesen Code in der App ein:",
-      expiry: "Der Code gilt eine Stunde.",
+      expiry: "Der Code gilt 15 Minuten.",
       ignore: "Das warst nicht du? Ignoriere diese E-Mail: Dein Passwort bleibt gleich.",
+    },
+  },
+  // The account page's change of address: one code to each address, so neither a stolen session
+  // nor a typing mistake is enough to move the account. The same email goes to both.
+  email_change: {
+    en: {
+      title: "Your code to change your Tutio email",
+      intro: "Someone (hopefully you) wants the Tutio account {{ .Email }} to use {{ .NewEmail }} from now on. Each address got its own code. Type this one on the account page:",
+      expiry: "The code works once, for 15 minutes.",
+      ignore: "Didn't ask for it? Ignore this email: nothing changes without both codes. If the account is yours, change its password.",
+    },
+    "pt-BR": {
+      title: "Seu código para trocar o e-mail do Tutio",
+      intro: "Alguém (esperamos que você) quer que a conta do Tutio {{ .Email }} passe a usar {{ .NewEmail }}. Cada endereço recebeu o seu código. Digite este na página da conta:",
+      expiry: "O código vale uma vez, por 15 minutos.",
+      ignore: "Não foi você? Ignore este e-mail: nada muda sem os dois códigos. Se a conta é sua, troque a senha.",
+    },
+    es: {
+      title: "Tu código para cambiar el correo de Tutio",
+      intro: "Alguien (esperamos que tú) quiere que la cuenta de Tutio {{ .Email }} pase a usar {{ .NewEmail }}. Cada dirección recibió su código. Escribe este en la página de la cuenta:",
+      expiry: "El código sirve una vez, durante 15 minutos.",
+      ignore: "¿No lo pediste? Ignora este correo: nada cambia sin los dos códigos. Si la cuenta es tuya, cambia la contraseña.",
+    },
+    fr: {
+      title: "Votre code pour changer l'e-mail de votre compte Tutio",
+      intro: "Quelqu'un (vous, espérons-le) veut que le compte Tutio {{ .Email }} utilise désormais {{ .NewEmail }}. Chaque adresse a reçu son code. Saisissez celui-ci sur la page du compte :",
+      expiry: "Le code ne sert qu'une fois, pendant 15 minutes.",
+      ignore: "Ce n'était pas vous ? Ignorez cet e-mail : rien ne change sans les deux codes. Si le compte est le vôtre, changez son mot de passe.",
+    },
+    de: {
+      title: "Dein Code, um die E-Mail-Adresse bei Tutio zu ändern",
+      intro: "Jemand (hoffentlich du) möchte, dass das Tutio-Konto {{ .Email }} künftig {{ .NewEmail }} verwendet. Jede Adresse hat ihren eigenen Code bekommen. Gib diesen auf der Kontoseite ein:",
+      expiry: "Der Code gilt einmal, 15 Minuten lang.",
+      ignore: "Das warst nicht du? Ignoriere diese E-Mail: Ohne beide Codes ändert sich nichts. Wenn das Konto dir gehört, ändere das Passwort.",
     },
   },
   password_changed: {
@@ -107,7 +175,7 @@ const COPY = {
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 // Template actions ({{ .Email }}) must survive escaping.
-const text = (s) => esc(s).replace(/\{\{ \.Email \}\}/g, "<b>{{ .Email }}</b>");
+const text = (s) => esc(s).replace(/\{\{ \.(New)?Email \}\}/g, "<b>$&</b>");
 
 function body(c, withCode) {
   const code = withCode
@@ -152,5 +220,7 @@ function build(kind, withCode) {
 
 writeFileSync("supabase/templates/invite.html", build("invite", true));
 writeFileSync("supabase/templates/recovery.html", build("recovery", true));
+writeFileSync("supabase/templates/magic_link.html", build("magic_link", true));
+writeFileSync("supabase/templates/email_change.html", build("email_change", true));
 writeFileSync("supabase/templates/password_changed.html", build("password_changed", false));
-console.log("supabase/templates: recovery.html, password_changed.html");
+console.log("supabase/templates: invite.html, recovery.html, magic_link.html, email_change.html, password_changed.html");

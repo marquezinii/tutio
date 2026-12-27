@@ -15,7 +15,13 @@ pub enum TorrentSource {
 impl TorrentSource {
     pub(crate) fn to_magnet(&self) -> String {
         match self {
-            Self::Magnet(m) => m.clone(),
+            // The engine only knows the scheme in lower case.
+            Self::Magnet(m) => match m.split_once(':') {
+                Some((scheme, rest)) if scheme.eq_ignore_ascii_case("magnet") => {
+                    format!("magnet:{rest}")
+                }
+                _ => m.clone(),
+            },
             Self::InfoHash {
                 info_hash, sources, ..
             } => {
@@ -41,7 +47,7 @@ impl TorrentSource {
 
     /// The info hash (40 lowercase hex digits), when it can be read without asking the
     /// network: hex, or a magnet's base32 form of the same 20 bytes.
-    pub(crate) fn info_hash(&self) -> Option<String> {
+    pub fn info_hash(&self) -> Option<String> {
         let hash = match self {
             Self::InfoHash { info_hash, .. } => info_hash.as_str(),
             Self::Magnet(m) => {
@@ -97,8 +103,8 @@ fn magnet_param<'a>(magnet: &'a str, key: &str) -> Option<&'a str> {
 pub struct FileHint {
     /// `behaviorHints.filename` from the add-on.
     pub name: Option<String>,
-    /// Season and episode being played.
-    pub episode: Option<(u32, u32)>,
+    /// Season and episode being played; no season for shows numbered without them (anime).
+    pub episode: Option<(Option<u32>, u32)>,
 }
 
 fn encode_query_value(s: &str) -> String {
@@ -128,6 +134,9 @@ mod tests {
         assert_eq!(m.file_idx(), Some(3));
         let short = TorrentSource::Magnet("magnet:?xt=urn:btih:SHORT".into());
         assert_eq!(short.info_hash(), None);
+        // The engine refuses a scheme in capitals.
+        let loud = TorrentSource::Magnet("MAGNET:?xt=urn:btih:ABC&dn=A:B".into());
+        assert_eq!(loud.to_magnet(), "magnet:?xt=urn:btih:ABC&dn=A:B");
     }
 
     #[test]

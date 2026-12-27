@@ -1,10 +1,11 @@
 // The boundaries docs/architecture.md describes, checked: which crate may depend on which, the
 // core modules that must not reach back into sync, the shell state that must not reach into
 // commands, the parts both apps' Tauri configs must share, and CI running the UI's
-// command-name check when the Rust command lists change.
+// command-name checks when the Rust command lists change.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { ciFilter, globMatches } from "./ci-filters.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 /** A Rust file without its unit tests (they may use anything). */
@@ -34,6 +35,7 @@ const CARGO = [
   "crates/tutio-stream/Cargo.toml",
   "crates/tutio-player/Cargo.toml",
   "crates/tutio-shell/Cargo.toml",
+  "crates/tutio-web/Cargo.toml",
   "apps/desktop/src-tauri/Cargo.toml",
   "apps/android/src-tauri/Cargo.toml",
 ];
@@ -42,35 +44,12 @@ const RANKING = ["crates/tutio-core/src/autopick/mod.rs", "crates/tutio-core/src
 const SHELL_STATE = [
   "crates/tutio-shell/src/state.rs",
   "crates/tutio-shell/src/player.rs",
-  "crates/tutio-shell/src/tmdb_gate.rs",
-  "crates/tutio-shell/src/sources_cache.rs",
 ];
 const APP_CONFIGS = ["apps/desktop/src-tauri/tauri.conf.json", "apps/android/src-tauri/tauri.conf.json"];
-const UI_COMMANDS_TEST = "packages/ui/src/lib/commands.test.ts";
+/** The interface's tests that compare the Rust command lists: the apps' and the browser's. */
+const UI_COMMANDS_TESTS = ["packages/ui/src/lib/commands.test.ts", "packages/ui/src/lib/web.test.ts"];
+const UI_SOUND_TEST = "packages/ui/src/lib/player/soundDsp.test.ts";
 
-/** The globs of one of CI's path filters (`name:` under `filters: |`). */
-function ciFilter(name) {
-  const lines = read(".github/workflows/ci.yml").split(/\r?\n/);
-  const start = lines.findIndex((l) => l.startsWith("            ") && l.trim() === `${name}:`);
-  assert.ok(start >= 0, `no ${name} filter in ci.yml`);
-  const globs = [];
-  for (const l of lines.slice(start + 1)) {
-    if (/^\s+#/.test(l)) continue;
-    const m = l.match(/^\s+- (.+)$/);
-    if (!m) break;
-    globs.push(m[1].trim());
-  }
-  return globs;
-}
-
-/** Whether a paths-filter glob matches `path` (`**` any folders, `*` one name). */
-function matches(glob, path) {
-  const re = glob
-    .split("**")
-    .map((part) => part.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*"))
-    .join(".*");
-  return new RegExp(`^${re}$`).test(path);
-}
 const tauri = (path) => deps(path).filter((d) => d.startsWith("tauri"));
 
 test("crates_depend_only_along_allowed_edges", () => {
@@ -84,6 +63,10 @@ test("crates_depend_only_along_allowed_edges", () => {
   // Each app plugs into the shell; only the desktop brings libmpv.
   assert.deepEqual(internal("apps/desktop/src-tauri/Cargo.toml"), ["tutio-player", "tutio-shell"]);
   assert.deepEqual(internal("apps/android/src-tauri/Cargo.toml"), ["tutio-shell"]);
+  // The browser's equivalent of the shell: the core only, and no Tauri (it runs in a page's
+  // worker, docs/superpowers/specs/2026-12-20-tutio-no-navegador-design.md).
+  assert.deepEqual(internal("crates/tutio-web/Cargo.toml"), ["tutio-core"]);
+  assert.deepEqual(tauri("crates/tutio-web/Cargo.toml"), [], "tutio-web depends on Tauri");
 });
 
 /** Every .rs file under `dir`, as repository paths. */
@@ -123,14 +106,20 @@ test("both_apps_share_build_and_csp", () => {
   // The same interface, built the same way, under the same content security policy.
   assert.deepEqual(android.build, desktop.build);
   assert.deepEqual(android.app.security, desktop.app.security);
+  // SvelteKit reads its own `_app/version.json` whenever the window comes back into view: without
+  // 'self' (the app's own files, nothing outside) every return would log a blocked request.
+  assert.match(desktop.app.security.csp["connect-src"], /^'self' /);
 });
 
 test("ui_filter_covers_command_lists", () => {
-  // packages/ui/src/lib/commands.test.ts reads these files: CI's ui job must run when they change.
+  // These tests read files outside the interface: CI's ui job must run when they change.
   const globs = ciFilter("ui");
-  const read_by_test = [...read(UI_COMMANDS_TEST).matchAll(/"(?:\.\.\/)+([^"?]+)\?raw"/g)].map((m) => m[1]);
-  assert.ok(read_by_test.length >= 3, "commands.test.ts reads the Rust command lists");
-  const missing = read_by_test.filter((p) => !globs.some((g) => matches(g, p)));
+  const read_by_test = UI_COMMANDS_TESTS.flatMap((t) => [...read(t).matchAll(/"(?:\.\.\/)+([^"?]+)\?raw"/g)].map((m) => m[1]));
+  assert.ok(read_by_test.length >= 4, "commands.test.ts and web.test.ts read the Rust command lists");
+  // The browser's sound modes, against the core's numbers and what they measure on Windows.
+  for (const m of read(UI_SOUND_TEST).matchAll(/core\("([^"]+)"\)/g)) read_by_test.push(`crates/tutio-core/${m[1]}`);
+  assert.ok(read_by_test.length >= 6, "soundDsp.test.ts reads the core's sound files");
+  const missing = read_by_test.filter((p) => !globs.some((g) => globMatches(g, p)));
   assert.deepEqual(missing, [], `ui filter misses ${missing.join(", ")}`);
 });
 
@@ -145,9 +134,10 @@ test("tooling_filter_covers_what_these_checks_read", () => {
     ...SHELL_STATE,
     ...APP_CONFIGS,
     ...rustFiles("crates/tutio-core/src/store"),
-    UI_COMMANDS_TEST,
+    ...UI_COMMANDS_TESTS,
+    UI_SOUND_TEST,
     ".github/workflows/ci.yml",
   ];
-  const missing = read_here.filter((p) => !globs.some((g) => matches(g, p)));
+  const missing = read_here.filter((p) => !globs.some((g) => globMatches(g, p)));
   assert.deepEqual(missing, [], `tooling filter misses ${missing.join(", ")}`);
 });

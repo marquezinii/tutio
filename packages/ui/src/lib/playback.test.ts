@@ -2,8 +2,21 @@ import { describe, expect, test, vi } from "vitest";
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 
-const { bingeOf, episodeOf, formatTime, isTorrentStream, placeholderClip, placeholderLimit, runtimeMinutes, streamKey } =
-  await import("./playback.svelte");
+const {
+  bingeOf,
+  episodeLabel,
+  episodeOf,
+  formatTime,
+  leftText,
+  isTorrentStream,
+  listedStreams,
+  placeholderLimit,
+  runtimeMinutes,
+  runtimeText,
+  streamKey,
+  typeLabel,
+  typeLabelOne,
+} = await import("./playback.svelte");
 
 describe("streamKey", () => {
   // Must match the backend's autopick::source_key: no file index is u32::MAX.
@@ -13,6 +26,19 @@ describe("streamKey", () => {
   });
   test("links are keyed by address", () => {
     expect(streamKey({ url: "https://x/y" } as never)).toBe("https://x/y");
+  });
+});
+
+describe("listedStreams", () => {
+  const direct = { url: "https://x/y.mp4" };
+  const torrent = { infoHash: "abc", externalUrl: "https://site.example" };
+  const service = { externalUrl: "https://www.netflix.com/title/1" };
+  const all = [direct, torrent, service, { externalUrl: "stremio:///detail" }, { ytId: "abc", externalUrl: "https://youtu.be/abc" }, { externalUrl: "http://plain.example" }, {}];
+  test("what plays and pages of other sites are listed, what could only fail isn't", () => {
+    expect(listedStreams(all as never, false)).toEqual([direct, torrent, service]);
+  });
+  test("a kids profile isn't sent to another site", () => {
+    expect(listedStreams(all as never, true)).toEqual([direct, torrent]);
   });
 });
 
@@ -39,8 +65,15 @@ describe("episodeOf", () => {
     expect(episodeOf("tt1")).toBeUndefined();
   });
   test("kitsu ids are show then episode, never a season", () => {
-    expect(episodeOf("kitsu:12345:5")).toBeUndefined();
-    expect(episodeOf("kitsu:42:5")).toBeUndefined();
+    expect(episodeOf("kitsu:12345:5")).toEqual({ id: "kitsu:12345:5", episode: 5 });
+    expect(episodeOf("kitsu:42:5")).toEqual({ id: "kitsu:42:5", episode: 5 });
+    expect(episodeOf("kitsu:42")).toBeUndefined();
+    expect(episodeOf("kitsu:42:ova")).toBeUndefined();
+  });
+  test("the cards call it by its season and number, or by its number alone", () => {
+    expect(episodeLabel("tt0944947:2:5")).toBe("S2 E5");
+    expect(episodeLabel("kitsu:1376:41")).toBe("Episode 41");
+    expect(episodeLabel("tt1")).toBeNull();
   });
 });
 
@@ -65,23 +98,18 @@ describe("runtimeMinutes", () => {
   });
 });
 
-describe("placeholderClip", () => {
-  test("a few seconds of 'downloading' is not the film", () => {
-    expect(placeholderClip(12, "movie")).toBe(true);
-    expect(placeholderClip(12, "series", 45)).toBe(true);
-    // A long title's two-minute file is no episode either.
-    expect(placeholderClip(110, "series", 45)).toBe(true);
-    expect(placeholderClip(110, "series")).toBe(false);
-    expect(placeholderClip(5400, "movie", 90)).toBe(false);
-  });
+test("runtimeText says hours, and leaves alone what it can't read or needn't change", () => {
+  expect(runtimeText("142 min")).toBe("2h 22m");
+  expect(runtimeText("120")).toBe("2h");
+  expect(runtimeText("49 min")).toBe("49 min");
+  expect(runtimeText("N/A")).toBe("N/A");
+});
 
-  test("short shows, live channels and unknown lengths are left alone", () => {
-    expect(placeholderClip(50, "series", 2)).toBe(false);
-    expect(placeholderClip(30, "tv")).toBe(false);
-    expect(placeholderClip(30, "channel")).toBe(false);
-    expect(placeholderClip(0, "movie")).toBe(false);
-    expect(placeholderClip(Number.NaN, "movie")).toBe(false);
-  });
+test("what is left is said in minutes, never none", () => {
+  expect(leftText(1800)).toBe("30 min");
+  expect(leftText(3725)).toBe("1h 3m");
+  expect(leftText(20)).toBe("1 min");
+  expect(leftText(-5)).toBe("1 min");
 });
 
 describe("placeholderLimit", () => {
@@ -117,4 +145,34 @@ describe("bingeOf", () => {
       infoHash: null,
     });
   });
+});
+
+describe("typeLabel", () => {
+  test("the kinds the app knows are named in its language, plural and singular", () => {
+    expect(typeLabel("movie")).toBe("Movies");
+    expect(typeLabel("series")).toBe("Series");
+    expect(typeLabel("channel")).toBe("Channels");
+    expect(typeLabel("tv")).toBe("TV");
+    expect(typeLabelOne("movie")).toBe("Movie");
+    expect(typeLabelOne("channel")).toBe("Channel");
+  });
+  test("an add-on's own kind shows as it comes, capitalized", () => {
+    expect(typeLabel("anime")).toBe("Anime");
+    expect(typeLabelOne("podcasts")).toBe("Podcasts");
+    expect(typeLabel("")).toBe("");
+  });
+});
+
+test("a playback request is consumed once and only by the original viewer", async () => {
+  const { queuePlayback, takePlayback } = await import("./playback.svelte");
+  const { session } = await import("./session.svelte");
+  const request = { meta: { id: "tt1", type: "movie", name: "One", genres: [] }, videoId: "tt1" };
+  queuePlayback(request);
+  expect(takePlayback()).toBe(request);
+  expect(takePlayback()).toBeNull();
+  queuePlayback(request);
+  session.active = 2;
+  expect(takePlayback()).toBeNull();
+  session.active = 1;
+  expect(takePlayback()).toBeNull();
 });

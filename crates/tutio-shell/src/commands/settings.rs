@@ -2,49 +2,66 @@
 
 use super::{CmdResult, err};
 use crate::state::Shared;
+use serde_json::Value;
 use tutio_core::keys;
-// ---- settings -------------------------------------------------------------------
 
-/// The session token, the sync server and the active profile have their own commands with their
-/// own rules (sign out first, switch profiles): the page never reads or writes them as settings.
-fn page_may_use_setting(key: &str) -> bool {
-    !keys::is_device_secret(key)
-}
-
+/// The session token, the sync server and the active profile have their own commands with
+/// their own rules (sign out first, switch profiles): the page never reads them as settings.
 #[tauri::command]
 pub fn setting_get(state: Shared<'_>, key: String) -> CmdResult<Option<String>> {
-    if !page_may_use_setting(&key) {
+    if keys::is_device_secret(&key) {
         return Err("not_allowed".into());
     }
     state.store.lock().unwrap().setting(&key).map_err(err)
 }
 
+/// Who may save what is `Store::page_setting_refusal`'s (R-ADD-4, R-PROF-10).
 #[tauri::command]
 pub fn setting_set(state: Shared<'_>, key: String, value: String) -> CmdResult<()> {
-    if !page_may_use_setting(&key) {
-        return Err("not_allowed".into());
+    let active = state.profile();
+    let store = state.store.lock().unwrap();
+    if let Some(code) = store
+        .page_setting_refusal(active, &key, &value)
+        .map_err(err)?
+    {
+        return Err(code.into());
     }
-    // Account-wide choices (synced to the whole family) belong to the main profile.
-    if keys::is_account(&key) && !state.is_main_profile() {
-        return Err("main_only".into());
-    }
-    state
-        .store
-        .lock()
-        .unwrap()
-        .set_setting(&key, &value)
-        .map_err(err)
+    store.set_setting(&key, &value).map_err(err)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn the_page_cannot_touch_device_secrets() {
-        for key in ["sync.session", "sync.url", "sync.key", "active_profile"] {
-            assert!(!page_may_use_setting(key), "{key}");
-        }
-        assert!(page_may_use_setting("player"));
-        assert!(page_may_use_setting("account.owner"));
-    }
+/// The player's preferences in force for whoever is using Tutio: this device's and their own
+/// (`Store::player_prefs`).
+#[tauri::command]
+pub fn player_prefs_get(state: Shared<'_>) -> CmdResult<Value> {
+    let active = state.profile();
+    let store = state.store.lock().unwrap();
+    store.player_prefs(active).map(Value::Object).map_err(err)
+}
+
+/// `changes`: the preferences that changed, `null` for one back to its default. Each is kept
+/// where it lives, on this device or with the profile (R-SET-6).
+#[tauri::command]
+pub fn player_prefs_set(state: Shared<'_>, changes: Value) -> CmdResult<()> {
+    let Value::Object(changes) = changes else {
+        return Err("invalid_prefs".into());
+    };
+    let active = state.profile();
+    let store = state.store.lock().unwrap();
+    store.save_player_prefs(active, changes).map_err(err)
+}
+
+/// The language of whoever is using Tutio; none before the first launch settled one.
+#[tauri::command]
+pub fn language_get(state: Shared<'_>) -> CmdResult<Option<String>> {
+    let active = state.profile();
+    let store = state.store.lock().unwrap();
+    store.language(active).map_err(err)
+}
+
+/// Whoever is using Tutio changes their language; a kids profile can't (`kids_profile`).
+#[tauri::command]
+pub fn language_set(state: Shared<'_>, language: String) -> CmdResult<()> {
+    let active = state.profile();
+    let store = state.store.lock().unwrap();
+    store.choose_language(active, &language).map_err(err)
 }

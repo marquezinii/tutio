@@ -8,8 +8,9 @@ import { goto } from "$app/navigation";
 import { api } from "./api";
 import type { UpdateStatus } from "./commands";
 import { t } from "./i18n/index.svelte";
-
-export type { UpdateStatus };
+import { busyWhileOpen } from "./idle.svelte";
+import { onDevice } from "./pageStorage";
+import { amount, savedObject, text } from "./saved";
 
 /** The home page's notice comes this long after the update got ready (the notification first). */
 const NOTICE_AFTER_MS = 3 * 86_400_000;
@@ -21,13 +22,9 @@ type Snooze = { version: string; at: number };
 
 function readSnooze(): Snooze | null {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(SNOOZE_KEY) ?? "null");
-    const ok =
-      typeof value === "object" &&
-      value !== null &&
-      typeof (value as Snooze).version === "string" &&
-      typeof (value as Snooze).at === "number";
-    return ok ? (value as Snooze) : null;
+    const saved = savedObject(onDevice.get(SNOOZE_KEY));
+    const [version, at] = [text(saved.version), amount(saved.at)];
+    return version !== undefined && at !== undefined ? { version, at } : null;
   } catch {
     return null;
   }
@@ -46,7 +43,7 @@ export const updates = $state<{
   waitingSince: null,
   waitingVersion: null,
   applying: false,
-  snooze: typeof localStorage !== "undefined" ? readSnooze() : null,
+  snooze: readSnooze(),
 });
 
 /** Reads where updates stand. Never throws. */
@@ -110,11 +107,7 @@ export function snoozeNotice() {
   const version = updates.status?.ready;
   if (!version) return;
   updates.snooze = { version, at: Date.now() };
-  try {
-    localStorage.setItem(SNOOZE_KEY, JSON.stringify(updates.snooze));
-  } catch {
-    // Private storage unavailable: it stays hidden until the app restarts.
-  }
+  onDevice.set(SNOOZE_KEY, JSON.stringify(updates.snooze));
 }
 
 /**
@@ -160,6 +153,23 @@ async function installFromNotice() {
   }
 }
 
+/**
+ * For a screen that sends the person to their email for a code: an update must not restart the
+ * app under it meanwhile (Android), nor "who's watching?" take its place. Holds quiet updates now and renews the hold while the screen
+ * stays open. The cleanup it returns only stops renewing: the hold runs out by itself instead of
+ * being lifted, which would also lift one a link just set.
+ */
+export function holdUpdatesWhileOpen(): () => void {
+  const renew = () => api.holdUpdates(15 * 60_000);
+  renew();
+  const timer = setInterval(renew, 10 * 60_000);
+  const close = busyWhileOpen();
+  return () => {
+    clearInterval(timer);
+    close();
+  };
+}
+
 /** A ready update waits for something only the person can do (see watchUpdates). */
 export function updateNeedsPerson(): boolean {
   const s = updates.status;
@@ -171,8 +181,15 @@ export async function checkNow(): Promise<UpdateStatus> {
   const pending = api.updateCheck();
   // The look takes a moment: show it as running meanwhile.
   if (updates.status) updates.status = { ...updates.status, busy: "checking", error: null };
-  updates.status = await pending;
-  return updates.status;
+  try {
+    updates.status = await pending;
+    return updates.status;
+  } catch (e) {
+    if (updates.status?.busy === "checking") {
+      updates.status = { ...updates.status, busy: null };
+    }
+    throw e;
+  }
 }
 
 /** Installs the ready update now (desktop: restarts into it; Android: installs, or opens the

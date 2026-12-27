@@ -63,20 +63,97 @@ test("the_installer_hooks_stay_silent", () => {
     .filter(Boolean)
     .join("\n");
   // Instructions, at the start of a line (NSIS is one per line); strings may say anything.
-  for (const loud of [/MessageBox/i, /^\s*(nsExec::|Exec)/im, /ShellExecute/i, /^\s*(Delete|RMDir|File|Rename|CopyFiles|Write\w+)\s/im]) {
-    assert.doesNotMatch(code, loud, `hooks.nsh uses ${loud}`);
+  // The registry changes, and folders go, in one place: the uninstall (the next test).
+  const [, uninstall] = code.split("!macro NSIS_HOOK_POSTUNINSTALL");
+  const quiet = code.replace(uninstall, uninstall.replace(/^(WriteRegExpandStr|DeleteRegValue|DeleteRegKey|RMDir) .*$/gm, ""));
+  for (const loud of [/MessageBox/i, /^\s*(nsExec::|Exec)/im, /ShellExecute/i, /^\s*(Delete\w*|RMDir|File|Rename|CopyFiles|Write\w+)\s/im]) {
+    assert.doesNotMatch(quiet, loud, `hooks.nsh uses ${loud}`);
   }
-  // The one program it may start: the old Tutio again, when the person asked to restart (`/R`)
-  // and the update stopped.
-  const runs = code.match(/RunAsUser.*/g) ?? [];
-  assert.deepEqual(runs, ['RunAsUser "$INSTDIR\\${MAINBINARYNAME}.exe" ""']);
-  assert.match(code, /\$\{GetOptions\} \$CMDLINE "\/R" \$R1\n\$\{IfNot\} \$\{Errors\}\nnsis_tauri_utils::RunAsUser/);
+  // The one program it may start is Tutio, and only for somebody who wants it open: when the
+  // person asked to restart (`/R`) and the update stopped, or opened Tutio while it was
+  // installing (the note that copy leaves, below).
+  const open = 'RunAsUser "$INSTDIR\\${MAINBINARYNAME}.exe" "--after-update"';
+  assert.deepEqual(code.match(/RunAsUser.*/g) ?? [], [open, open]);
+  assert.match(
+    code,
+    /\$\{GetOptions\} \$CMDLINE "\/R" \$R1\n\$\{IfNot\} \$\{Errors\}\n\$\{OrIf\} \$\{FileExists\} "\$LOCALAPPDATA\\\$\{BUNDLEID\}\\updates\\reopen"\nnsis_tauri_utils::RunAsUser/,
+  );
+  assert.match(
+    code,
+    /\$\{If\} \$UpdateMode = 1\n\$\{AndIf\} \$\{FileExists\} "\$LOCALAPPDATA\\\$\{BUNDLEID\}\\updates\\reopen"\nPush \$R1\nnsis_tauri_utils::RunAsUser/,
+  );
   // A running Tutio is closed (silently, as the installer's own check does) before waiting on
   // files, or its own libmpv would make the update stop.
   const closes = code.indexOf("!insertmacro CheckIfAppIsRunning");
   assert.ok(closes >= 0 && closes < code.indexOf("FindFirst"));
-  // Only the hooks reviewed so far: the wait for locked files before an update copies anything.
+  // Only the hooks reviewed so far: the wait for locked files before an update copies anything,
+  // opening Tutio at the end for somebody who tried to meanwhile, and what Tutio leaves behind
+  // as it is uninstalled.
   const macros = [...code.matchAll(/^!macro\s+(\w+)/gm)].map((m) => m[1]);
-  assert.deepEqual(macros, ["NSIS_HOOK_PREINSTALL"]);
+  assert.deepEqual(macros, ["NSIS_HOOK_PREINSTALL", "NSIS_HOOK_POSTINSTALL", "NSIS_HOOK_POSTUNINSTALL"]);
   assert.match(code, /\$\{If\} \$UpdateMode = 1/);
+});
+
+// Uninstalled, Tutio stops opening stremio:// links, as its switch in Settings does (links.rs):
+// only when they are its own, never in an update, and the program that had them gets them back.
+// The films, subtitles and updates it kept for itself go too, each by its name: the folder around
+// them has more in it.
+test("the_uninstaller_gives_the_install_links_back_and_empties_the_caches", () => {
+  const hooks = readFileSync(new URL("../apps/desktop/src-tauri/installer/hooks.nsh", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../apps/desktop/src-tauri/src/links.rs", import.meta.url), "utf8");
+  const constant = (name) => app.match(new RegExp(`const ${name}: &str = r?"([^"]+)";`))?.[1];
+  const key = constant("KEY");
+  const command = `"${key}\\${constant("COMMAND")}"`;
+  assert.equal(key, "Software\\Classes\\stremio");
+  const [others, uninstall] = hooks.replace(/\r/g, "").split("!macro NSIS_HOOK_POSTUNINSTALL\n");
+  const lines = uninstall
+    .split("\n")
+    .map((line) => line.replace(/;.*$/, "").trim())
+    .filter(Boolean);
+  assert.deepEqual(lines, [
+    "${If} $UpdateMode <> 1",
+    "Push $R0",
+    `ReadRegStr $R0 HKCU ${command} ""`,
+    // `open_command` in links.rs.
+    '${If} $R0 == "$\\"$INSTDIR\\${MAINBINARYNAME}.exe$\\" $\\"%1$\\""',
+    `ReadRegStr $R0 HKCU ${command} "${constant("BEFORE")}"`,
+    '${If} $R0 == ""',
+    `DeleteRegKey HKCU "${key}"`,
+    "${Else}",
+    `WriteRegExpandStr HKCU ${command} "" $R0`,
+    `DeleteRegValue HKCU ${command} "${constant("BEFORE")}"`,
+    "${EndIf}",
+    "${EndIf}",
+    "Pop $R0",
+    "SetShellVarContext current",
+    ...["torrents", "subtitles", "updates"].map((kept) => `RMDir /r "$LOCALAPPDATA\\\${BUNDLEID}\\${kept}"`),
+    "${EndIf}",
+    "!macroend",
+  ]);
+  // Those are the folders the app makes in `app_cache_dir`.
+  for (const [file, folder] of [
+    ["../crates/tutio-shell/src/state.rs", "torrents"],
+    ["../crates/tutio-shell/src/commands/playback/subfiles.rs", "subtitles"],
+    ["../apps/desktop/src-tauri/src/updater.rs", "updates"],
+  ]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(source, new RegExp(`app_cache_dir\\(\\)(\\.ok\\(\\))?\\?\\.join\\("${folder}"\\)`), file);
+  }
+  assert.match(app, /format!\("\\"\{\}\\" \\"%1\\"", exe\.display\(\)\)/);
+  assert.doesNotMatch(others, /^\s*\w*Reg(Key|Value|\w*Str)\b/m);
+});
+
+// The installer and the app speak through a file and a switch, named on both sides.
+test("the_hooks_and_the_app_agree_on_the_note_and_the_switch", () => {
+  const hooks = readFileSync(new URL("../apps/desktop/src-tauri/installer/hooks.nsh", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../apps/desktop/src-tauri/src/installs.rs", import.meta.url), "utf8");
+  const constant = (name) => app.match(new RegExp(`pub const ${name}: &str = "([^"]+)";`))?.[1];
+  // `app_cache_dir` on Windows is %LOCALAPPDATA%\<identifier>; `updates` is updater.rs's folder.
+  const note = `\${FileExists} "$LOCALAPPDATA\\\${BUNDLEID}\\updates\\${constant("REOPEN_FILE")}"`;
+  assert.equal(hooks.split(note).length - 1, 2);
+  assert.equal(constant("AFTER_UPDATE"), "--after-update");
+  // The Tutio the installer opens by itself ("Restart and update", an install as Tutio opens)
+  // hears it too: the updater's last arguments go on to the app.
+  const updater = readFileSync(new URL("../apps/desktop/src-tauri/src/updater.rs", import.meta.url), "utf8");
+  assert.match(updater, /\.installer_arg\(installs::AFTER_UPDATE\)/);
 });

@@ -1,12 +1,11 @@
 //! Profiles: listing, creating, editing, deleting and switching.
 
 use serde::Serialize;
-use tutio_core::keys;
 use tutio_core::store::Profile;
 
 use super::{CmdResult, err};
-use crate::state::Shared;
-// ---- profiles ---------------------------------------------------------------
+
+use crate::state::{AppState, Shared};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,11 +29,14 @@ pub fn profile_create(
     color: String,
     avatar: Option<String>,
 ) -> CmdResult<Profile> {
-    state
-        .store
-        .lock()
-        .unwrap()
-        .create_profile(&name, &color, avatar.as_deref())
+    let active = state.profile();
+    let store = state.store.lock().unwrap();
+    // Any profile adds people (R-PROF-7), except a kids profile (R-PROF-10).
+    if !store.may_manage_device(active).map_err(err)? {
+        return Err("kids_profile".into());
+    }
+    store
+        .add_profile(active, &name, &color, avatar.as_deref())
         .map_err(err)
 }
 
@@ -58,31 +60,34 @@ pub fn profile_update(
 
 #[tauri::command]
 pub fn profile_delete(state: Shared<'_>, id: i64) -> CmdResult<()> {
-    let active = state.profile();
     let store = state.store.lock().unwrap();
+    let mut active = state.profile.lock().unwrap();
     // As on Netflix, the main profile stays; with the family lock on, only it removes other
     // people's profiles (`Store::check_profile_delete`).
-    store.check_profile_delete(active, id).map_err(err)?;
+    store.check_profile_delete(*active, id).map_err(err)?;
     store.delete_profile(id).map_err(err)?;
-    let mut active = state.profile.lock().unwrap();
-    if *active == id {
-        *active = store.profiles().map_err(err)?[0].id;
-        store
-            .set_setting(keys::ACTIVE_PROFILE, &active.to_string())
-            .map_err(err)?;
+    if let Some(next) = store.replace_missing_profile(*active).map_err(err)? {
+        *active = next;
     }
     Ok(())
 }
 
+/// Whether the profile in use is a kids profile, and why it sees nothing when it can't be
+/// filtered (R-PROF-10).
 #[tauri::command]
-pub fn profile_switch(state: Shared<'_>, id: i64) -> CmdResult<()> {
-    let store = state.store.lock().unwrap();
-    if !store.profiles().map_err(err)?.iter().any(|p| p.id == id) {
-        return Err("profile not found".into());
-    }
-    store
-        .set_setting(keys::ACTIVE_PROFILE, &id.to_string())
-        .map_err(err)?;
+pub fn kids_status(state: Shared<'_>) -> tutio_core::tmdb_service::KidsStatus {
+    state.kids_status()
+}
+
+#[tauri::command]
+pub fn profile_switch(state: Shared<'_>, id: i64, pin: Option<String>) -> CmdResult<()> {
+    switch_to(&state, id, pin.as_deref())
+}
+
+/// Use profile `id` (`tutio_core::store::switch_profile`: the PIN and the pause after wrong
+/// ones).
+fn switch_to(state: &AppState, id: i64, pin: Option<&str>) -> CmdResult<()> {
+    tutio_core::store::switch_profile(&state.store, &state.pin_turn, state.profile(), id, pin)?;
     *state.profile.lock().unwrap() = id;
     Ok(())
 }

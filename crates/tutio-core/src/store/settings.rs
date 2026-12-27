@@ -4,9 +4,8 @@ use rusqlite::OptionalExtension;
 
 use super::{Store, now};
 use crate::error::Result;
-impl Store {
-    // ---- settings -----------------------------------------------------------
 
+impl Store {
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -17,6 +16,10 @@ impl Store {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        // Here, so the interface, a restored backup and signing out all go through it.
+        if key == crate::keys::LANGUAGE {
+            self.keep_rating_language(value)?;
+        }
         // Only `account.*` keys travel to the cloud; the rest is per device.
         let account = crate::keys::is_account(key);
         self.conn.execute(

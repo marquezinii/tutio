@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import type { MetaPreview } from "$lib/types";
-  import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
-  import { HOLD_MS, localized, onVisible, request } from "$lib/localize.svelte";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
+  import type { MetaPreview } from "#lib/types.ts";
+  import { ART_RETRY_MS, artCandidates } from "#lib/ui.svelte.ts";
+  import { HOLD_MS, localized, onVisible, request } from "#lib/localize.svelte.ts";
+  import { onBack } from "#lib/net.svelte.ts";
+  import { showsSeen } from "#lib/seenTitles.svelte.ts";
+  import SeenCheck from "./SeenCheck.svelte";
 
   /** A "Top 10" entry: a big outlined rank number with the poster tucked against it. */
   let { meta, rank }: { meta: MetaPreview; rank: number } = $props();
@@ -10,24 +13,39 @@
   let failed = $state(false);
   let attempt = $state(0);
   const loc = $derived(localized(meta));
-  let gaveUp = $state(false);
-  const hold = $derived(loc === undefined && !gaveUp);
+  /** The language it stopped waiting for. */
+  let gaveUp = $state("");
+  // The loading shimmer only once the card is near the screen: a row's cards past its edge
+  // wait there for a scroll, and an endless animation each kept the page drawing frames.
+  let seen = $state(false);
+  const hold = $derived(loc === undefined && gaveUp !== locale());
   const sources = $derived([...(loc?.poster ? [loc.poster] : []), ...artCandidates(meta.poster, meta.id)]);
   const name = $derived(loc?.name ?? meta.name);
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => clearTimeout(retryTimer));
   function shown() {
+    seen = true;
     request(meta);
-    setTimeout(() => (gaveUp = true), HOLD_MS);
+    const timer = setTimeout(() => (gaveUp = locale()), HOLD_MS);
+    return () => clearTimeout(timer);
   }
   function retry() {
-    if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
-    else failed = true;
+    if (attempt + 1 < sources.length) {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => attempt++, ART_RETRY_MS);
+    } else failed = true;
   }
+  onBack(() => {
+    if (failed) [attempt, failed] = [0, false];
+  });
+  const watched = $derived(showsSeen(meta.id));
+  const label = $derived(t("home.rank", { n: rank, name }));
   const link = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`);
 </script>
 
-<a class="card rank" class:wide={rank >= 10} href={link} title={name} aria-label={t("home.rank", { n: rank, name })} use:onVisible={shown}>
+<a class="card rank" class:wide={rank >= 10} href={link} title={name} aria-label={watched ? `${label}, ${t("action.seen")}` : label} use:onVisible={shown}>
   <span class="n" aria-hidden="true">{rank}</span>
-  <div class="art" class:skeleton={!loaded && !failed && sources.length > 0}>
+  <div class="art" class:skeleton={seen && !loaded && !failed && sources.length > 0}>
     {#if hold}
       <!-- Waiting for the title in the app's language. -->
     {:else if sources.length && !failed}
@@ -35,6 +53,7 @@
     {:else}
       <span class="fallback">{name}</span>
     {/if}
+    {#if watched}<SeenCheck />{/if}
   </div>
 </a>
 

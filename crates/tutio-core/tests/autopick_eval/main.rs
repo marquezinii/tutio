@@ -286,21 +286,10 @@ fn the_corpus_prefers_v2() {
 #[ignore = "diagnosis: run with --ignored --nocapture"]
 fn where_v2_loses() {
     let corpus = world::generated(CORPUS, SEED);
-    let mut both = 0;
-    let (mut fit, mut dub, mut faster) = ((0, 0), (0, 0), (0, 0));
     for s in &corpus {
         let old = sim::play(s, Strategy::V1);
         let new = sim::play(s, Strategy::V2);
         if old.verdict == Verdict::Good && new.verdict == Verdict::Good {
-            both += 1;
-            if let Some(t) = sim::target_resolution(s) {
-                fit.0 += (old.resolution == t) as usize;
-                fit.1 += (new.resolution == t) as usize;
-            }
-            dub.0 += old.own_language as usize;
-            dub.1 += new.own_language as usize;
-            faster.0 += (new.ms < old.ms) as usize;
-            faster.1 += (new.ms > old.ms) as usize;
             if old.resolution != new.resolution || old.own_language != new.own_language {
                 println!(
                     "{}: v1 {}p dub={} {} ms | v2 {}p dub={} {} ms | target {:?} quality {:?} lang {} audio {:?}",
@@ -321,9 +310,10 @@ fn where_v2_loses() {
             println!("{}: v1 good, v2 {:?}", s.name, new.verdict);
         }
     }
+    let p = paired(&corpus);
     println!(
-        "both good: {both}; at the asked resolution v1 {} v2 {}; own dub v1 {} v2 {}; v2 faster {} slower {}",
-        fit.0, fit.1, dub.0, dub.1, faster.0, faster.1
+        "both good: {}; at the asked resolution v1 {} v2 {}; own dub v1 {} v2 {}; v2 faster {} slower {}",
+        p.both, p.fit.0, p.fit.1, p.dub.0, p.dub.1, p.faster.0, p.faster.1
     );
 }
 
@@ -436,6 +426,17 @@ fn alternatives() {
         serial.add(s, &sim::play(s, Strategy::V2));
     }
     rows.push(("v2, one link at a time".into(), serial));
+    // Not a what-if: the title's page asks the addons as it opens.
+    for ahead in [3000, 6000] {
+        let mut t = Totals::default();
+        for s in &corpus {
+            t.add(s, &sim::play_after(s, Strategy::V2, ahead));
+        }
+        rows.push((
+            format!("v2, the title's page open for {} s", ahead / 1000),
+            t,
+        ));
+    }
     for width in [2, 3] {
         let mut t = Totals::default();
         for s in &corpus {
@@ -498,4 +499,79 @@ fn transitions() {
         }
         println!();
     }
+}
+
+/// The model's web links have bare host names (`https://rd/1`), which a browser takes for the
+/// home network: here they get a domain, as real ones have.
+fn on_the_internet(s: &tutio_core::types::Stream) -> tutio_core::types::Stream {
+    let mut s = s.clone();
+    if let Some(url) = s.url.as_mut()
+        && let Some(rest) = url.strip_prefix("https://")
+        && let Some((host, path)) = rest.split_once('/')
+        && !host.contains('.')
+    {
+        *url = format!("https://{host}.example/{path}");
+    }
+    s
+}
+
+/// Browser evenings (Tutio in the browser, `tutio_core::autopick::browser_playable`): how often
+/// an evening still has a source a browser plays, and one that plays well, when the batch keeps
+/// only those. A browser has no torrent engine, so the share follows how many evenings the
+/// add-ons answer with web links; a hardware HEVC decoder and Dolby audio add a few more.
+#[test]
+fn browser_evenings() {
+    use tutio_core::autopick::{BrowserCaps, browser_playable};
+    let corpus = world::generated(CORPUS, SEED);
+    let plain = BrowserCaps::default();
+    let rich = BrowserCaps {
+        hevc: true,
+        av1: true,
+        ac3: true,
+        eac3: true,
+        hls: true,
+    };
+    println!("\n### Browser evenings ({CORPUS} evenings, seed {SEED})\n");
+    println!(
+        "| browser | evenings with a source it plays | with one that plays well | sources it plays |"
+    );
+    println!("|---|---|---|---|");
+    let mut shares = Vec::new();
+    for (name, caps) in [
+        ("plain (H.264, AAC)", &plain),
+        ("HEVC, AV1, Dolby audio", &rich),
+    ] {
+        let (mut any, mut good, mut playable, mut all) = (0, 0, 0, 0);
+        for s in &corpus {
+            let links: Vec<_> = s.addons.iter().flat_map(|a| &a.links).collect();
+            let ok: Vec<_> = links
+                .iter()
+                .filter(|l| browser_playable(&on_the_internet(&l.stream), caps).is_ok())
+                .collect();
+            all += links.len();
+            playable += ok.len();
+            any += usize::from(!ok.is_empty());
+            good += usize::from(ok.iter().any(|l| {
+                matches!(l.truth.outcome, world::Outcome::Plays(_))
+                    && sim::verdict(&l.truth) == Verdict::Good
+            }));
+            // No torrent ever reaches a browser.
+            assert!(ok.iter().all(|l| l.stream.info_hash.is_none()));
+        }
+        let share = |n: usize, of: usize| n as f64 / of.max(1) as f64;
+        println!(
+            "| {name} | {} | {} | {} |",
+            pct(share(any, corpus.len())),
+            pct(share(good, corpus.len())),
+            pct(share(playable, all))
+        );
+        shares.push((share(any, corpus.len()), share(good, corpus.len())));
+    }
+    // A browser that decodes more never has fewer evenings.
+    assert!(
+        shares[1].0 >= shares[0].0 && shares[1].1 >= shares[0].1,
+        "{shares:?}"
+    );
+    // Floor measured when this was written (2026-12-21): plain browsers, 90.8% good evenings.
+    assert!(shares[0].1 >= 0.88, "{shares:?}");
 }

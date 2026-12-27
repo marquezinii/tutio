@@ -1,3 +1,4 @@
+import { savedObject } from "./saved";
 import type { Stream, Trailers } from "./types";
 
 /** One trailer: a YouTube video, or a plain https link to a video file. */
@@ -8,17 +9,10 @@ const isYoutubeId = (id: string | null | undefined): id is string => !!id && /^[
 
 const watchPage = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 
-/**
- * Where a title's trailer opens: the first YouTube id as a YouTube page, else the first https
- * link. Anything else (magnets, plain http, odd ids) is skipped, since it opens outside Tutio.
- */
-export function trailerLink(streams: Stream[] | undefined): string | null {
-  for (const s of streams ?? []) {
-    if (isYoutubeId(s.ytId)) return watchPage(s.ytId);
-    const link = s.externalUrl ?? s.url;
-    if (link && /^https:\/\//i.test(link)) return link;
-  }
-  return null;
+/** A trailer's plain https link to a video file, if it has one. */
+function httpsLink(s: Stream): string | null {
+  const link = s.externalUrl ?? s.url;
+  return link && /^https:\/\//i.test(link) ? link : null;
 }
 
 /**
@@ -37,11 +31,12 @@ export function trailerList(fromTmdb: Trailers | null | undefined, streams: Stre
   };
   for (const id of fromTmdb?.local ?? []) if (isYoutubeId(id)) add({ youtube: id });
   for (const s of streams ?? []) {
-    if (isYoutubeId(s.ytId)) add({ youtube: s.ytId });
-    else {
-      const link = s.externalUrl ?? s.url;
-      if (link && /^https:\/\//i.test(link)) add({ link });
+    if (isYoutubeId(s.ytId)) {
+      add({ youtube: s.ytId });
+      continue;
     }
+    const link = httpsLink(s);
+    if (link) add({ link });
   }
   for (const id of fromTmdb?.other ?? []) if (isYoutubeId(id)) add({ youtube: id });
   return list;
@@ -78,9 +73,9 @@ export function embedUrl(id: string, origin: string, locale: string): string {
  */
 export function playerEvent(origin: string, data: unknown): { error: number } | { ended: true } | null {
   if (origin !== YOUTUBE_EMBED || typeof data !== "string") return null;
-  let msg: { event?: unknown; info?: unknown };
+  let msg: Record<string, unknown>;
   try {
-    msg = JSON.parse(data);
+    msg = savedObject(data);
   } catch {
     return null;
   }

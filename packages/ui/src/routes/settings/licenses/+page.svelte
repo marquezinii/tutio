@@ -1,8 +1,8 @@
 <script lang="ts">
   // The third-party notices, shipped inside the app (this page's code is only loaded here).
   import notices from "../../../../../../THIRD_PARTY_NOTICES.md?raw";
-  import { t } from "$lib/i18n/index.svelte";
-  import Icon from "$lib/components/Icon.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import Icon from "#lib/components/Icon.svelte";
 </script>
 
 <div class="page">
@@ -28,6 +28,6 @@
     overflow-wrap: anywhere;
     font-size: 13px;
     line-height: 1.5;
-    color: var(--muted, #b8bcc6);
+    color: #b8bcc6;
   }
 </style>

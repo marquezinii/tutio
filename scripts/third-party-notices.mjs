@@ -1,6 +1,8 @@
 // Writes THIRD_PARTY_NOTICES.md: everything the apps ship that Tutio didn't write, with its
 // licence. Rust crates come from `cargo metadata`, the interface's packages from pnpm, the
-// native video libraries and Android libraries from the list below.
+// native video libraries from the list below, and the Android libraries from the resolved
+// runtime classpath recorded in third-party-android.json (refresh it with
+// `node scripts/third-party-android.mjs` after a Gradle dependency change).
 //   node scripts/third-party-notices.mjs           regenerate
 //   node scripts/third-party-notices.mjs --check   fail if the committed file is stale (CI)
 import { execSync } from "node:child_process";
@@ -11,14 +13,6 @@ const root = new URL("../", import.meta.url);
 const out = new URL("THIRD_PARTY_NOTICES.md", root);
 // Fixed commands only (no outside input reaches the shell).
 const run = (command, cwd = root) => execSync(command, { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
-
-// Android libraries by Maven group (their POMs say so); the FFmpeg decoder is the exception.
-const MAVEN_LICENCES = [
-  [/^org\.jellyfin\.media3:media3-ffmpeg-decoder$/, "GPL-3.0 (bundles FFmpeg)"],
-  [/^androidx\./, "Apache-2.0"],
-  [/^com\.google\.android\.material:/, "Apache-2.0"],
-  [/^org\.rustls:rustls-platform-verifier$/, "MIT OR Apache-2.0"],
-];
 
 const cell = (s) => String(s ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 
@@ -32,29 +26,22 @@ function crates() {
 
 function interfacePackages() {
   const ui = new URL("packages/ui/", root);
-  const listed = JSON.parse(run("pnpm licenses list --json --prod", ui));
-  const rows = Object.entries(listed).flatMap(([licence, pkgs]) =>
-    pkgs.flatMap((p) => p.versions.map((v) => [p.name, v, licence, p.homepage ?? ""])),
-  );
-  // Svelte and SvelteKit are build tools, but their runtime is compiled into the page.
-  for (const name of ["svelte", "@sveltejs/kit"]) {
-    const pkg = JSON.parse(readFileSync(new URL(`node_modules/${name}/package.json`, ui), "utf8"));
-    const repo = typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url;
-    rows.push([name, pkg.version, pkg.license, pkg.homepage ?? repo ?? ""]);
-  }
-  return rows.sort((a, b) => a[0].localeCompare(b[0]));
+  const listed = (productionOnly) =>
+    Object.entries(JSON.parse(run(`pnpm licenses list --json ${productionOnly ? "--prod" : ""}`, ui))).flatMap(
+      ([licence, pkgs]) => pkgs.flatMap((p) => p.versions.map((v) => [p.name, v, licence, p.homepage ?? ""])),
+    );
+  const rows = listed(true);
+  // Svelte, SvelteKit and devalue are devDependencies whose runtime is compiled into the page
+  // (checked with `vite build --sourcemap`; SvelteKit brings devalue and it ships too).
+  const bundled = new Set(["svelte", "@sveltejs/kit", "devalue"]);
+  rows.push(...listed(false).filter(([name]) => bundled.has(name)));
+  const unique = new Map(rows.map((row) => [`${row[0]}@${row[1]}`, row]));
+  return [...unique.values()].sort((a, b) => a[0].localeCompare(b[0]));
 }
 
 function androidLibraries() {
-  const gradle = readFileSync(new URL("apps/android/src-tauri/gen/android/app/build.gradle.kts", root), "utf8");
-  return [...gradle.matchAll(/implementation\("([^:"]+):([^:"]+):([^"]+)"\)/g)]
-    .map(([, group, name, version]) => {
-      const id = `${group}:${name}`;
-      const licence = MAVEN_LICENCES.find(([re]) => re.test(id))?.[1];
-      if (!licence) throw new Error(`no licence known for ${id}: add it to MAVEN_LICENCES`);
-      return [id, version, licence];
-    })
-    .sort((a, b) => a[0].localeCompare(b[0]));
+  const snapshot = JSON.parse(readFileSync(new URL("third-party-android.json", import.meta.url), "utf8"));
+  return snapshot.libraries.map(({ library, version, licence }) => [library, version, licence]);
 }
 
 function libmpv() {

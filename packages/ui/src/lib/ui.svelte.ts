@@ -1,5 +1,8 @@
+import { MediaQuery } from "svelte/reactivity";
 import { api } from "./api";
-import { settledStore } from "./prefs";
+import { layout } from "./layout.svelte";
+import { editablePrefs } from "./prefs";
+import { flag, oneOf, readFields, savedObject, type Readers } from "./saved";
 
 export type PosterSize = "small" | "medium" | "large";
 
@@ -10,6 +13,8 @@ export interface UiPrefs {
   heroAutoplay: boolean;
   /** Fewer transitions and no moving hero, on top of the system setting. */
   reduceMotion: boolean;
+  /** Show the way to "Tonight" on the home screen. */
+  showTonight: boolean;
   /** Show the "Continue watching" row on the home screen. */
   showContinue: boolean;
   /** "New in <year>" rows for movies and series. */
@@ -22,18 +27,36 @@ export interface UiPrefs {
   showTop10: boolean;
   /** Titles, synopses, posters and logos in the app's language when an official one exists. */
   localizedArt: boolean;
+  /** Leave out of Home's rows and Explore what the profile has seen (R-LIB-12). */
+  hideSeen: boolean;
 }
 
 const DEFAULTS: UiPrefs = {
   posterSize: "medium",
   heroAutoplay: true,
   reduceMotion: false,
+  showTonight: true,
   showContinue: true,
   showReleases: true,
   showGenres: true,
   showMyList: true,
   showTop10: true,
   localizedArt: true,
+  hideSeen: false,
+};
+
+const READERS: Readers<UiPrefs> = {
+  posterSize: oneOf("small", "medium", "large"),
+  heroAutoplay: flag,
+  reduceMotion: flag,
+  showTonight: flag,
+  showContinue: flag,
+  showReleases: flag,
+  showGenres: flag,
+  showMyList: flag,
+  showTop10: flag,
+  localizedArt: flag,
+  hideSeen: flag,
 };
 
 export const ui = $state<UiPrefs>({ ...DEFAULTS });
@@ -43,112 +66,72 @@ const POSTER_W: Record<PosterSize, string> = {
   medium: "clamp(140px, 11vw, 186px)",
   large: "clamp(170px, 14vw, 236px)",
 };
-// Phones: about three and a half posters across a row, as in the streaming apps.
+// Phones: about a third of one more poster at the edge, on any of them, so a row is seen to go on.
+// (52px: the margin and the three gaps before it.) Held sideways they keep their size.
 const POSTER_W_PHONE: Record<PosterSize, string> = {
-  small: "96px",
-  medium: "112px",
-  large: "132px",
+  small: "clamp(76px, calc((min(100vw, 100vh) - 64px) / 4.3), 104px)",
+  medium: "clamp(92px, calc((min(100vw, 100vh) - 52px) / 3.35), 132px)",
+  large: "clamp(120px, calc((min(100vw, 100vh) - 40px) / 2.4), 170px)",
 };
 
 function apply() {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  const sizes = root.classList.contains("mobile") ? POSTER_W_PHONE : POSTER_W;
+  const sizes = layout.mobile ? POSTER_W_PHONE : POSTER_W;
   root.style.setProperty("--poster-w", sizes[ui.posterSize] ?? sizes.medium);
   root.classList.toggle("reduce-motion", ui.reduceMotion);
 }
 
-// Nothing is saved before the saved copy was read: one change would reset all the others.
-const store = settledStore<Partial<UiPrefs>>(
-  async () => {
-    const raw = await api.setting("ui");
-    return raw ? (JSON.parse(raw) as Partial<UiPrefs>) : {};
-  },
+// A browser's window made narrow or wide changes the arrangement on the spot, and the posters'
+// size with it (layout.svelte.ts, imported above, hears the window first).
+if (typeof window !== "undefined") addEventListener("resize", apply);
+
+const store = editablePrefs(
+  ui,
+  DEFAULTS,
+  async () => readFields(savedObject(await api.setting("ui")), READERS),
   (prefs) => api.setSetting("ui", JSON.stringify(prefs)),
+  apply,
 );
 
-function adopt(saved: Partial<UiPrefs>) {
-  Object.assign(ui, DEFAULTS, saved);
-  confirmed = { ...ui };
-}
+export const loadUi = store.load;
+export const saveUi = store.save;
 
-export async function loadUi() {
-  // Unreadable or unanswered: the defaults, for now.
-  adopt(await store.load().catch(() => ({})));
-  apply();
-}
+const lessMotion =
+  typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? new MediaQuery("(prefers-reduced-motion: reduce)")
+    : null;
 
-// Every save writes all the prefs as they are when it starts, so a later save carries the
-// changes made before it. `confirmed`: the prefs as last saved (by the save that covered the
-// most changes); `touched`: each pref changed since, with the number of its change; `started`:
-// the most changes a save has covered.
-let confirmed: Partial<UiPrefs> | null = null;
-let confirmedUpTo = 0;
-const touched = new Map<keyof UiPrefs, number>();
-let changes = 0;
-let started = 0;
-
-/**
- * Change some preferences and save them all. When the saved copy hasn't been read yet (the app
- * didn't answer at launch) it is read first, so the change lands on it; nothing is saved while
- * it still can't be read. True once saved. Not saved (false) or failed (thrown): the changes
- * that didn't reach the disk go back to what is saved, unless a later save, which carries
- * them too, has started.
- */
-export async function saveUi(patch: Partial<UiPrefs>): Promise<boolean> {
-  if (!store.settled) {
-    const saved = await store.load().catch(() => (store.settled ? {} : null));
-    if (saved) adopt(saved);
-  }
-  confirmed ??= { ...ui };
-  const covers = ++changes;
-  for (const k of Object.keys(patch) as (keyof UiPrefs)[]) touched.set(k, covers);
-  Object.assign(ui, patch);
-  apply();
-  started = covers;
-  const prefs = { ...ui };
-  let ok = false;
-  try {
-    ok = await store.save(prefs);
-  } finally {
-    settle(ok, covers, prefs);
-  }
-  return ok;
-}
-
-/** After the save that covered the changes up to `covers`: on success they are saved; on a
- * failure with no later save started, every unsaved change goes back to the saved prefs. */
-function settle(ok: boolean, covers: number, prefs: UiPrefs) {
-  if (ok) {
-    if (covers > confirmedUpTo) {
-      confirmed = prefs;
-      confirmedUpTo = covers;
-    }
-    for (const [k, n] of touched) if (n <= covers) touched.delete(k);
-    return;
-  }
-  if (started > covers) return;
-  for (const k of touched.keys()) Object.assign(ui, { [k]: confirmed?.[k] ?? DEFAULTS[k] });
-  touched.clear();
-  apply();
-}
-
-/** True when motion should be kept to a minimum (system setting or Tutio's own). */
+/** True when motion should be kept to a minimum (system setting or Tutio's own). What is drawn by
+ * it follows the system's setting when that changes. */
 export function calm(): boolean {
-  const system = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  return system || ui.reduceMotion;
+  return (lessMotion?.current ?? false) || ui.reduceMotion;
 }
 
 /**
  * Sharper posters on high-density screens (and with large posters): metahub URLs carry their
  * size in the path (`/poster/small/…`), so ask for the next size up instead of upscaling.
  */
-export function sharper(url: string | null | undefined): string | undefined {
+function sharper(url: string | null | undefined): string | undefined {
   if (!url) return undefined;
   const dense = typeof devicePixelRatio !== "undefined" && devicePixelRatio >= 1.5;
   if (!url.includes("metahub.space") || !(dense || ui.posterSize === "large")) return url;
   return url.replace("/poster/small/", "/poster/medium/");
 }
+
+/** Up to here metahub's small background (480 px wide) looks as sharp as its large one. */
+const SMALL_BACKGROUND_PX = 530;
+
+/** The background of a card `width` CSS pixels wide: metahub's small one where that is enough. */
+export function cardBackground(url: string | null | undefined, width: number): string | null | undefined {
+  const dense = typeof devicePixelRatio === "undefined" ? 1 : devicePixelRatio;
+  if (!url?.includes("metahub.space") || width * dense > SMALL_BACKGROUND_PX) return url;
+  return url.replace("/background/medium/", "/background/small/");
+}
+
+/** metahub's poster of an IMDb title. */
+const knownPoster = (id?: string) =>
+  id && /^tt\d+$/.test(id) ? sharper(`https://images.metahub.space/poster/small/${id}/img`) : undefined;
 
 /**
  * Addresses to try for a piece of artwork, best first. metahub answers 404 for a moment while
@@ -157,13 +140,17 @@ export function sharper(url: string | null | undefined): string | undefined {
  */
 export function artCandidates(url: string | null | undefined, id?: string): string[] {
   // Some catalog items come without artwork; like Stremio, IMDb titles then use metahub's.
-  const first = sharper(url ?? (id && /^tt\d+$/.test(id) ? `https://images.metahub.space/poster/small/${id}/img` : null));
+  const known = knownPoster(id);
+  const first = sharper(url) ?? known;
   if (!first) return [];
   const list = [first];
   if (first.includes("metahub.space")) {
     list.push(first.includes("/medium/") ? first.replace("/medium/", "/small/") : first.replace("/small/", "/medium/"));
   }
   list.push(`${first}${first.includes("?") ? "&" : "?"}retry=1`);
+  // Another service's posters can all go at once (a key that ran out). Last, so one dropped
+  // request doesn't swap the poster the person chose for this one.
+  if (known && !first.includes("metahub.space")) list.push(known);
   return [...new Set(list)];
 }
 

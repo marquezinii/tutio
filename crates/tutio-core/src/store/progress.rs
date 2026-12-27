@@ -4,9 +4,8 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{FINISHED_AT, Progress, SeenMark, Store, now};
 use crate::error::Result;
-impl Store {
-    // ---- progress -----------------------------------------------------------
 
+impl Store {
     /// Save a position. Reaching the end also marks the video as watched.
     ///
     /// A position saved here (`updated_at` 0) becomes its title's newest, even when another
@@ -113,6 +112,54 @@ impl Store {
             .optional()?)
     }
 
+    /// Latest activity per title, including seen marks after pruning. A queued episode
+    /// at zero is not a viewing. The date on the card is the activity time, in seconds.
+    pub fn watch_history(&self, profile: i64) -> Result<Vec<super::LibraryItem>> {
+        let mut stmt = self.conn.prepare(
+            "WITH activity AS (
+                SELECT meta_id, meta_type, name, poster, updated_at AS at, video_id AS video, 0 AS source
+                  FROM progress WHERE profile_id = ?1 AND position_secs > 0
+                UNION ALL
+                SELECT meta_id, meta_type, name, NULL, marked_at, item_id, 1
+                  FROM watched WHERE profile_id = ?1
+             ), ranked AS (
+                SELECT *, ROW_NUMBER() OVER (
+                    PARTITION BY meta_id ORDER BY at DESC, source, video DESC
+                ) AS rank, MAX(poster) OVER (PARTITION BY meta_id) AS art FROM activity
+             )
+             SELECT r.meta_id, r.meta_type, r.name, COALESCE(r.poster, r.art, l.poster), r.at
+             FROM ranked r LEFT JOIN library l ON l.profile_id = ?1 AND l.meta_id = r.meta_id
+             WHERE r.rank = 1 ORDER BY r.at DESC, r.meta_id",
+        )?;
+        let rows = stmt.query_map([profile], |r| {
+            Ok(super::LibraryItem {
+                meta_id: r.get(0)?,
+                meta_type: r.get(1)?,
+                name: r.get(2)?,
+                poster: r.get(3)?,
+                added_at: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Forget a whole title on all devices, the time watched too, without touching saved titles,
+    /// lists or taste marks. The account's page does the same (R-SYNC-13).
+    pub fn forget_title(&self, profile: i64, uid: &str, meta_id: &str) -> Result<()> {
+        self.check_viewer(profile, uid)?;
+        self.atomically(|| {
+            // One stopped near its end has no mark here and does in the connected services
+            // (R-TRK-4): without this the next import would put the title back.
+            for id in self.remove_from_continue_watching_inner(profile, meta_id)? {
+                self.tombstone(profile, "watched", &id)?;
+            }
+            for id in self.seen_marks_for(profile, meta_id)? {
+                self.unmark_seen(profile, &id)?;
+            }
+            self.forget_viewing(profile, Some(meta_id))
+        })
+    }
+
     /// The most cards "Continue watching" shows (R-LIB-4).
     pub const CONTINUE_WATCHING_CARDS: usize = 20;
 
@@ -127,7 +174,9 @@ impl Store {
 
     /// Forget the position of finished videos that also have a seen mark (their cloud copy
     /// goes too): they never show in "continue watching" again, and progress would otherwise
-    /// only grow. Returns how many were dropped.
+    /// only grow. Not one finished within a day: its player may still be open, and saving it
+    /// anew would date it after the next episode, waiting in "continue watching" since the
+    /// credits. Returns how many were dropped.
     pub fn prune_finished_progress(&self) -> Result<usize> {
         let done: Vec<(i64, String)> = {
             let mut stmt = self.conn.prepare(
@@ -138,10 +187,13 @@ impl Store {
                    -- The title's newest position stays: it is what keeps an older,
                    -- unfinished episode out of continue watching.
                    AND p.updated_at < (SELECT MAX(q.updated_at) FROM progress q
-                                       WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)",
+                                       WHERE q.profile_id = p.profile_id AND q.meta_id = p.meta_id)
+                   AND p.updated_at < ?2",
             )?;
-            stmt.query_map([FINISHED_AT], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<Result<_, _>>()?
+            stmt.query_map(params![FINISHED_AT, now() - 24 * 3600], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?
         };
         // One transaction: all of them or none, and one disk sync instead of one per row.
         let tx = self.conn.unchecked_transaction()?;
@@ -159,9 +211,15 @@ impl Store {
     /// Drop a title from "continue watching" without touching its seen marks.
     pub fn remove_from_continue_watching(&self, profile: i64, meta_id: &str) -> Result<()> {
         self.atomically(|| self.remove_from_continue_watching_inner(profile, meta_id))
+            .map(|_| ())
     }
 
-    fn remove_from_continue_watching_inner(&self, profile: i64, meta_id: &str) -> Result<()> {
+    /// Answers the videos it forgot.
+    fn remove_from_continue_watching_inner(
+        &self,
+        profile: i64,
+        meta_id: &str,
+    ) -> Result<Vec<String>> {
         let videos: Vec<String> = {
             let mut stmt = self
                 .conn
@@ -169,14 +227,14 @@ impl Store {
             stmt.query_map(params![profile, meta_id], |r| r.get(0))?
                 .collect::<Result<_, _>>()?
         };
-        for v in videos {
-            self.tombstone(profile, "progress", &v)?;
+        for v in &videos {
+            self.tombstone(profile, "progress", v)?;
         }
         self.conn.execute(
             "DELETE FROM progress WHERE profile_id = ?1 AND meta_id = ?2",
             params![profile, meta_id],
         )?;
-        Ok(())
+        Ok(videos)
     }
 
     pub(super) fn all_progress(&self, profile: i64) -> Result<Vec<Progress>> {
@@ -238,6 +296,51 @@ fn row_to_progress(r: &rusqlite::Row<'_>) -> rusqlite::Result<Progress> {
 mod tests {
     use super::*;
     use crate::store::tests::{P, progress};
+
+    #[test]
+    fn history_groups_episodes_ignores_the_queue_and_forgets_only_this_viewers_title() {
+        let s = Store::open_in_memory().unwrap();
+        let p = s.create_profile("Ana", "#111111", None).unwrap();
+        for (id, at, pos) in [("a", 1, 98.), ("b", 2, 42.), ("c", 3, 0.)] {
+            s.save_progress(
+                p.id,
+                &Progress {
+                    updated_at: at,
+                    ..progress(id, "show", pos)
+                },
+            )
+            .unwrap();
+        }
+        s.save_progress(p.id, &progress("queued", "next", 0.))
+            .unwrap();
+        s.save_progress(P, &progress("a", "show", 30.)).unwrap();
+        s.mark_seen(
+            p.id,
+            &SeenMark {
+                item_id: "film".into(),
+                meta_id: "film".into(),
+                name: "Film".into(),
+                meta_type: "movie".into(),
+                marked_at: 4,
+            },
+        )
+        .unwrap();
+        s.add_to_library(p.id, "show", "series", "Show", None)
+            .unwrap();
+        s.prune_finished_progress().unwrap();
+        let h = s.watch_history(p.id).unwrap();
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].meta_id, "film");
+        assert_eq!(h[1].added_at, 2);
+        assert!(s.forget_title(P, &p.uid, "show").is_err());
+        s.forget_title(p.id, &p.uid, "show").unwrap();
+        assert_eq!(s.watch_history(p.id).unwrap().len(), 1);
+        assert_eq!(s.watch_history(P).unwrap().len(), 1);
+        assert_eq!(s.library(p.id).unwrap().len(), 1);
+        assert!(s.seen_marks_for(p.id, "show").unwrap().is_empty());
+        assert!(s.progress(p.id, "c").unwrap().is_none());
+        assert_eq!(s.conn.query_row("SELECT COUNT(*) FROM tombstones WHERE profile_id=?1 AND kind='watched' AND item_key='a'",[p.id], |r| r.get::<_,i64>(0)).unwrap(),1);
+    }
 
     /// Finished episodes that also carry a seen mark don't need their position any more:
     /// pruning them keeps the progress table (and its cloud copy) from growing for good.
@@ -519,6 +622,24 @@ mod tests {
                 .iter()
                 .any(|l| l.starts_with("SEARCH t USING INDEX progress_meta")),
             "{steps:#?}"
+        );
+    }
+
+    /// A sync during the credits forgets finished episodes, but not the one still open in the
+    /// player: saved once more as the app closes, it would come back as the title's newest and
+    /// take the next episode's place (R-LIB-5).
+    #[test]
+    fn a_sync_in_the_credits_keeps_the_next_episode_waiting() {
+        let s = Store::open_in_memory().unwrap();
+        let at = |video: &str, position: f64| progress(video, "tt9", position);
+        s.save_progress(P, &at("tt9:1:1", 95.0)).unwrap();
+        s.save_progress(P, &at("tt9:1:2", 0.0)).unwrap();
+        s.prune_finished_progress().unwrap();
+        s.save_progress(P, &at("tt9:1:1", 97.0)).unwrap();
+        let waiting = s.continue_watching(P, 10).unwrap();
+        assert_eq!(
+            waiting.first().map(|p| p.video_id.as_str()),
+            Some("tt9:1:2")
         );
     }
 

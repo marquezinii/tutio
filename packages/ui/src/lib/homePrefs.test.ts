@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const homePrefsApi = vi.fn();
-const saveHomePrefsApi = vi.fn(async () => {});
+const saveHomePrefsApi = vi.fn(async (_prefs: { hidden?: string[] }) => {});
 vi.mock("./api", () => ({ api: { homePrefs: homePrefsApi, saveHomePrefs: saveHomePrefsApi } }));
 
 beforeEach(() => {
@@ -58,4 +58,16 @@ describe("home rows shown or hidden", () => {
     await m.toggleHomeRow("c");
     expect(saveHomePrefsApi).toHaveBeenCalledWith({ hidden: ["c"], order: ["x"] });
   });
+});
+
+it("overlapping toggles keep both changes and a later failed read writes nothing", async () => {
+  let saved = { hidden: ["a"] };
+  homePrefsApi.mockImplementation(async () => saved);
+  saveHomePrefsApi.mockImplementation(async (prefs) => { saved = { hidden: prefs.hidden ?? [] }; });
+  const m = await load();
+  await Promise.all([m.toggleHomeRow("b"), m.toggleHomeRow("c")]);
+  expect(saved.hidden).toEqual(["a", "b", "c"]);
+  homePrefsApi.mockRejectedValueOnce(new Error("busy"));
+  expect(await m.toggleHomeRow("d")).toBeNull();
+  expect(saveHomePrefsApi).toHaveBeenCalledTimes(2);
 });

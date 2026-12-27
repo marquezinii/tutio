@@ -1,15 +1,16 @@
 //! Silent self-updates, the part every app shares: when to look, what to tell Settings, and
 //! when a ready update may install. A newer build is found, downloaded and checked in the
 //! background, and installs at a moment nobody is using Tutio (on the desktop when it closes,
-//! on Android when it goes to the background). Only when Android won't let it install without
-//! the person (older Android, the install switch off) does Tutio say so: a notification when
-//! the app is left, and after a few days a small notice on the home page.
+//! finishing the download out of sight if it has to; on Android when it goes to the
+//! background). Only when Android won't let it install without the person (older Android, the
+//! install switch off) does Tutio say so: a notification when the app is left, and after a few
+//! days a small notice on the home page.
 //!
 //! Each app brings the platform half as an [`Updater`]: where the feed is, how a package is
 //! verified and kept, and how it gets installed.
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -25,6 +26,46 @@ pub const RETRY: Duration = Duration::from_secs(15 * 60);
 
 /// How long "Install now" waits for a look that is running.
 const APPLY_WAIT: Duration = Duration::from_secs(15);
+
+/// When an app looks for updates by itself; each platform chooses ([`Updater::schedule`]). The
+/// default is Android's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Schedule {
+    /// From launch to the first look.
+    pub first: Duration,
+    /// After a failed look, doubling up to [`RECHECK`].
+    pub retry: Duration,
+    /// After a look that has to wait for something else to change (a metered connection, no
+    /// connection at all, a video on Android): nothing failed.
+    pub held: Duration,
+}
+
+impl Default for Schedule {
+    fn default() -> Self {
+        Self {
+            first: FIRST_CHECK,
+            retry: RETRY,
+            held: RETRY,
+        }
+    }
+}
+
+/// How long an app whose last window closed may go on, out of sight, to finish an update.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AfterClose {
+    /// In all.
+    pub limit: Duration,
+    /// Without a single byte arriving.
+    pub stall: Duration,
+}
+
+/// How long the download is watched after the close before its speed says whether the rest
+/// fits in [`AfterClose::limit`].
+const JUDGE_AFTER: Duration = Duration::from_secs(10);
+/// How often a closed app looks at how its download is doing.
+const WATCH_EVERY: Duration = Duration::from_millis(250);
+/// Between two tries of a closed app whose connection was cut.
+const TRY_AGAIN: Duration = Duration::from_secs(2);
 
 /// Reports `(downloaded, total)` bytes while a package downloads.
 pub type Progress<'a> = &'a (dyn Fn(u64, Option<u64>) + Send + Sync);
@@ -75,9 +116,57 @@ pub trait Updater: Send + Sync + 'static {
     /// restarts into the new version.
     fn apply<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>>;
 
+    /// When this app looks for updates.
+    fn schedule(&self) -> Schedule {
+        Schedule::default()
+    }
+
+    /// A package that was ready is gone (an antivirus took it, someone cleaned the folder):
+    /// worth another look now instead of hours later. Asked about once a minute.
+    fn lost(&self, _app: &AppHandle) -> bool {
+        false
+    }
+
+    /// Whether the app goes on without a window once the last one closes, to finish an update,
+    /// and for how long (`crate::closing`). `None`: it ends right away.
+    fn after_close(&self) -> Option<AfterClose> {
+        None
+    }
+
     /// Tutio is closing; this runs last, after sync and cleanup. The desktop installs here.
-    /// May not return.
-    fn on_exit(&self, _app: &AppHandle) {}
+    /// May not return. True when the installer couldn't start and may in a moment.
+    fn on_exit(&self, _app: &AppHandle) -> bool {
+        false
+    }
+
+    /// Tutio was opened again while [`Updater::on_exit`] is starting the installer, too late to
+    /// call it off: the new version should open once it is in.
+    fn open_after_install(&self, _app: &AppHandle) {}
+}
+
+/// Why a staged update can't install by itself. Kotlin's words on Android (`Updates.blocked`,
+/// `UpdatePlugin.kt`); the desktop only ever gives up (`Retry`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Blocked {
+    /// Tutio may not install apps.
+    Permission,
+    /// The same, and Samsung's Auto Blocker is likely why.
+    Autoblocker,
+    /// A device policy forbids installing apps.
+    Restricted,
+    /// The system wants a tap.
+    Confirm,
+    /// Quiet installs kept failing: the person can try from Settings.
+    Retry,
+    /// The phone is full.
+    Space,
+    /// This copy was signed by another key.
+    Incompatible,
+    /// This phone can't take the build.
+    Device,
+    /// Android's developer verification blocked it.
+    Unverified,
 }
 
 /// What the platform has staged (see [`Updater::staged`]).
@@ -85,14 +174,8 @@ pub trait Updater: Send + Sync + 'static {
 pub struct Staged {
     /// The version that installs (`None`: nothing staged; an update went in, or was dropped).
     pub ready: Option<String>,
-    /// Why it can't install by itself, if something stops it. Android's: `permission` (Tutio
-    /// may not install apps; `autoblocker` when Samsung's Auto Blocker is likely why,
-    /// `restricted` when a device policy forbids it), `confirm` (the system wants a tap),
-    /// `retry` (quiet installs kept failing: the person can try from Settings), `space` (the
-    /// phone is full), `incompatible` (this copy was signed by another key), `device` (this
-    /// phone can't take the build) or `unverified` (Android's developer verification blocked
-    /// it).
-    pub blocked: Option<String>,
+    /// Why it can't install by itself, if something stops it.
+    pub blocked: Option<Blocked>,
 }
 
 /// The update notification's words, in the app's language (Android posts it while the page
@@ -150,8 +233,8 @@ pub struct UpdateStatus {
     pub up_to_date: bool,
     /// Why the last look failed (an error code the page translates), if it did.
     pub error: Option<String>,
-    /// What stops `ready` from installing by itself (see [`Staged::blocked`]).
-    pub blocked: Option<String>,
+    /// What stops `ready` from installing by itself.
+    pub blocked: Option<Blocked>,
     /// Unix seconds of the last finished look.
     pub checked_at: Option<i64>,
 }
@@ -160,6 +243,8 @@ pub struct UpdateStatus {
 #[derive(Default)]
 pub struct Tracker {
     status: Mutex<UpdateStatus>,
+    /// Bytes of the running download, as last reported (`None`: nothing downloads).
+    bytes: Mutex<Option<(u64, Option<u64>)>>,
     /// Held while a look runs: the background loop and the Settings button never download
     /// the same package twice side by side.
     running: tokio::sync::Mutex<()>,
@@ -180,14 +265,26 @@ impl Tracker {
         f(&mut self.status.lock().unwrap());
     }
 
-    fn begin(&self) {
+    /// A look starts. Nothing is busy any more once the answer is dropped, also when the look
+    /// was given up halfway.
+    fn begin(&self) -> Looking<'_> {
         self.edit(|s| {
             s.busy = Some(Busy::Checking);
             s.progress = None;
         });
+        *self.bytes.lock().unwrap() = None;
+        Looking(self)
+    }
+
+    /// Something is left to do for an update before the app may go: nothing is ready, and it
+    /// is looking, hasn't looked yet, or its last look didn't work out.
+    fn unfinished(&self) -> bool {
+        let s = self.status.lock().unwrap();
+        s.ready.is_none() && (s.busy.is_some() || !s.up_to_date)
     }
 
     fn progress(&self, downloaded: u64, total: Option<u64>) {
+        *self.bytes.lock().unwrap() = Some((downloaded, total));
         let pct = total
             .filter(|t| *t > 0)
             .map(|t| (downloaded.saturating_mul(100) / t).min(100) as u8);
@@ -246,30 +343,124 @@ impl Tracker {
     }
 }
 
-/// When to look again after a look that `failed` for the `failures`-th time in a row (0:
-/// it worked).
-pub fn next_check(failures: u32) -> Duration {
+/// A look in progress (see [`Tracker::begin`]).
+struct Looking<'a>(&'a Tracker);
+
+impl Drop for Looking<'_> {
+    fn drop(&mut self) {
+        self.0.edit(|s| {
+            s.busy = None;
+            s.progress = None;
+        });
+        *self.0.bytes.lock().unwrap() = None;
+    }
+}
+
+/// When to look again after `failures` failed looks in a row (0: the last one worked).
+pub fn next_check(schedule: &Schedule, failures: u32) -> Duration {
     if failures == 0 {
         return RECHECK;
     }
     let factor = 1u32 << (failures - 1).min(8);
-    (RETRY * factor).min(RECHECK)
+    (schedule.retry * factor).min(RECHECK)
+}
+
+/// Whether the look set for `next` is still to come. A clock put back (set wrong at boot, then
+/// corrected) doesn't push it away: no look is ever more than `every` ahead.
+pub fn still_to_come(next: SystemTime, now: SystemTime, every: Duration) -> bool {
+    next.duration_since(now)
+        .is_ok_and(|left| !left.is_zero() && left <= every)
+}
+
+/// The look has to wait for something else to change (see [`Schedule::held`]); no failure.
+pub fn held_back(error: &str) -> bool {
+    matches!(
+        error,
+        "update_metered" | "update_watching" | "update_offline"
+    )
+}
+
+/// Whether a closed app tries again right away after `looks` of them: the connection failed, not
+/// the release or the disk. A download goes on from where it broke; a feed that doesn't answer
+/// is asked once more, not over and over by every copy that closes while it is down.
+fn worth_retrying(error: &str, looks: u32) -> bool {
+    error.starts_with("update_download") || (error.starts_with("update_check") && looks < 2)
+}
+
+/// Why a closed app stops waiting for its update; the next run goes on from there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GiveUp {
+    /// The limit is up.
+    TooLong,
+    /// Nothing arrives.
+    Stalled,
+    /// At this speed the rest doesn't fit in the time left.
+    TooSlow,
+}
+
+/// The rule for a closed app: how long the rest of an update is worth waiting for.
+struct Finishing {
+    limits: AfterClose,
+    started: Instant,
+    /// When a byte last arrived.
+    moved: Instant,
+    /// The download as first seen after the close, and when.
+    first: Option<(u64, Instant)>,
+    last: u64,
+}
+
+impl Finishing {
+    fn new(limits: AfterClose, now: Instant) -> Self {
+        Self {
+            limits,
+            started: now,
+            moved: now,
+            first: None,
+            last: 0,
+        }
+    }
+
+    /// `bytes`: the running download's `(downloaded, total)`, when there is one.
+    fn verdict(&mut self, now: Instant, bytes: Option<(u64, Option<u64>)>) -> Option<GiveUp> {
+        let elapsed = now.duration_since(self.started);
+        if elapsed >= self.limits.limit {
+            return Some(GiveUp::TooLong);
+        }
+        if let Some((downloaded, _)) = bytes {
+            if self.first.is_none() || downloaded != self.last {
+                self.moved = now;
+                self.last = downloaded;
+            }
+            self.first.get_or_insert((downloaded, now));
+        }
+        if now.duration_since(self.moved) >= self.limits.stall {
+            return Some(GiveUp::Stalled);
+        }
+        let (downloaded, total) = bytes?;
+        let (from, since) = self.first?;
+        let watched = now.duration_since(since);
+        if watched < JUDGE_AFTER {
+            return None;
+        }
+        let speed = downloaded.saturating_sub(from) as f64 / watched.as_secs_f64();
+        let left = total?.saturating_sub(downloaded) as f64;
+        let time = self.limits.limit.saturating_sub(elapsed).as_secs_f64();
+        (left > speed * time).then_some(GiveUp::TooSlow)
+    }
 }
 
 /// The app's updater and its status, managed by the shell.
 pub struct Updates {
-    updater: Option<Box<dyn Updater>>,
+    updater: Box<dyn Updater>,
     tracker: Tracker,
 }
 
 impl Updates {
-    pub fn new(updater: Option<Box<dyn Updater>>) -> Self {
-        let tracker = if updater.is_some() {
-            Tracker::supported()
-        } else {
-            Tracker::default()
-        };
-        Self { updater, tracker }
+    pub fn new(updater: Box<dyn Updater>) -> Self {
+        Self {
+            updater,
+            tracker: Tracker::supported(),
+        }
     }
 
     pub fn status(&self) -> UpdateStatus {
@@ -281,9 +472,6 @@ impl Updates {
     /// running one may have held back on mobile data). Never fails: the outcome is in the
     /// status.
     pub async fn check(&self, app: &AppHandle, manual: bool) -> UpdateStatus {
-        let Some(updater) = &self.updater else {
-            return self.status();
-        };
         let _running = match self.tracker.running.try_lock() {
             Ok(guard) => guard,
             Err(_) if !manual => {
@@ -292,29 +480,30 @@ impl Updates {
             }
             Err(_) => self.tracker.running.lock().await,
         };
-        self.tracker.begin();
+        let _looking = self.tracker.begin();
         let progress = |downloaded, total| self.tracker.progress(downloaded, total);
-        let result = updater.prepare(app, manual, &progress).await;
-        if let Err(e) = &result {
-            tracing::warn!(error = %format!("{e:#}"), manual, "update check failed");
-        } else if let Ok(Some(version)) = &result {
-            tracing::info!(%version, "update ready, installs at the next quiet moment");
+        let result = self.updater.prepare(app, manual, &progress).await;
+        match &result {
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), manual, "update check failed"),
+            Ok(Some(version)) => {
+                tracing::info!(%version, "update ready, installs at the next quiet moment");
+            }
+            Ok(None) => {}
         }
-        self.tracker.finish(&result, now());
+        self.tracker.finish(&result, tutio_core::clock::now());
         self.refresh(app).await;
         self.status()
     }
 
     /// At launch: what an earlier run left (see [`Updater::start`]).
     pub async fn start(&self, app: &AppHandle) {
-        let Some(updater) = &self.updater else { return };
         let _running = self.tracker.running.lock().await;
-        let problem = updater.start(app).await;
+        let problem = self.updater.start(app).await;
         self.tracker.set_error(problem);
-        if let Some(version) = updater.restored(app).await {
+        if let Some(version) = self.updater.restored(app).await {
             self.tracker.restore(version);
         }
-        if let Some(staged) = updater.staged(app).await {
+        if let Some(staged) = self.updater.staged(app).await {
             self.tracker.sync(staged);
         }
     }
@@ -323,33 +512,23 @@ impl Updates {
     /// allowed installs in Android's settings, or the update went in some other way). Not
     /// while a look runs: it is about to stage something else.
     pub async fn refresh(&self, app: &AppHandle) {
-        let Some(updater) = &self.updater else { return };
         if self.tracker.status().busy.is_some() {
             return;
         }
-        if let Some(staged) = updater.staged(app).await {
+        if let Some(staged) = self.updater.staged(app).await {
             self.tracker.sync(staged);
         }
     }
 
     pub async fn hold(&self, app: &AppHandle, ms: u64) {
-        if let Some(updater) = &self.updater {
-            updater.hold(app, ms).await;
-        }
+        self.updater.hold(app, ms).await;
     }
 
     pub async fn notice(&self, app: &AppHandle, texts: NoticeTexts) -> Notice {
-        match &self.updater {
-            Some(updater) => updater.notice(app, texts).await,
-            None => Notice::default(),
-        }
+        self.updater.notice(app, texts).await
     }
 
     pub async fn apply(&self, app: &AppHandle) -> anyhow::Result<()> {
-        let updater = self
-            .updater
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("update_unsupported"))?;
         if self.tracker.status().ready.is_none() {
             anyhow::bail!("no_pending_update");
         }
@@ -359,28 +538,76 @@ impl Updates {
         else {
             anyhow::bail!("update_busy");
         };
-        let result = updater.apply(app).await;
+        if self.tracker.status().ready.is_none() {
+            anyhow::bail!("no_pending_update");
+        }
+        let result = self.updater.apply(app).await;
         // Still here on Android (installs in the background), or the install didn't start.
         crate::resume_after_wind_down();
         result
     }
 
-    pub fn on_exit(&self, app: &AppHandle) {
-        if let Some(updater) = &self.updater {
-            updater.on_exit(app);
+    /// The last window closed and everything is saved: finishes the look or the download still
+    /// running (or the look this run never got to), within the platform's [`AfterClose`]. The
+    /// line is all the download's now. Returns once there is nothing left worth waiting for:
+    /// the caller installs what is ready and ends the app. If Tutio is opened again meanwhile
+    /// (`closed` turns false), a look that runs goes on as any other, without the limits.
+    pub(crate) async fn finish(&self, app: &AppHandle, closed: impl Fn() -> bool) {
+        let Some(limits) = self.after_close() else {
+            return;
+        };
+        let mut rule = Finishing::new(limits, Instant::now());
+        let mut looks = 0;
+        while closed() && self.tracker.unfinished() {
+            let mut look = std::pin::pin!(self.check(app, false));
+            let status = loop {
+                tokio::select! {
+                    status = &mut look => break status,
+                    () = tokio::time::sleep(WATCH_EVERY) => {
+                        let bytes = *self.tracker.bytes.lock().unwrap();
+                        if closed() && let Some(why) = rule.verdict(Instant::now(), bytes) {
+                            tracing::info!(?why, ?bytes, "the update goes on next time Tutio opens");
+                            return;
+                        }
+                    }
+                }
+            };
+            looks += 1;
+            let again = |error| worth_retrying(error, looks);
+            if !status.error.as_deref().is_some_and(again) {
+                return;
+            }
+            tokio::time::sleep(TRY_AGAIN).await;
+            if let Some(why) = rule.verdict(Instant::now(), None) {
+                tracing::info!(?why, "the update goes on next time Tutio opens");
+                return;
+            }
         }
     }
 
-    pub fn enabled(&self) -> bool {
-        self.updater.is_some()
+    pub fn schedule(&self) -> Schedule {
+        self.updater.schedule()
     }
-}
 
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default()
+    /// See [`Updater::after_close`].
+    pub fn after_close(&self) -> Option<AfterClose> {
+        self.updater.after_close()
+    }
+
+    /// See [`Updater::lost`].
+    pub fn lost(&self, app: &AppHandle) -> bool {
+        self.updater.lost(app)
+    }
+
+    /// See [`Updater::on_exit`].
+    pub fn on_exit(&self, app: &AppHandle) -> bool {
+        self.updater.on_exit(app)
+    }
+
+    /// See [`Updater::open_after_install`].
+    pub fn open_after_install(&self, app: &AppHandle) {
+        self.updater.open_after_install(app);
+    }
 }
 
 #[cfg(test)]
@@ -389,18 +616,188 @@ mod tests {
 
     #[test]
     fn schedule_backs_off_and_caps() {
-        assert_eq!(next_check(0), RECHECK);
-        assert_eq!(next_check(1), RETRY);
-        assert_eq!(next_check(2), RETRY * 2);
-        assert_eq!(next_check(3), RETRY * 4);
-        assert_eq!(next_check(10), RECHECK);
-        assert_eq!(next_check(u32::MAX), RECHECK);
+        let android = Schedule::default();
+        assert_eq!(next_check(&android, 0), RECHECK);
+        assert_eq!(next_check(&android, 1), RETRY);
+        assert_eq!(next_check(&android, 2), RETRY * 2);
+        assert_eq!(next_check(&android, 3), RETRY * 4);
+        assert_eq!(next_check(&android, 10), RECHECK);
+        assert_eq!(next_check(&android, u32::MAX), RECHECK);
+        // A platform with a shorter first retry backs off the same way.
+        let minute = Duration::from_secs(60);
+        let sooner = Schedule {
+            retry: minute,
+            ..android
+        };
+        assert_eq!(next_check(&sooner, 0), RECHECK);
+        assert_eq!(next_check(&sooner, 1), minute);
+        assert_eq!(next_check(&sooner, 5), minute * 16);
+        assert_eq!(next_check(&sooner, u32::MAX), minute * 256);
+    }
+
+    #[test]
+    fn a_look_is_due_from_its_very_moment() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let second = Duration::from_secs(1);
+        let every = second * 3600;
+        assert!(still_to_come(now + second, now, every));
+        assert!(still_to_come(now + every, now, every));
+        // Set for now and asked within the same tick of the clock: the first look of a run
+        // used to wait another minute then.
+        assert!(!still_to_come(now, now, every));
+        assert!(!still_to_come(now - second, now, every));
+        assert!(
+            !still_to_come(now + every + second, now, every),
+            "the clock was put back"
+        );
+    }
+
+    /// Android's rules are the maintainer's: a platform that says nothing keeps them.
+    #[test]
+    fn the_defaults_are_androids() {
+        struct Quiet;
+        impl Updater for Quiet {
+            fn prepare<'a>(
+                &'a self,
+                _: &'a AppHandle,
+                _: bool,
+                _: Progress<'a>,
+            ) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+                Box::pin(async { Ok(None) })
+            }
+            fn apply<'a>(&'a self, _: &'a AppHandle) -> BoxFuture<'a, anyhow::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        let schedule = Quiet.schedule();
+        assert_eq!(schedule.first, Duration::from_secs(45));
+        assert_eq!((schedule.retry, schedule.held), (minutes(15), minutes(15)));
+        assert_eq!(RECHECK, minutes(360));
+        assert_eq!(Quiet.after_close(), None, "it ends with its last window");
+    }
+
+    #[test]
+    fn a_look_that_waits_for_something_else_is_no_failure() {
+        for held in ["update_metered", "update_watching", "update_offline"] {
+            assert!(held_back(held), "{held}");
+            assert!(!worth_retrying(held, 1), "{held}");
+        }
+        assert!(!held_back("update_check: dns error"));
+        // A closed app tries again only what the connection broke.
+        assert!(worth_retrying("update_check: dns error", 1));
+        assert!(!worth_retrying("update_check: dns error", 2));
+        assert!(worth_retrying("update_download: ended at 3 of 9 bytes", 5));
+        for not in ["update_space", "update_corrupt: x", "update_mismatch: x"] {
+            assert!(!worth_retrying(not, 1), "{not}");
+        }
+    }
+
+    const MB: u64 = 1024 * 1024;
+
+    fn finishing(now: Instant) -> Finishing {
+        let limits = AfterClose {
+            limit: Duration::from_secs(180),
+            stall: Duration::from_secs(15),
+        };
+        Finishing::new(limits, now)
+    }
+
+    #[test]
+    fn a_closed_app_waits_while_the_rest_arrives_in_time() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut rule = finishing(start);
+        // 40 MB at 1 MB/s, half of it there already when the window closed.
+        for s in 0..20 {
+            let bytes = Some(((20 + s) * MB, Some(40 * MB)));
+            assert_eq!(rule.verdict(at(s), bytes), None, "after {s} s");
+        }
+    }
+
+    #[test]
+    fn a_closed_app_gives_up_on_a_line_that_stopped() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        // Nothing at all: not even the feed answers.
+        let mut rule = finishing(start);
+        assert_eq!(rule.verdict(at(14), None), None);
+        assert_eq!(rule.verdict(at(15), None), Some(GiveUp::Stalled));
+        // It was arriving and then it wasn't.
+        let mut rule = finishing(start);
+        assert_eq!(rule.verdict(at(0), Some((10 * MB, Some(40 * MB)))), None);
+        assert_eq!(rule.verdict(at(9), Some((38 * MB, Some(40 * MB)))), None);
+        assert_eq!(rule.verdict(at(23), Some((38 * MB, Some(40 * MB)))), None);
+        assert_eq!(
+            rule.verdict(at(24), Some((38 * MB, Some(40 * MB)))),
+            Some(GiveUp::Stalled)
+        );
+    }
+
+    #[test]
+    fn a_closed_app_does_not_start_what_it_cannot_finish() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        // 100 KB/s: 40 MB would take almost seven minutes.
+        let mut rule = finishing(start);
+        let bytes = |s: u64| Some((s * 100 * 1024, Some(40 * MB)));
+        for s in 0..10 {
+            assert_eq!(rule.verdict(at(s), bytes(s)), None, "after {s} s");
+        }
+        assert_eq!(rule.verdict(at(10), bytes(10)), Some(GiveUp::TooSlow));
+        // The same line with little left goes on.
+        let mut rule = finishing(start);
+        let bytes = |s: u64| Some((38 * MB + s * 100 * 1024, Some(40 * MB)));
+        for s in 0..20 {
+            assert_eq!(rule.verdict(at(s), bytes(s)), None, "after {s} s");
+        }
+        // A server that doesn't say the size: only the limit and the stall count.
+        let mut rule = finishing(start);
+        for s in 0..180 {
+            assert_eq!(rule.verdict(at(s), Some((s * 1024, None))), None);
+        }
+        assert_eq!(
+            rule.verdict(at(180), Some((180 * 1024, None))),
+            Some(GiveUp::TooLong)
+        );
+    }
+
+    #[test]
+    fn what_is_left_to_do_when_the_window_closes() {
+        let t = Tracker::supported();
+        assert!(t.unfinished(), "closed before the first look");
+        let looking = t.begin();
+        t.finish(&Ok(None), 1);
+        drop(looking);
+        assert!(!t.unfinished(), "up to date");
+        // A later look of the same run is still going.
+        let looking = t.begin();
+        assert!(t.unfinished());
+        t.finish(&Err(anyhow::anyhow!("update_download")), 2);
+        drop(looking);
+        assert!(t.unfinished(), "the download broke");
+        t.finish(&Ok(Some("1.5.2026".into())), 3);
+        assert!(!t.unfinished(), "ready: it installs now");
+        // Even while a newer one downloads: that one goes on after this one is in.
+        let _looking = t.begin();
+        assert!(!t.unfinished());
+    }
+
+    #[test]
+    fn a_look_given_up_halfway_leaves_nothing_busy() {
+        let t = Tracker::supported();
+        let looking = t.begin();
+        t.progress(5, Some(10));
+        assert_eq!(*t.bytes.lock().unwrap(), Some((5, Some(10))));
+        drop(looking);
+        assert_eq!((t.status().busy, t.status().progress), (None, None));
+        assert_eq!(*t.bytes.lock().unwrap(), None);
     }
 
     #[test]
     fn progress_is_a_percentage_only_when_the_size_is_known() {
         let t = Tracker::supported();
-        t.begin();
+        let _looking = t.begin();
         assert_eq!(t.status().busy, Some(Busy::Checking));
         t.progress(50, Some(200));
         assert_eq!(t.status().busy, Some(Busy::Downloading));
@@ -416,7 +813,7 @@ mod tests {
     #[test]
     fn a_found_update_is_ready_and_a_later_failure_keeps_it() {
         let t = Tracker::supported();
-        t.begin();
+        let _looking = t.begin();
         t.finish(&Ok(Some("1.5.2026".into())), 10);
         let s = t.status();
         assert_eq!(s.ready.as_deref(), Some("1.5.2026"));
@@ -425,14 +822,14 @@ mod tests {
 
         t.sync(Staged {
             ready: Some("1.5.2026".into()),
-            blocked: Some("permission".into()),
+            blocked: Some(Blocked::Permission),
         });
-        t.begin();
+        let _looking = t.begin();
         t.finish(&Err(anyhow::anyhow!("update_download")), 20);
         let s = t.status();
         assert_eq!(s.ready.as_deref(), Some("1.5.2026"));
         assert_eq!(s.error.as_deref(), Some("update_download"));
-        assert_eq!(s.blocked.as_deref(), Some("permission"));
+        assert_eq!(s.blocked, Some(Blocked::Permission));
     }
 
     #[test]
@@ -441,7 +838,7 @@ mod tests {
         t.finish(&Ok(Some("1.5.2026".into())), 1);
         t.sync(Staged {
             ready: Some("1.5.2026".into()),
-            blocked: Some("confirm".into()),
+            blocked: Some(Blocked::Confirm),
         });
         t.finish(&Ok(None), 2);
         let s = t.status();
@@ -466,7 +863,7 @@ mod tests {
         let t = Tracker::supported();
         t.sync(Staged {
             ready: None,
-            blocked: Some("permission".into()),
+            blocked: Some(Blocked::Permission),
         });
         assert_eq!(t.status().blocked, None);
     }
@@ -491,11 +888,11 @@ mod tests {
         t.finish(&Ok(None), 1);
         t.sync(Staged {
             ready: Some("1.6.2026".into()),
-            blocked: Some("confirm".into()),
+            blocked: Some(Blocked::Confirm),
         });
         let s = t.status();
         assert_eq!(s.ready.as_deref(), Some("1.6.2026"));
-        assert_eq!(s.blocked.as_deref(), Some("confirm"));
+        assert_eq!(s.blocked, Some(Blocked::Confirm));
         assert!(!s.up_to_date);
     }
 

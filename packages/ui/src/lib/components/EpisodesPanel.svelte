@@ -2,13 +2,14 @@
   // The series' episodes, season by season, over the player: go back one, or skip ahead a few,
   // without leaving the video. Picking one is the player's business (`onpick`).
   import { tick } from "svelte";
-  import { api } from "$lib/api";
-  import { menuKey } from "$lib/a11y";
-  import { seasonEpisodes, seasonList, seasonOf, upcoming } from "$lib/episodes";
-  import { formatDate, t } from "$lib/i18n/index.svelte";
-  import { isMobile } from "$lib/platform";
-  import type { Video } from "$lib/types";
+  import { api } from "#lib/api.ts";
+  import { seasonEpisodes, seasonOf, seasonSummaries, upcoming } from "#lib/episodes.ts";
+  import { formatDate, t } from "#lib/i18n/index.svelte.ts";
+  import type { Video } from "#lib/types.ts";
+  import EpisodeStill from "./EpisodeStill.svelte";
   import Icon from "./Icon.svelte";
+  import PlayerPanel from "./PlayerPanel.svelte";
+  import SeasonPicker from "./SeasonPicker.svelte";
 
   let {
     type,
@@ -25,19 +26,22 @@
     onclose: () => void;
   } = $props();
 
-  let videos = $state<Video[] | null>(null);
+  // Raw: the add-on's list (hundreds of episodes for a long show) is only ever replaced whole.
+  let videos = $state.raw<Video[] | null>(null);
+  /** The title's artwork, for the episodes without a picture. */
+  let backdrop = $state<string | null>(null);
   let failed = $state(false);
   let seen = $state<Set<string>>(new Set());
   let season = $state<number | null>(null);
   // Bumped by "Try again".
   let tries = $state(0);
-  let panel = $state<HTMLElement>();
   let list = $state<HTMLElement>();
+  let picker = $state<{ close: () => void }>();
+  // The seasons are listed, over the episodes.
+  let picking = $state(false);
 
-  const seasons = $derived(videos ? seasonList(videos) : []);
+  const seasons = $derived(videos ? seasonSummaries(videos, seen) : []);
   const episodes = $derived(videos && season !== null ? seasonEpisodes(videos, season) : []);
-  // Some add-ons (anime) number no seasons: their one list is the episodes, not "extras".
-  const seasonless = $derived(seasons.length === 1 && seasons[0] === 0);
 
   $effect(() => {
     void tries;
@@ -49,6 +53,7 @@
       .then((m) => {
         if (stale) return;
         videos = m.videos ?? [];
+        backdrop = m.background ?? null;
         season = seasonOf(videos, current);
       })
       .catch(() => {
@@ -65,8 +70,6 @@
     };
   });
 
-  const seasonLabel = (s: number) =>
-    s > 0 ? t("detail.season", { n: s }) : seasonless ? t("detail.episodes") : t("detail.extras");
   const epTitle = (v: Video) => v.title || t("detail.episode", { n: v.episode ?? "" });
   const epLabel = (v: Video) =>
     [
@@ -86,68 +89,45 @@
   const releaseDay = (v: Video) =>
     v.released ? formatDate(v.released, { day: "numeric", month: "short", year: "numeric" }) : "";
 
-  /** The panel takes the keyboard as it opens; the episode playing takes it once listed. */
-  function opened(node: HTMLElement) {
-    queueMicrotask(() => {
-      if (!node.contains(document.activeElement)) node.focus({ preventScroll: true });
-    });
-    node.addEventListener("keydown", onKey);
-    return { destroy: () => node.removeEventListener("keydown", onKey) };
-  }
-
   /**
    * On the episode playing: shown in the middle of the list, and focused unless the person
-   * already moved somewhere in the panel (a season tab they just picked keeps the focus).
+   * already moved somewhere in the panel (the season's button keeps the focus after a pick).
    */
   function playing(node: HTMLElement, on: boolean) {
     if (!on) return;
     queueMicrotask(() => {
       node.scrollIntoView({ block: "center" });
-      if (document.activeElement === panel) node.focus({ preventScroll: true });
+      if (document.activeElement?.contains(node)) node.focus({ preventScroll: true });
     });
   }
 
-  /**
-   * The season tabs keep to a row or two (a phone held sideways has little height for them, and
-   * a long-running show has dozens): the one picked is scrolled into their view.
-   */
-  function showPicked(row: HTMLElement) {
-    queueMicrotask(() => {
-      const tab = row.querySelector<HTMLElement>('[aria-pressed="true"]');
-      if (!tab) return;
-      row.scrollLeft = tab.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
-      row.scrollTop = tab.offsetTop - (row.clientHeight - tab.offsetHeight) / 2;
-    });
+  /** Esc and the phone's Back close the list of seasons before the panel. */
+  export function back(): boolean {
+    if (!picking) return false;
+    picker?.close();
+    return true;
   }
 
-  function onKey(e: KeyboardEvent) {
-    if (!panel) return;
-    // Up/Down, Home/End walk through the panel and Esc closes it, instead of the volume and
-    // seeking keys of the video behind.
-    if (menuKey(e, panel, onclose)) {
-      e.stopPropagation();
-      return;
-    }
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    e.stopPropagation();
-    // On the season tabs, Left/Right go to the season before or after.
-    const tab = (e.target as HTMLElement | null)?.closest?.<HTMLElement>("[data-season]");
-    if (!tab) return;
-    const at = seasons.indexOf(Number(tab.dataset.season));
+  /** On the season's button, Left/Right go to the season before or after. */
+  function keys(e: KeyboardEvent): boolean {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return false;
+    if (!(e.target as HTMLElement | null)?.closest?.("[data-season-button]")) return false;
+    const at = seasons.findIndex((x) => x.season === season);
     const next = seasons[at + (e.key === "ArrowLeft" ? -1 : 1)];
-    if (next === undefined) return;
-    pickSeason(next);
-    panel.querySelector<HTMLElement>(`[data-season="${next}"]`)?.focus();
+    if (next) pickSeason(next.season);
+    return true;
   }
 </script>
 
-<!-- `menu`: the player leaves the wheel and double clicks over it to the list. -->
-<div class="menu panel" class:mobile={isMobile} role="dialog" aria-label={t("detail.episodes")} tabindex="-1" bind:this={panel} use:opened>
-  <header>
-    <h2>{t("detail.episodes")}</h2>
-    <button class="close" onclick={onclose} aria-label={t("win.close")} title={t("win.close")}><Icon name="close" size={18} /></button>
-  </header>
+<!-- `roomy`: a season of two or three episodes still leaves room to list the seasons. -->
+<PlayerPanel label={t("detail.episodes")} roomy={seasons.length > 1} {onclose} {back} {keys}>
+  {#snippet header()}
+    {#if videos?.length}
+      <SeasonPicker {seasons} {season} onpick={pickSeason} cover bind:open={picking} bind:this={picker} />
+    {:else}
+      <h2>{t("detail.episodes")}</h2>
+    {/if}
+  {/snippet}
 
   {#if videos === null}
     <div class="state" role="status">
@@ -159,14 +139,7 @@
       {/if}
     </div>
   {:else}
-    {#if seasons.length > 1}
-      <div class="seasons" role="group" aria-label={t("detail.seasons")} use:showPicked>
-        {#each seasons as s (s)}
-          <button data-season={s} class:active={s === season} aria-pressed={s === season} onclick={() => pickSeason(s)}>{seasonLabel(s)}</button>
-        {/each}
-      </div>
-    {/if}
-    <ol class="list" bind:this={list}>
+    <ol class="list" bind:this={list} inert={picking}>
       {#each episodes as v, i (`${v.id}:${i}`)}
         {@const now = v.id === current}
         {@const soon = !now && upcoming(v)}
@@ -182,7 +155,7 @@
             use:playing={now}
           >
             <span class="thumb">
-              {#if v.thumbnail}<img src={v.thumbnail} alt="" loading="lazy" decoding="async" />{/if}
+              <EpisodeStill src={v.thumbnail} {backdrop} n={v.episode} />
               {#if now}<span class="playing"><Icon name="play" size={16} fill /></span>{/if}
             </span>
             <span class="text">
@@ -203,67 +176,14 @@
       {/each}
     </ol>
   {/if}
-</div>
+</PlayerPanel>
 
 <style>
-  .panel {
-    position: absolute;
-    right: 0;
-    bottom: 52px;
-    z-index: 4;
-    width: min(440px, calc(100vw - 56px));
-    max-height: min(580px, calc(100vh - var(--topbar-h) - 200px));
-    display: flex;
-    flex-direction: column;
-    border-radius: var(--radius-l);
-    background: rgba(20, 24, 36, 0.94);
-    backdrop-filter: blur(18px);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-    overflow: hidden;
-    pointer-events: auto;
-    text-align: left;
-  }
-  .panel:focus {
-    outline: none;
-  }
-  /* Phone: a sheet along the right edge, the whole height of the screen. */
-  .panel.mobile {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: min(400px, 100vw);
-    max-height: none;
-    border-radius: var(--radius-l) 0 0 var(--radius-l);
-    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0;
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px 12px 8px 20px;
-  }
   h2 {
     margin: 0;
     font-family: var(--font-display);
     font-size: 18px;
     font-weight: 650;
-  }
-  .close {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    color: var(--slate-2);
-    transition:
-      background var(--t-fast),
-      color var(--t-fast);
-  }
-  .close:hover {
-    background: rgba(255, 255, 255, 0.12);
-    color: var(--snow);
   }
   .state {
     display: grid;
@@ -288,50 +208,6 @@
     to {
       transform: rotate(360deg);
     }
-  }
-  /* Tabs wrap, two rows at most in sight (a show with dozens of seasons scrolls them). */
-  .seasons {
-    /* The tabs' offsets count from here (see `showPicked`). */
-    position: relative;
-    flex: 0 0 auto;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    max-height: 84px;
-    overflow-y: auto;
-    margin: 0 0 10px;
-    padding: 4px 20px 0;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
-  }
-  /* Phone held sideways: one row to swipe, so the episodes keep the height. */
-  .panel.mobile .seasons {
-    flex-wrap: nowrap;
-    max-height: none;
-    overflow: auto hidden;
-    scrollbar-width: none;
-  }
-  .panel.mobile .seasons button {
-    flex: 0 0 auto;
-  }
-  .seasons button {
-    padding: 6px 12px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--slate-2);
-    font-size: 13px;
-    font-weight: 650;
-    transition:
-      background var(--t-fast),
-      color var(--t-fast);
-  }
-  .seasons button:hover {
-    background: rgba(255, 255, 255, 0.14);
-    color: var(--snow);
-  }
-  .seasons button.active {
-    background: var(--snow);
-    color: var(--ink);
   }
   .list {
     list-style: none;
@@ -369,16 +245,10 @@
     aspect-ratio: 16 / 9;
     border-radius: var(--radius-s);
     overflow: hidden;
-    background: var(--ink-3);
+    --n: 20px;
   }
-  .thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .ep.seen:not(.now) .thumb img {
-    opacity: 0.6;
+  .ep.seen:not(.now) .thumb {
+    --still: 0.6;
   }
   .playing {
     position: absolute;

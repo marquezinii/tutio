@@ -1,7 +1,7 @@
 // The player's keyboard (and remote) shortcuts, as a table from key to action. The page
 // carries the actions out; keeping the decision here lets it be tested and reused.
 
-export type PlayerAction =
+type PlayerAction =
   | { kind: "toggle" }
   | { kind: "seek"; by: number }
   | { kind: "jump"; fraction: number }
@@ -9,9 +9,12 @@ export type PlayerAction =
   | { kind: "mute" }
   | { kind: "subtitles" }
   | { kind: "speed"; by: 1 | -1 }
+  | { kind: "subDelay"; by: 1 | -1 }
+  | { kind: "skip" }
   | { kind: "nextEpisode" }
   | { kind: "fullscreen" }
   | { kind: "closeMenu" }
+  | { kind: "closeCard" }
   | { kind: "back" };
 
 export interface KeyContext {
@@ -20,12 +23,16 @@ export interface KeyContext {
   /** Length of the title in seconds; 0 while unknown. */
   duration: number;
   menuOpen: boolean;
+  /** The next episode is offered, over the credits or counting down at the end. */
+  cardOpen?: boolean;
   fullscreen: boolean;
   /** Focus is on a button: Space presses it. */
   onButton: boolean;
+  /** F11 is the app's (Windows). In a browser it is the browser's own full screen. */
+  f11: boolean;
 }
 
-export interface KeyLike {
+interface KeyLike {
   key: string;
   shiftKey: boolean;
   ctrlKey: boolean;
@@ -36,7 +43,7 @@ export interface KeyLike {
 export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | null {
   // Ctrl+F, Alt+←… belong to the system and the window, not to the player.
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
-  // An open menu (tracks, speed, episodes) owns the keyboard: typing a digit while picking an
+  // An open menu (tracks, speed, episodes, cast) owns the keyboard: typing a digit while picking an
   // episode must not jump the film, nor M mute it. Esc closes the menu.
   if (ctx.menuOpen) return e.key === "Escape" ? { kind: "closeMenu" } : null;
   // 1…9 jump to 10%…90% of the title, 0 back to the start (as on YouTube).
@@ -71,13 +78,27 @@ export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | nul
       return { kind: "speed", by: 1 };
     case "<":
       return { kind: "speed", by: -1 };
+    // Subtitles earlier / later by a step (lib/player/delay.ts), as in mpv. Audio delay has no
+    // key: mpv's is Ctrl + / -, which change the size of the interface (lib/windowInput.ts).
+    case "z":
+    case "Z":
+      return { kind: "subDelay", by: -1 };
+    case "x":
+    case "X":
+      return { kind: "subDelay", by: 1 };
+    // "Skip intro / recap / credits" while its button shows (S, as on Netflix).
+    case "s":
+    case "S":
+      return { kind: "skip" };
     case "N":
       return e.shiftKey ? { kind: "nextEpisode" } : null;
     case "f":
     case "F":
       return { kind: "fullscreen" };
+    case "F11":
+      return ctx.f11 ? { kind: "fullscreen" } : null;
     case "Escape":
-      if (ctx.menuOpen) return { kind: "closeMenu" };
+      if (ctx.cardOpen) return { kind: "closeCard" };
       return ctx.fullscreen ? { kind: "fullscreen" } : { kind: "back" };
   }
   return null;

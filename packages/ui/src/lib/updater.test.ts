@@ -3,13 +3,15 @@ import type { UpdateStatus } from "./commands";
 
 const updateNotice = vi.fn();
 const updateStatus = vi.fn();
+const updateCheck = vi.fn();
 const updateApply = vi.fn(async () => {});
+const holdUpdates = vi.fn();
 const goto = vi.fn(async () => {});
-vi.mock("./api", () => ({ api: { updateNotice, updateStatus, updateApply } }));
+vi.mock("./api", () => ({ api: { updateNotice, updateStatus, updateCheck, updateApply, holdUpdates } }));
 vi.mock("$app/navigation", () => ({ goto }));
 vi.mock("./i18n/index.svelte", () => ({ t: (key: string) => `<${key}>` }));
 
-const { applyNow, noticeDue, snoozeNotice, syncNotice, updateNeedsTap, updates } = await import("./updater.svelte");
+const { applyNow, checkNow, holdUpdatesWhileOpen, noticeDue, snoozeNotice, syncNotice, updateNeedsTap, updates } = await import("./updater.svelte");
 
 const DAY = 86_400_000;
 const now = 1_800_000_000_000;
@@ -153,5 +155,36 @@ describe("update notice", () => {
     await syncNotice();
     expect(updates.waitingSince).toBeNull();
     expect(updateApply).not.toHaveBeenCalled();
+  });
+
+  it("a_failed_check_resets_busy_flag", async () => {
+    updates.status = status(null, null);
+    updateCheck.mockRejectedValueOnce(new Error("ipc_failed"));
+    await expect(checkNow()).rejects.toThrow("ipc_failed");
+    expect(updates.status?.busy).toBeNull();
+  });
+});
+
+// The screens that ask for an emailed code (new account, new password): the person leaves for
+// their email, and Android must not restart Tutio into an update meanwhile.
+describe("a screen that waits for an emailed code", () => {
+  const MIN = 60_000;
+
+  it("holds_updates_while_open_and_lets_the_hold_run_out_once_left", () => {
+    vi.useFakeTimers();
+    holdUpdates.mockClear();
+    try {
+      const leave = holdUpdatesWhileOpen();
+      expect(holdUpdates.mock.calls).toEqual([[15 * MIN]]);
+      // Renewed before it runs out, for as long as the screen stays open.
+      vi.advanceTimersByTime(20 * MIN);
+      expect(holdUpdates.mock.calls).toEqual([[15 * MIN], [15 * MIN], [15 * MIN]]);
+      leave();
+      vi.advanceTimersByTime(60 * MIN);
+      // Not renewed any more, and never lifted (0): that would also lift a hold a link just set.
+      expect(holdUpdates.mock.calls).toEqual([[15 * MIN], [15 * MIN], [15 * MIN]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

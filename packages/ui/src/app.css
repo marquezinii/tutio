@@ -18,6 +18,8 @@
   --topbar-h: 60px;
   --gutter: clamp(28px, 4vw, 64px);
   --poster-w: clamp(140px, 11vw, 186px);
+  /* Under each row of titles. */
+  --row-gap: 40px;
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Ubuntu, sans-serif;
   --font-display: "Outfit Variable", var(--font-ui);
@@ -41,9 +43,12 @@
 /* Phone (Android app): tighter rhythm, smaller posters, room for the bottom bar. */
 html.mobile {
   --topbar-h: calc(54px + var(--safe-top));
-  --bottomnav-h: calc(62px + var(--safe-bottom));
+  /* As `BottomNav.svelte` measures it; until then, about that. */
+  --bottomnav-h: var(--bottomnav-real, calc(62px + var(--safe-bottom)));
   --gutter: 16px;
-  --poster-w: 116px;
+  /* The medium size of ui.svelte.ts, which sets the person's. */
+  --poster-w: clamp(92px, calc((min(100vw, 100vh) - 52px) / 3.35), 132px);
+  --row-gap: 26px;
   -webkit-tap-highlight-color: transparent;
 }
 html.mobile body {
@@ -65,6 +70,8 @@ html {
   background: var(--ink);
   overflow-x: hidden;
   overflow-y: auto;
+  /* The bars float over the page: what gets the focus, or is scrolled to, comes up clear of them. */
+  scroll-padding-block: calc(var(--topbar-h) + 8px) calc(var(--bottomnav-h) + 8px);
   scrollbar-color: var(--ink-4) transparent;
   scrollbar-width: thin;
 }
@@ -104,6 +111,11 @@ h2 {
   line-height: 1.2;
 }
 
+/* No last line of a single word. */
+p {
+  text-wrap: pretty;
+}
+
 a {
   color: inherit;
   text-decoration: none;
@@ -117,9 +129,19 @@ button {
   cursor: pointer;
 }
 
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
+}
+/* iPhone and iPad (browser): Safari zooms the page into any field under 16px. */
+@supports (-webkit-touch-callout: none) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 img {
@@ -139,6 +161,13 @@ img {
 .page-title {
   font-size: 34px;
   margin-bottom: 24px;
+}
+/* A phone's screen is for the titles. */
+html.mobile .page {
+  padding-top: calc(var(--topbar-h) + 12px);
+}
+html.mobile .page-title {
+  font-size: 28px;
 }
 
 .btn {
@@ -172,16 +201,63 @@ img {
 .btn.primary:hover {
   background: #fff;
 }
+/* Over artwork: dark enough for its text on a bright picture, with an edge to see it by on a
+   dark one. */
 .btn.glass {
   background: rgba(30, 34, 46, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(245, 245, 245, 0.16);
   backdrop-filter: blur(16px) saturate(160%);
 }
 .btn.glass:hover {
   background: rgba(60, 66, 84, 0.65);
 }
-.btn:disabled {
+/* What can't be undone turns red under the mouse, and while it waits for its second tap. */
+.btn.danger.armed,
+.btn.danger:hover {
+  background: rgba(240, 122, 122, 0.2);
+  color: var(--danger);
+}
+.btn:disabled,
+.link:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+/* A bar to drag, as tall as a finger needs; `--fill` is how far along it is ("40%"). */
+.slider {
+  appearance: none;
+  height: 28px;
+  background: none;
+  cursor: pointer;
+  --groove: linear-gradient(to right, var(--snow) var(--fill, 0%), rgba(245, 245, 245, 0.18) var(--fill, 0%));
+}
+html.mobile .slider {
+  height: 44px;
+}
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--groove);
+}
+.slider::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--groove);
+}
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--snow);
+}
+.slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--snow);
 }
 
 .icon-btn {
@@ -212,12 +288,33 @@ img {
     border-color var(--t-fast),
     background var(--t-fast);
 }
+textarea.field {
+  display: block;
+  height: auto;
+  padding: 12px 18px;
+  border-radius: var(--radius-m);
+  font: inherit;
+}
 .field:focus {
   border-color: rgba(245, 245, 245, 0.35);
   background: var(--ink-3);
 }
 .field::placeholder {
   color: var(--slate);
+}
+
+/* A menu, with the app's own arrow: `class="field select"`. */
+.field.select {
+  appearance: none;
+  padding-right: 40px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23aab0bd' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E")
+      no-repeat right 16px center,
+    var(--ink-3);
+  cursor: pointer;
+}
+.select option {
+  background: var(--ink-2);
 }
 
 .muted {
@@ -259,6 +356,27 @@ img {
 html.mobile .toast {
   bottom: calc(var(--bottomnav-h) + 16px);
 }
+/* With a way back ("Undo"). */
+.toast.acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 20px;
+  width: max-content;
+}
+.toast button {
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.toast button:focus-visible {
+  outline-color: var(--ink);
+  outline-offset: -4px;
+}
 @keyframes toast {
   from {
     opacity: 0;
@@ -272,13 +390,14 @@ html.mobile .toast {
   grid-template-columns: repeat(auto-fill, minmax(var(--poster-w), 1fr));
   gap: 28px 16px;
 }
-/* Phones: three posters a row, each filling its column. */
-html.mobile .poster-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px 10px;
-}
-html.mobile .poster-grid > * {
+/* Each poster fills its column, so the gaps stay even at any width. */
+html .poster-grid .card.card {
   --w: 100%;
+}
+/* Phones: three posters a row; four or more once the window has room for them. */
+html.mobile .poster-grid {
+  grid-template-columns: repeat(auto-fill, minmax(clamp(80px, 27vw, 132px), 1fr));
+  gap: 18px 10px;
 }
 
 /* Shimmer moves a pseudo-element with transform so it stays on the GPU compositor
@@ -324,9 +443,94 @@ html.reduce-motion *::after {
   scroll-behavior: auto !important;
 }
 
+/* A ring that stands still looks like a film that froze: it fades in and out instead of turning. */
+html.reduce-motion .spinner {
+  animation: breathe 1.6s ease-in-out infinite !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: breathe 1.6s ease-in-out infinite !important;
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .btn.glass {
     background: var(--ink-3);
     backdrop-filter: none;
+  }
+}
+
+/* Tutio in a browser: its <video> (lib/webPlayer.ts) sits behind the player, seen only while
+   the page is see-through for it, as mpv is in the apps. */
+video.web-player {
+  display: none;
+}
+html.playing video.web-player {
+  display: block;
+}
+
+/* A Windows contrast theme: the system's few colours take the place of these, and the shadows are
+   gone. What only a background or a shadow told gets a line: where the keyboard is, what is
+   chosen, the switches. `!important`, over the components' own rules. */
+@media (forced-colors: active) {
+  :root {
+    --mark: Highlight;
+  }
+  /* The player keeps its own colours: they were made to be read over any picture, and a theme
+     would take away the shade behind them, and paint white around the film. */
+  html.playing,
+  .player {
+    forced-color-adjust: none;
+    --mark: var(--snow);
+  }
+  :focus-visible {
+    outline: 3px solid var(--mark) !important;
+  }
+  :is(a, button):is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-current]:not([aria-current="false"])):not(:focus-visible) {
+    outline: 2px solid var(--mark) !important;
+    outline-offset: -2px;
+  }
+  /* Settings and Add-ons. */
+  .switch .track {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+  .switch .track::after {
+    background: CanvasText !important;
+  }
+  .switch input:checked + .track {
+    background: Highlight !important;
+  }
+  .switch input:checked + .track::after {
+    background: HighlightText !important;
+  }
+  .switch input:focus-visible + .track {
+    outline: 3px solid Highlight !important;
+    outline-offset: 3px !important;
+  }
+  /* A theme takes the gradients out, and with them how far along a bar is. */
+  .slider {
+    forced-color-adjust: none;
+    --groove: linear-gradient(to right, Highlight var(--fill, 0%), GrayText var(--fill, 0%));
+  }
+  .slider::-webkit-slider-thumb {
+    background: CanvasText;
+  }
+  .slider::-moz-range-thumb {
+    background: CanvasText;
+  }
+  /* These are the colours, not a decoration. */
+  .swatch-row button,
+  .swatches button,
+  .sub-preview {
+    forced-color-adjust: none;
+  }
+  :is(.swatch-row, .swatches, .avatars, .sorts, .sources) button {
+    outline-offset: 2px !important;
   }
 }

@@ -2,7 +2,12 @@
 resolver = "3"
 members = ["crates/*", "apps/desktop/src-tauri", "apps/android/src-tauri"]
 # The apps and tutio-shell need Tauri (WebView system libraries on Linux); these build anywhere.
-default-members = ["crates/tutio-core", "crates/tutio-stream", "crates/tutio-player"]
+default-members = [
+    "crates/tutio-core",
+    "crates/tutio-stream",
+    "crates/tutio-player",
+    "crates/tutio-web",
+]
 
 [workspace.package]
 version = "1.1026892.2026"
@@ -30,3 +35,16 @@ debug = false
 # SQLite is C: unoptimised it makes debug builds and tests several times slower at sync.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# Its sound tests measure minutes of audio sample by sample: 90 s unoptimised, 33 s like this.
+[profile.dev.package.tutio-player]
+opt-level = 2
+
+# librqbit-utp 0.7.0, the newest release, still asks for ringbuf 0.4, which has
+# RUSTSEC-2026-0293 (double free when an element's Drop panics in Consumer::skip/clear).
+# The uTP fix is on upstream main, in the commit that moves it to ringbuf 0.5.2; it is not
+# in a release yet. The crate's ring buffer holds bytes and the API it uses is unchanged.
+# This revision also keeps uTP going on Windows after a datagram it couldn't receive.
+# Remove this patch when a published librqbit-utp depends on ringbuf >= 0.5.2.
+[patch.crates-io]
+librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp", rev = "06e1c53c8df6edb2830d6aab64a6d4bed8479908" }

@@ -1,42 +1,67 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
+  import { t } from "#lib/i18n/index.svelte.ts";
   import { goto } from "$app/navigation";
-  import { MAX_PROFILES, markChosen, session, switchProfile } from "$lib/session.svelte";
-  import { isMobile } from "$lib/platform";
-  import { modal } from "$lib/a11y";
+  import { MAX_PROFILES, isKids, mayGoBack, pageWaits, session, switchProfile, viewer } from "#lib/session.svelte.ts";
+  import { layout } from "#lib/layout.svelte.ts";
+  import { modal } from "#lib/a11y.ts";
+  import { closeOnBack } from "#lib/back.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
+  import ProfileMarks from "./ProfileMarks.svelte";
 
-  const size = isMobile ? 92 : 132;
+  const size = $derived(layout.mobile ? 92 : 132);
 
   let failed = $state(false);
 
-  async function pick(id: number) {
+  /** Opens Tutio as profile `id`, asking its PIN when it has one. False: still here. */
+  async function open(id: number): Promise<boolean> {
     failed = false;
     try {
-      await switchProfile(id);
+      // Gave up on a locked profile's PIN: pick again.
+      return await switchProfile(id);
     } catch {
       // The list is fresh again (switchProfile reloads it): pick from what is left.
       failed = true;
-      return;
+      return false;
     }
-    goto("/", { replaceState: true });
   }
 
-  function manage() {
-    markChosen();
-    goto("/settings#perfis");
+  async function pick(id: number) {
+    // Read first: choosing somebody clears it.
+    const next = session.next;
+    const waits = pageWaits() ? viewer() : null;
+    if (!(await open(id))) return;
+    if (viewer() === waits) return;
+    // Add-ons are not for a kids profile.
+    goto(isKids() ? "/" : (next ?? "/"), { replace: true });
   }
 
-  function add() {
-    markChosen();
-    goto("/settings?new=1#perfis");
+  // Opened by hand: back to the page it covers, as whoever was there.
+  const back = $derived(mayGoBack() ? () => void open(session.active) : undefined);
+  $effect(() => {
+    if (back) return closeOnBack(back);
+    // After a while without use a page waits under it: Back would walk that page's history unseen.
+    if (pageWaits()) return closeOnBack(() => {});
+  });
+
+  /** Settings opens as the profile in use, which nobody chose yet: its PIN is asked too. */
+  async function manage(page: string) {
+    if (await open(session.active)) goto(page);
   }
 </script>
 
 <!-- Opens by itself at launch: the dialog takes focus, not the first profile, so no focus ring
-     shows until the keyboard is used (Tab reaches the profiles). -->
-<div class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title" tabindex="-1" use:modal={{ focusSelf: true }}>
+     shows until the keyboard is used (Tab reaches the profiles). Kept out of the inert cover of a
+     sheet left open on the page under it. -->
+<div
+  class="gate"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="gate-title"
+  tabindex="-1"
+  data-modal-keep
+  use:modal={{ focusSelf: true, onEscape: back }}
+>
   <h1 id="gate-title">{t("profile.whoIsWatching")}</h1>
   {#if failed}<p class="err" role="alert">{t("profile.switchFailed")}</p>{/if}
   <ul>
@@ -44,20 +69,23 @@
       <li style:--i={i}>
         <button onclick={() => pick(p.id)}>
           <Avatar name={p.name} color={p.color} avatar={p.avatar} {size} />
-          <span>{p.name}</span>
+          <span>{p.name}<ProfileMarks profile={p} /></span>
         </button>
       </li>
     {/each}
-    {#if session.profiles.length < MAX_PROFILES}
+    {#if session.profiles.length < MAX_PROFILES && !isKids()}
       <li style:--i={session.profiles.length}>
-        <button class="add" onclick={add}>
+        <button class="add" onclick={() => manage("/settings?new=1#perfis")}>
           <span class="plus" style:width="{size}px" style:height="{size}px"><Icon name="plus" size={Math.round(size / 3)} /></span>
           <span>{t("settings.addProfile")}</span>
         </button>
       </li>
     {/if}
   </ul>
-  <button class="btn" onclick={manage}>{t("profile.manage")}</button>
+  <div class="foot">
+    <button class="btn" onclick={() => manage("/settings#perfis")}>{t("profile.manage")}</button>
+    {#if back}<button class="btn" onclick={back}>{t("common.cancel")}</button>{/if}
+  </div>
 </div>
 
 <style>
@@ -155,6 +183,12 @@
   }
   li button:active :global(.avatar) {
     transform: scale(0.98);
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
   }
   .plus {
     display: grid;

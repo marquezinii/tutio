@@ -1,5 +1,5 @@
-//! Cloud sync: the account (sign-up, sign-in, password reset, sign-out, deletion), the
-//! server, and running a sync cycle.
+//! Cloud sync: the account (sign-up, sign-in, password reset, sign-out), the server, and
+//! running a sync cycle.
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::{CmdResult, err};
 use crate::state::Shared;
 use tutio_core::keys;
-// ---- cloud sync -----------------------------------------------------------------
+use tutio_core::sync::Joining;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +22,8 @@ pub struct SyncInfo {
     /// The server stopped accepting this device's sign-in: the person has to sign in again
     /// (which keeps the changes not sent yet). Signing out instead would lose them.
     needs_sign_in: bool,
+    /// Anything that belongs to the account but hasn't reached it, including a deletion.
+    pending: bool,
 }
 
 #[tauri::command]
@@ -37,16 +39,12 @@ pub fn sync_status(state: Shared<'_>) -> SyncInfo {
         .as_ref()
         .map(|s| s.email.clone());
     let custom_set = state
-        .store
-        .lock()
-        .unwrap()
         .setting(keys::SYNC_URL)
-        .ok()
-        .flatten()
         .is_some_and(|u| !u.trim().is_empty());
     // The address actually in use: a self-hosted one that isn't valid leaves sync unavailable
     // (see `cloud_config`), so nothing is shown as if it were.
     let custom_url = cloud_url.filter(|_| custom_set);
+    let pending = state.store.lock().unwrap().has_unsent().unwrap_or(true);
     SyncInfo {
         available,
         email,
@@ -54,97 +52,79 @@ pub fn sync_status(state: Shared<'_>) -> SyncInfo {
         error: status.error,
         custom_url,
         needs_sign_in: status.needs_sign_in,
+        pending,
     }
 }
 
-fn save_session(state: &crate::state::AppState, session: Option<&tutio_core::sync::Session>) {
-    let store = state.store.lock().unwrap();
-    let value = session
-        .and_then(|s| serde_json::to_string(s).ok())
-        .unwrap_or_default();
-    // Kept in memory either way; a failed write only costs the sign-in at the next start.
-    if let Err(e) = store.set_setting(keys::SYNC_SESSION, &value) {
-        tracing::warn!(error = %e, "the sync session couldn't be saved: signed out at the next start");
-    }
-    *state.sync_session.lock().unwrap() = session.cloned();
-}
-
-/// One full sync cycle (refreshing the session if needed). Safe to call from anywhere:
-/// cycles are serialised and failures are recorded, never thrown at the UI loop.
-pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncReport> {
-    let state = app.state::<crate::state::AppState>();
-    let _guard = state.sync_lock.lock().await;
-    let cloud = state
+/// The sync server in use, or `sync_unavailable` when this build has none and Settings names
+/// none that is valid.
+fn configured_cloud(
+    state: &crate::state::AppState,
+) -> Result<tutio_core::sync::Cloud, &'static str> {
+    state
         .cloud
         .lock()
         .unwrap()
         .clone()
-        .ok_or_else(|| anyhow::anyhow!("sync_unavailable"))?;
+        .ok_or("sync_unavailable")
+}
+
+fn save_session(state: &crate::state::AppState, session: Option<&tutio_core::sync::Session>) {
+    tutio_core::sync::save_session(&state.store.lock().unwrap(), session);
+    *state.sync_session.lock().unwrap() = session.cloned();
+}
+
+/// One full sync cycle (`tutio_core::sync::run_cycle`: refreshing the session if needed,
+/// installing add-ons from other devices). Safe to call from anywhere: cycles are serialised
+/// and failures are recorded, never thrown at the UI loop.
+pub async fn run_sync(app: &AppHandle) -> anyhow::Result<tutio_core::sync::SyncReport> {
+    let state = app.state::<crate::state::AppState>();
+    let _guard = state.sync_lock.lock().await;
+    let cloud = configured_cloud(&state).map_err(anyhow::Error::msg)?;
+    let refused = state.sync_status.lock().unwrap().needs_sign_in;
     let mut session = state
         .sync_session
         .lock()
         .unwrap()
         .clone()
         .ok_or_else(|| anyhow::anyhow!("sync_signed_out"))?;
-    let http = state.client.http().clone();
-    if session.needs_refresh() {
-        match cloud.refresh(&http, &session).await {
-            Ok(fresh) => {
-                session = fresh;
-                save_session(&state, Some(&session));
-            }
-            Err(e) => {
-                state.sync_status.lock().unwrap().failed(&e);
-                return Err(e.into());
-            }
-        }
-    }
-    let result = tutio_core::sync::sync_once(&http, &cloud, &session, &state.store).await;
-    match result {
-        Ok(outcome) => {
-            let report = outcome.report;
-            // Add-ons installed on another device: fetch their manifests here. One that
-            // fails stays pending and is tried again on the next sync.
-            let mut installed = 0;
-            for row in &outcome.install {
-                if let Ok(addon) = state.client.install(&row.transport_url).await {
-                    let store = state.store.lock().unwrap();
-                    // Only an add-on actually saved leaves the waiting list: otherwise it would
-                    // never be tried again.
-                    if let Err(e) = store.upsert_addon(&addon) {
-                        tracing::warn!(error = %e, "a synced add-on couldn't be saved: it waits for the next sync");
-                        continue;
-                    }
-                    let _ = store.adopt_synced_addon(row);
-                    let _ = store.drop_pending_addon(&session.user_id, &row.transport_url);
-                    installed += 1;
-                }
-            }
+    let result =
+        tutio_core::sync::run_cycle(&state.client, &cloud, &mut session, &state.store).await;
+    // A refresh that went through is kept even when the rest of the cycle failed.
+    *state.sync_session.lock().unwrap() = Some(session);
+    let outcome = match result {
+        Ok(cycle) => {
             let _ = state.reload_addons().await;
             let switched = state.ensure_active_profile();
-            state.sync_status.lock().unwrap().succeeded(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or_default(),
-            );
+            state
+                .sync_status
+                .lock()
+                .unwrap()
+                .succeeded(tutio_core::clock::now());
             // Same as after signing out: no payload, screens just load again.
-            if report.pulled > 0 || installed > 0 || switched {
+            if cycle.changed() || switched {
                 let _ = app.emit("sync-changed", ());
             }
-            if let Some(e) = outcome.push_error {
-                tracing::warn!(error = %e, "sync push failed");
-                state.sync_status.lock().unwrap().failed(&e);
-                return Err(e.into());
+            match cycle.push_error {
+                Some(e) => {
+                    tracing::warn!(error = %e, "sync push failed");
+                    state.sync_status.lock().unwrap().failed(&e);
+                    Err(e.into())
+                }
+                None => Ok(cycle.report),
             }
-            Ok(report)
         }
         Err(e) => {
             tracing::warn!(error = %e, "sync failed");
             state.sync_status.lock().unwrap().failed(&e);
             Err(e.into())
         }
+    };
+    // The device was signed out from elsewhere, or is back: the screens say so (E-4).
+    if state.sync_status.lock().unwrap().needs_sign_in != refused {
+        let _ = app.emit("sync-changed", ());
     }
+    outcome
 }
 
 /// Kick a sync in the background (after playback, sign-in, ...).
@@ -153,27 +133,6 @@ pub fn spawn_sync(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let _ = run_sync(&app).await;
     });
-}
-
-/// What a sign-in means for the data on this device.
-#[derive(Debug, PartialEq)]
-enum Joining {
-    /// No account here yet: the device's data joins the account.
-    New,
-    /// The same account again (the server had dropped this device's session): the data here
-    /// is already the account's, and what wasn't sent is still marked to go. Nothing is wiped.
-    Again,
-    /// Another account while this one is still here: it would get this one's profiles and
-    /// history. Signing out first clears them from the device (keeping a copy).
-    Other,
-}
-
-fn joining(previous_user: Option<&str>, user: &str) -> Joining {
-    match previous_user {
-        None => Joining::New,
-        Some(p) if p == user => Joining::Again,
-        Some(_) => Joining::Other,
-    }
 }
 
 async fn start_session(
@@ -188,8 +147,8 @@ async fn start_session(
         server.set_locale(&http, &session, locale).await;
     }
     {
-        // Not while a sign-out, an account deletion or a server switch is running: those
-        // would clear this session or mix it with the other server's data.
+        // Not while a sign-out or a server switch is running: those would clear this session
+        // or mix it with the other server's data.
         let _guard = state.sync_lock.lock().await;
         let current = state.cloud.lock().unwrap().as_ref().map(|c| c.url.clone());
         if current.as_deref() != Some(server.url.as_str()) {
@@ -201,7 +160,7 @@ async fn start_session(
             .unwrap()
             .as_ref()
             .map(|s| s.user_id.clone());
-        match joining(previous.as_deref(), &session.user_id) {
+        match tutio_core::sync::joining(previous.as_deref(), &session.user_id) {
             Joining::Again => {}
             Joining::Other => return Err("sync_other_account".into()),
             // Upload everything this device has; the pull merges in what the account holds.
@@ -224,15 +183,12 @@ pub async fn sync_sign_up(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<Option<SyncInfo>> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     if password.chars().count() < 8 {
         return Err("sync_weak_password".into());
     }
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let started = cloud
         .sign_up(
@@ -263,12 +219,9 @@ pub async fn sync_confirm_sign_up(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let session = cloud
         .confirm_sign_up(&http, email.trim(), &code, &password)
@@ -285,12 +238,9 @@ pub async fn sync_sign_in(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let session = cloud
         .sign_in(&http, email.trim(), &password)
@@ -299,15 +249,46 @@ pub async fn sync_sign_in(
     start_session(&app, &state, &cloud, session, locale.as_deref()).await
 }
 
+/// "Get a code by email instead": email a sign-in code to an account's address (R-SYNC-12).
+/// Answers the same for an address without an account.
+#[tauri::command]
+pub async fn sync_request_code(state: Shared<'_>, email: String) -> CmdResult<()> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
+    let cloud = configured_cloud(&state)?;
+    let http = state.client.http().clone();
+    cloud
+        .request_sign_in_code(&http, email.trim())
+        .await
+        .map_err(err)
+}
+
+/// Sign this device in with the emailed code.
+#[tauri::command]
+pub async fn sync_sign_in_code(
+    app: AppHandle,
+    state: Shared<'_>,
+    email: String,
+    code: String,
+    locale: Option<String>,
+) -> CmdResult<SyncInfo> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
+    let cloud = configured_cloud(&state)?;
+    let http = state.client.http().clone();
+    let session = cloud
+        .sign_in_with_code(&http, email.trim(), &code)
+        .await
+        .map_err(err)?;
+    start_session(&app, &state, &cloud, session, locale.as_deref()).await
+}
+
 /// "Forgot password": email a one-time code to the address.
 #[tauri::command]
 pub async fn sync_request_reset(state: Shared<'_>, email: String) -> CmdResult<()> {
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     cloud
         .request_password_reset(&http, email.trim())
@@ -325,15 +306,12 @@ pub async fn sync_reset_password(
     password: String,
     locale: Option<String>,
 ) -> CmdResult<SyncInfo> {
+    // A kids profile manages no account (R-PROF-10), whichever way it would sign in.
+    state.check_manage_device()?;
     if password.chars().count() < 8 {
         return Err("sync_weak_password".into());
     }
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
+    let cloud = configured_cloud(&state)?;
     let http = state.client.http().clone();
     let session = cloud
         .reset_password(&http, email.trim(), &code, &password)
@@ -349,51 +327,97 @@ pub async fn sync_now(app: AppHandle) -> CmdResult<tutio_core::sync::SyncReport>
 
 /// Stop syncing on this device, like signing out of Netflix or Stremio: the account's profiles,
 /// library and history leave the device (the account keeps them), so the next account to sign
-/// in here starts clean. Pending changes are sent first; when that fails the call returns
-/// `sync_unsent` and the UI asks before calling again with `force`.
+/// in here starts clean. Pending changes are sent first; when something stays here only (the sync
+/// failed, or the account didn't take it all: `Store::signing_out_asks`) the call returns
+/// `sync_unsent` and the UI asks before calling again with `force`. When the account was deleted
+/// (or the person says so, `keep`) everything stays here instead, without an account
+/// (`Store::signing_out`): then the answer is true.
 #[tauri::command]
 pub async fn sync_sign_out(
     app: AppHandle,
     state: Shared<'_>,
     default_name: Option<String>,
     force: Option<bool>,
-) -> CmdResult<()> {
-    if state.sync_session.lock().unwrap().is_none() {
-        return Ok(());
-    }
-    let sent = tokio::time::timeout(std::time::Duration::from_secs(15), run_sync(&app)).await;
-    let unsent = !matches!(sent, Ok(Ok(_)));
-    if unsent && force != Some(true) {
-        return Err("sync_unsent".into());
+    keep: Option<bool>,
+) -> CmdResult<bool> {
+    // Signing out leaves a fresh, unlimited profile: not a kids profile's way out.
+    state.check_manage_device()?;
+    let Some(session) = state.sync_session.lock().unwrap().clone() else {
+        return Ok(false);
+    };
+    let keep = keep == Some(true);
+    let cloud = state.cloud.lock().unwrap().clone();
+    let gone = match &cloud {
+        Some(c) => c.account_gone(state.client.http(), &session).await,
+        None => false,
+    };
+    let (mut failed, mut refused) = (false, false);
+    if !gone {
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(15), run_sync(&app)).await;
+        failed = !matches!(sent, Ok(Ok(_)));
+        let asks = state
+            .store
+            .lock()
+            .unwrap()
+            .signing_out_asks(failed, keep, force == Some(true))
+            .map_err(err)?;
+        if asks {
+            return Err("sync_unsent".into());
+        }
+        refused = failed && state.sync_status.lock().unwrap().needs_sign_in;
     }
     // No other sync may run while the account's data is being removed.
     let _guard = state.sync_lock.lock().await;
-    // Everything below leaves the device: keep a full copy in the app's folder first, which
-    // "Restore backup" can bring back. Even a sync that went through can leave rows here only
-    // (profiles past the account's cap and their history, rows too big for the server). With
-    // changes known to be unsent: no copy, no sign-out.
-    let copied = state
+    // Re-check after acquiring the lock so a concurrent sign-out cannot wipe a freshly
+    // reset store or overwrite the real safety backup with an empty database.
+    let Some(session) = state.sync_session.lock().unwrap().clone() else {
+        return Ok(false);
+    };
+    // Asked again under the lock: something may have been saved since the question.
+    let unsent = failed || state.store.lock().unwrap().has_unsent().map_err(err)?;
+    let active = state.profile();
+    let what = state
         .store
         .lock()
         .unwrap()
-        .export()
-        .map_err(anyhow::Error::from)
-        .and_then(|backup| {
-            let dir = app.path().app_data_dir()?.join("backups");
-            super::backup::save_safety_copy(&dir, "before-sign-out", &backup)
-        });
-    match copied {
-        Ok(path) => tracing::info!(path = %path.display(), "saved a backup before signing out"),
-        Err(e) if unsent => return Err(format!("sync_backup_failed: {e}")),
-        Err(e) => tracing::warn!(error = %e, "could not save a backup before signing out"),
+        .signing_out(active, gone, refused, keep)
+        .map_err(err)?;
+    if what == tutio_core::sync::SigningOut::Keep {
+        state
+            .store
+            .lock()
+            .unwrap()
+            .forget_deleted_account(&session.user_id)
+            .map_err(err)?;
+        save_session(&state, None);
+        *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
+        let _ = app.emit("sync-changed", ());
+        return Ok(true);
     }
-    let cloud = state.cloud.lock().unwrap().clone();
+    // Everything below leaves the device: keep a full copy in the app's folder first, a last
+    // resort for 30 days (the question says so on a computer, and offers to export a backup).
+    // With changes known to be unsent (`Store::has_unsent` says which a good sync leaves): no
+    // copy, no sign-out.
+    if super::backup::keeps_safety_copy(unsent, cfg!(target_os = "android")) {
+        let copied = state
+            .store
+            .lock()
+            .unwrap()
+            .export()
+            .map_err(anyhow::Error::from)
+            .and_then(|backup| {
+                super::backup::save_safety_copy(&super::backup::safety_dir(&app)?, &backup)
+            });
+        match copied {
+            Ok(path) => tracing::info!(path = %path.display(), "saved a backup before signing out"),
+            Err(e) if unsent => return Err(format!("sync_backup_failed: {e}")),
+            Err(e) => tracing::warn!(error = %e, "could not save a backup before signing out"),
+        }
+    }
     let session = state.sync_session.lock().unwrap().clone();
     if let (Some(c), Some(s)) = (cloud, session) {
-        c.sign_out(&state.client.http().clone(), &s).await;
+        c.sign_out(state.client.http(), &s).await;
     }
-    save_session(&state, None);
-    *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
     let name = default_name
         .map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty())
@@ -407,62 +431,17 @@ pub async fn sync_sign_out(
             &[tutio_core::CINEMETA_URL, tutio_core::OPENSUBTITLES_URL],
         )
         .map_err(err)?;
+    // Only now: the saved one went with the data, and had this failed, the device is still that
+    // account's, for signing out again to finish.
+    *state.sync_session.lock().unwrap() = None;
+    *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
     *state.profile.lock().unwrap() = tutio_core::store::SEEDED_PROFILE;
     let _ = state.reload_addons().await;
+    // A removed stock add-on comes back now, not only at the next launch (R-SYNC-5).
+    state.offer_default_addons(&app);
     let _ = app.emit("addons-changed", ());
     let _ = app.emit("sync-changed", ());
-    Ok(())
-}
-
-/// Delete the cloud account and its data. Local data on this device is kept.
-#[tauri::command]
-pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
-    // The account is the whole household's: only the main profile deletes it (R-PROF-6).
-    let active = state.profile();
-    if !state
-        .store
-        .lock()
-        .unwrap()
-        .may_manage_account(active)
-        .map_err(err)?
-    {
-        return Err("main_only".into());
-    }
-    let _guard = state.sync_lock.lock().await;
-    let cloud = state
-        .cloud
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_unavailable")?;
-    let session = state
-        .sync_session
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("sync_signed_out")?;
-    let http = state.client.http().clone();
-    let session = if session.needs_refresh() {
-        let fresh = cloud.refresh(&http, &session).await.map_err(err)?;
-        // The old refresh token is spent: keep the new one in case deleting fails.
-        save_session(&state, Some(&fresh));
-        fresh
-    } else {
-        session
-    };
-    cloud.delete_account(&http, &session).await.map_err(err)?;
-    // Joining another account later must not reuse this one's cursors and cloud marks.
-    if let Err(e) = state
-        .store
-        .lock()
-        .unwrap()
-        .forget_deleted_account(&session.user_id)
-    {
-        tracing::warn!(error = %e, "could not forget the deleted account's sync state");
-    }
-    save_session(&state, None);
-    *state.sync_status.lock().unwrap() = crate::state::SyncStatus::default();
-    Ok(())
+    Ok(false)
 }
 
 /// Point sync at a self-hosted Supabase: both the address and the key, or both empty to go
@@ -470,6 +449,7 @@ pub async fn sync_delete_account(state: Shared<'_>) -> CmdResult<()> {
 /// or the local network), since passwords are sent to it.
 #[tauri::command]
 pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdResult<SyncInfo> {
+    state.check_manage_device()?;
     let (url, key) = crate::state::custom_server(&url, &key)?.unwrap_or_default();
     {
         // Not while a sign-in is saving its session (see start_session).
@@ -487,16 +467,4 @@ pub async fn sync_configure(state: Shared<'_>, url: String, key: String) -> CmdR
         save_session(&state, None);
     }
     Ok(sync_status(state))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn signing_in_again_keeps_the_device_data() {
-        assert_eq!(joining(None, "u1"), Joining::New);
-        assert_eq!(joining(Some("u1"), "u1"), Joining::Again);
-        assert_eq!(joining(Some("u1"), "u2"), Joining::Other);
-    }
 }

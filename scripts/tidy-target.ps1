@@ -47,25 +47,19 @@ if (-not $toolchain) { throw "tidy-target: 'rustc -vV' printed nothing; the tool
 # [string] cast: Get-Content -Raw on an empty file returns nothing, and that casts to $null.)
 $previous = if (Test-Path -LiteralPath $stamp) { ((Get-Content -LiteralPath $stamp -Raw) -join '').Trim() } else { '' }
 
+$size = Get-SizeGB $target
 $reason = $null
 if ($Force) { $reason = 'asked to' }
-elseif ($previous -and ($previous -ne $toolchain)) {
-  $reason = 'the Rust toolchain changed'
-}
-else {
-  $size = Get-SizeGB $target
-  if ($size -gt $MaxGB) { $reason = "target/ is $size GB (cap $MaxGB GB)" }
-}
+elseif ($previous -and ($previous -ne $toolchain)) { $reason = 'the Rust toolchain changed' }
+elseif ($size -gt $MaxGB) { $reason = "target/ is $size GB (cap $MaxGB GB)" }
 
 if ($reason) {
-  $before = Get-SizeGB $target
-  Write-Host "tidy-target: cleaning, $reason ($before GB)"
+  Write-Host "tidy-target: cleaning, $reason ($size GB)"
   & cargo clean
   if ($LASTEXITCODE -ne 0) { throw "cargo clean failed ($LASTEXITCODE)" }
   if (Test-Path $gradleOut) { Remove-Item -Recurse -Force $gradleOut }
 }
 else {
-  if ($null -eq $size) { $size = Get-SizeGB $target }
   Write-Host "tidy-target: target/ is $size GB, nothing to do"
 }
 

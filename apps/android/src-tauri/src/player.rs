@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Wry};
@@ -14,7 +15,8 @@ use crate::translate::{self, Call};
 
 struct Handle(PluginHandle<Wry>);
 
-/// Registers the Kotlin plugin; its events reach the page as `plugin:tutio-player` `player`.
+/// Registers the Kotlin plugin. Its events don't cross Rust: Kotlin hands them straight to the
+/// page's `player` listener (`window.__tutioPlayer`, set by `listen` in `packages/ui`'s `api.ts`).
 pub fn plugin() -> TauriPlugin<Wry> {
     Builder::new("tutio-player")
         .setup(|app, api| {
@@ -25,15 +27,25 @@ pub fn plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
-/// Where the phone's status and navigation bars are (CSS px), so the page can lay out
-/// edge to edge. Asked by the page at startup, since it may reload.
+/// How much of each edge the phone's status and navigation bars take, in CSS pixels.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Insets {
+    pub top: f64,
+    pub bottom: f64,
+    pub left: f64,
+    pub right: f64,
+}
+
+/// Where the system bars are, so the page can lay out edge to edge. Asked by the page at
+/// startup, since it may reload.
 #[tauri::command]
-pub async fn device_insets(app: AppHandle) -> Value {
+pub async fn device_insets(app: AppHandle) -> Insets {
     let handle = app.state::<Handle>().0.clone();
     handle
-        .run_mobile_plugin_async::<Value>("insets", json!({}))
+        .run_mobile_plugin_async("insets", json!({}))
         .await
-        .unwrap_or_else(|_| json!({ "top": 0, "bottom": 0 }))
+        .unwrap_or_default()
 }
 
 /// Whether the activity is started (on screen). Unknown counts as yes, so sync never stops
@@ -59,12 +71,17 @@ enum Job {
     State(oneshot::Sender<Value>),
 }
 
-/// Cheap to clone. Calls run one after another on a worker task, never on the caller's
-/// thread: Android runs plugin commands on the main thread, which must never wait on itself.
+/// Calls run one after another on a worker task, never on the caller's thread: Android runs
+/// plugin commands on the main thread, which must never wait on itself.
 pub struct Player {
     tx: mpsc::UnboundedSender<Job>,
-    headers: Arc<Mutex<String>>,
+    /// mpv's `http-header-fields`, as last set: sent with the next `load`.
+    headers: Mutex<String>,
 }
+
+/// Bound on each Kotlin plugin call so one hung main-thread invocation cannot wedge every
+/// subsequent player command or `get()` reply.
+const PLUGIN_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Player {
     pub fn new(app: &AppHandle) -> anyhow::Result<Self> {
@@ -74,18 +91,38 @@ impl Player {
             while let Some(job) = rx.recv().await {
                 match job {
                     Job::Call(c) => {
-                        if let Err(e) = handle
-                            .run_mobile_plugin_async::<Value>(c.method, c.payload)
-                            .await
+                        match tokio::time::timeout(
+                            PLUGIN_CALL_TIMEOUT,
+                            handle.run_mobile_plugin_async::<Value>(c.method, c.payload),
+                        )
+                        .await
                         {
-                            tracing::warn!(method = c.method, error = %e, "player call failed");
+                            Ok(Ok(_)) => {}
+                            Ok(Err(e)) => {
+                                tracing::warn!(method = c.method, error = %e, "player call failed");
+                            }
+                            Err(_) => {
+                                tracing::warn!(method = c.method, "player call timed out");
+                            }
                         }
                     }
                     Job::State(reply) => {
-                        let state = handle
-                            .run_mobile_plugin_async::<Value>("state", json!({}))
-                            .await
-                            .unwrap_or(Value::Null);
+                        let state = match tokio::time::timeout(
+                            PLUGIN_CALL_TIMEOUT,
+                            handle.run_mobile_plugin_async::<Value>("state", json!({})),
+                        )
+                        .await
+                        {
+                            Ok(Ok(v)) => v,
+                            Ok(Err(e)) => {
+                                tracing::warn!(error = %e, "player state call failed");
+                                Value::Null
+                            }
+                            Err(_) => {
+                                tracing::warn!("player state call timed out");
+                                Value::Null
+                            }
+                        };
                         let _ = reply.send(state);
                     }
                 }
@@ -93,7 +130,7 @@ impl Player {
         });
         Ok(Self {
             tx,
-            headers: Arc::default(),
+            headers: Mutex::default(),
         })
     }
 

@@ -11,6 +11,21 @@ What lives here, and only here:
   (`cargo test -p tutio-android`).
 - `src-tauri/gen/android/app/src/main/java/app/tutio/android/PlayerPlugin.kt`: ExoPlayer,
   subtitles, fullscreen/rotation, brightness, system bar sizes.
+- Picture-in-picture (Android 8+, `PlayerPlugin.kt` "picture-in-picture", `PipRules` in
+  `Rules.kt`): leaving the app with a film playing enters it (Android 12+ by itself through
+  `setAutoEnterEnabled`, 8–11 from `MainActivity.onUserLeaveHint`), and the player bar has a
+  button. Entering pauses the activity, so `onPause` must tell PiP from leaving
+  (`isInPictureInPictureMode`): the film plays on and the ticker keeps running; closing the small
+  window is `onStop`, which pauses. The WebView is hidden in PiP (paused with the activity, it
+  would keep showing its last frame over the picture). Its buttons (back, play/pause, forward) are
+  `RemoteAction`s that go through `setPlaying` and `seek`, as the page's own do, so audio focus
+  and calls behave the same.
+- Headset buttons and media keys: `SystemControls.kt`, a Media3 session around the player that
+  exists only while a film is open and on screen (or in the small window), with no notification.
+  Try it: `adb shell cmd media_session dispatch pause` (`play`, `fast-forward`, `rewind`) and
+  `adb shell dumpsys media_session`. Real earbuds, cars and watches are untested.
+- Subtitle delay: `SubtitleShift.kt` wraps Media3's text renderer and shifts the position it
+  renders at. There is no audio delay on Android.
 - `src-tauri/gen/android/app/build.gradle.kts`: Media3 and ffmpeg audio dependencies.
 - Launcher icons: `uv run scripts/android-icons.py .` redraws every `mipmap-*` from `assets/brand`.
 - `src-tauri/src/update.rs` + `updater.rs` + `UpdatePlugin.kt`: silent self-updates without a
@@ -68,8 +83,9 @@ What lives here, and only here:
   switch is turned on; the ready update is restored. Test it: `adb shell dumpsys notification
   --noredact`, and on images whose WebView can't run the page (google_apis images ship an old
   one: Chrome 69 on API 24 and 26, 83 on API 30), drive the commands over CDP. The page is built
-  for Chrome 107+ (Vite's default target): a phone whose Android System WebView is older shows a
-  blank page. Real phones update it from the Play Store (Android 7 gets up to Chrome 119).
+  for Chrome 111+ (Vite's default target, `WebViewRules.MIN_MAJOR`): on a phone whose Android
+  System WebView is older it stays blank, and after 10 s `explainOldWebView` says why and offers
+  the update. Real phones update it from the Play Store (Android 7 gets up to Chrome 119).
   How an install ended is kept (`lastStatus`, `lastMessage` in `shared_prefs/tutio-update.xml`,
   readable with `adb shell run-as app.tutio.android cat …`) and sorted for Settings: another
   key's copy (`incompatible`, STATUS_FAILURE_CONFLICT), a build this phone can't take
@@ -92,7 +108,8 @@ What lives here, and only here:
   phones Settings mentions it while the switch is off. Tested on emulators (Android 7.0, 8.0,
   11, 16), not on real phones; HyperOS, Auto Blocker and verification are untested.
   Debug builds can point at a test feed: setting `update.feed` (e.g.
-  `http://10.0.2.2:7000/latest-android.json`).
+  `http://10.0.2.2:7000/latest-android.json`). `scripts/android-feed.mjs` writes https links only:
+  for an APK served from this computer, change `url` in the file it wrote.
 - Android 7: `app/build.gradle.kts` pins Jackson to 2.13.5. Tauri asks for 2.15, which links
   `java.lang.BootstrapMethodError` (Android 8+), and Tutio closed as it started on Android 7.
   Tauri's bridge only uses Jackson's basics; check Android 7 again when Tauri moves it.
@@ -125,8 +142,11 @@ Debugging the page: open `chrome://inspect` with the phone connected; the app's 
   localabstract:webview_devtools_remote_<pid>`, then Chrome DevTools Protocol `Runtime.evaluate`
   of `window.__TAURI_INTERNALS__.invoke(...)`. Release builds can't be driven this way: use taps,
   screenshots or Maestro.
-- Emulator memory numbers are inflated (software GPU): measure on a real phone with
-  `scripts/android-measure.ps1`.
+- Emulator memory numbers are inflated (software GPU; about 240 MB on the home, December 2026):
+  measure on a real phone with `scripts/android-measure.ps1`, still to do. If the home passes
+  150 MB there, the first cut: on phones of density 3 and up, Continue watching cards still load
+  Cinemeta's 1920×1080 `background/medium` (`cardBackground` in `ui.svelte.ts`: the others get
+  `background/small`, 480×270, which would look a little soft there).
 - Smoke flow (local, not in CI): with the app installed on a phone or emulator in English,
   `maestro test apps/android/maestro/smoke.yaml` (from PowerShell after `. C:\Tools\env.ps1`)
   goes launch → "Who's watching?" → home → search → a title → Watch → the player screen. It needs

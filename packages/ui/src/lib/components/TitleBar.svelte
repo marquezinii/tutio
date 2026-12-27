@@ -1,14 +1,20 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { page } from "$app/state";
   import { goto } from "$app/navigation";
-  import { inTauri } from "$lib/api";
-  import { isMobile } from "$lib/platform";
-  import { activeProfile, askWhoIsWatching, session, switchProfile } from "$lib/session.svelte";
-  import { menuKey } from "$lib/a11y";
+  import { accountPage } from "#lib/accountPage.ts";
+  import { api, inTauri, inWeb } from "#lib/api.ts";
+  import { layout } from "#lib/layout.svelte.ts";
+  import { watchMaximized } from "#lib/maximized.ts";
+  import { inSection } from "#lib/nav.ts";
+  import { isDesktopApp } from "#lib/platform.ts";
+  import { activeProfile, askWhoIsWatching, isKids, session, switchProfile } from "#lib/session.svelte.ts";
+  import { menuKey } from "#lib/a11y.ts";
+  import { signInEnded } from "#lib/signIn.svelte.ts";
   import Avatar from "./Avatar.svelte";
   import Icon from "./Icon.svelte";
+  import ProfileMarks from "./ProfileMarks.svelte";
 
   /**
    * The window's only chrome: brand, navigation and window controls in one floating bar.
@@ -18,13 +24,19 @@
   let { solid = false, bare = false }: { solid?: boolean; bare?: boolean } = $props();
   // Outside the desktop shell (browser preview) the window controls do nothing.
   const win = inTauri ? getCurrentWindow() : null;
+  let maximized = $state(false);
+  $effect(() => {
+    if (win && isDesktopApp) return watchMaximized(win, (now) => (maximized = now));
+  });
 
-  const nav = [
+  // A kids profile has no add-ons to manage (R-PROF-10).
+  const nav = $derived([
     { href: "/", label: () => t("nav.home") },
-    { href: "/discover", label: () => t("nav.discover") },
+    // Opens "For you"; "Explore" is its other half, a switch away.
+    { href: "/for-you", label: () => t("nav.discover") },
     { href: "/library", label: () => t("nav.library") },
-    { href: "/addons", label: () => t("nav.addons") },
-  ];
+    ...(isKids() ? [] : [{ href: "/addons", label: () => t("nav.addons") }]),
+  ]);
   let menuOpen = $state(false);
   let meButton = $state<HTMLButtonElement>();
   let menuEl = $state<HTMLDivElement>();
@@ -34,6 +46,23 @@
   $effect(() => {
     if (menuOpen && menuEl) (menuEl.querySelector<HTMLElement>('[aria-checked="true"]') ?? menuEl.querySelector<HTMLElement>("button, a"))?.focus();
   });
+
+  // Left behind, by a shortcut or by "who's watching?": it isn't there on the next page.
+  $effect(() => {
+    void [page.url.pathname, bare];
+    menuOpen = false;
+  });
+
+  // "My account" is there only for who has one, and not for a child (R-PROF-10). Asked when the
+  // menu opens: signing in or out happens on another screen.
+  let hasAccount = $state(false);
+  $effect(() => {
+    if (menuOpen) api.syncStatus().then((s) => (hasAccount = !!s.email)).catch(() => {});
+  });
+  function openAccount() {
+    menuOpen = false;
+    api.openLink(accountPage(locale())).catch(() => {});
+  }
 
   function closeMenu() {
     menuOpen = false;
@@ -49,7 +78,7 @@
       return;
     }
     try {
-      await switchProfile(id);
+      if (!(await switchProfile(id))) return;
       menuOpen = false;
       goto("/");
     } catch {
@@ -59,14 +88,17 @@
     }
   }
 
-  const isActive = (href: string) =>
-    href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href);
+  const isActive = (href: string) => inSection(page.url.pathname, href);
+  /** Artwork goes up under the bar on these pages. */
+  const over = $derived(!bare && !layout.mobile && /^\/($|detail\/|for-you$)/.test(page.url.pathname));
 </script>
 
-<!-- Bare, it stays usable under Welcome and "who's watching?": the window has no other frame. -->
-<header class="bar" class:solid class:bare class:mobile={isMobile} data-tauri-drag-region data-modal-keep={bare || undefined}>
-  {#if !bare && isMobile}
-    <!-- Phone: brand, search and profile; the sections live in the bottom bar. -->
+<!-- The window has no other frame: under a dialog its buttons and the bar they sit on (the drag
+     area) stay usable, and bare, under Welcome and "who's watching?", all of it does.
+     Tucked away on a phone (html.bar-hidden), it comes back for a keyboard that reaches it. -->
+<header class="bar" class:solid class:bare class:over class:mobile={layout.mobile} class:web={inWeb} data-tauri-drag-region data-modal-keep={bare || undefined} onfocusin={(e) => (e.target as Element).matches(":focus-visible") && document.documentElement.classList.remove("bar-hidden")}>
+  {#if !bare && layout.mobile}
+    <!-- Phone: brand and profile; search and the sections live in the bottom bar. -->
     <a class="brand" href="/" aria-label={t("nav.homeLink")}>
       <img src="/brand/mark-dark-bg.png" alt="" width="26" height="26" />
       <span>Tutio</span>
@@ -77,7 +109,12 @@
       <img src="/brand/mark-dark-bg.png" alt="" width="26" height="26" />
       <span>Tutio</span>
     </a>
-    <nav aria-label={t("nav.main")} data-tauri-drag-region>
+    <!-- Narrow, the links scroll (below): the one Tab reaches comes into view whole. -->
+    <nav
+      aria-label={t("nav.main")}
+      data-tauri-drag-region
+      onfocusin={(e) => (e.target as Element).scrollIntoView({ inline: "nearest", block: "nearest" })}
+    >
       {#each nav as item (item.href)}
         <a href={item.href} class:active={isActive(item.href)} aria-current={isActive(item.href) ? "page" : undefined}>
           {item.label()}
@@ -85,12 +122,20 @@
       {/each}
     </nav>
     <div class="spacer" data-tauri-drag-region></div>
-    <a class="icon-btn tool" href="/search" aria-label={t("nav.search")} title={t("nav.search")}><Icon name="search" size={19} /></a>
+    <a
+      class="icon-btn tool"
+      class:on={isActive("/search")}
+      href="/search"
+      aria-label={t("nav.search")}
+      aria-current={isActive("/search") ? "page" : undefined}
+      title={t("nav.search")}><Icon name="search" size={19} /></a
+    >
     <a
       class="icon-btn tool"
       class:on={isActive("/settings")}
       href="/settings"
       aria-label={t("nav.settings")}
+      aria-current={isActive("/settings") ? "page" : undefined}
       title={t("nav.settings")}><Icon name="settings" size={19} /></a
     >
     {#if me}
@@ -131,12 +176,23 @@
               <button role="menuitemradio" aria-checked={p.id === session.active} onclick={() => pick(p.id)}>
                 <Avatar name={p.name} color={p.color} avatar={p.avatar} size={28} />
                 <span>{p.name}</span>
+                <ProfileMarks profile={p} />
                 {#if p.id === session.active}<Icon name="check" size={16} />{/if}
               </button>
             {/each}
+            {#if signInEnded()}
+              <a role="menuitem" href="/settings#conta" onclick={() => (menuOpen = false)}>
+                <Icon name="info" size={16} /><span>{t("sync.signInAgain")}</span>
+              </a>
+            {/if}
             <a role="menuitem" href="/settings#perfis" onclick={() => (menuOpen = false)}>
               <Icon name="settings" size={16} /><span>{t("profile.manage")}</span>
             </a>
+            {#if hasAccount && !isKids()}
+              <button role="menuitem" class="plain" onclick={openAccount}>
+                <Icon name="external" size={16} /><span>{t("profile.account")}</span>
+              </button>
+            {/if}
           </div>
         {/if}
       </div>
@@ -144,7 +200,7 @@
   {:else}
     <div class="spacer" data-tauri-drag-region></div>
   {/if}
-  {#if isMobile && me && !bare}
+  {#if layout.mobile && me && !bare}
     <!-- Phones: the avatar switches profile ("who's watching?"); with one profile it opens settings. -->
     <a
       class="me"
@@ -153,21 +209,29 @@
       onclick={(e) => {
         if (session.profiles.length > 1) {
           e.preventDefault();
-          askWhoIsWatching();
+          askWhoIsWatching(null, true);
         }
       }}
     >
       <Avatar name={me.name} color={me.color} avatar={me.avatar} size={30} />
     </a>
   {/if}
-  {#if !isMobile}
-  <div class="controls">
+  <!-- A browser tab has its own: no window to minimise or close. -->
+  {#if !layout.mobile && !inWeb}
+  <div class="controls" data-modal-keep>
     <button aria-label={t("win.minimize")} onclick={() => win?.minimize()}><Icon name="minimize" size={16} /></button>
-    <button aria-label={t("win.maximize")} onclick={() => win?.toggleMaximize()}><Icon name="maximize" size={13} /></button>
+    <button aria-label={maximized ? t("win.restore") : t("win.maximize")} onclick={() => win?.toggleMaximize()}>
+      <Icon name={maximized ? "restore" : "maximize"} size={maximized ? 15 : 13} />
+    </button>
     <button class="close" aria-label={t("win.close")} onclick={() => win?.close()}><Icon name="close" size={16} /></button>
   </div>
   {/if}
 </header>
+{#if layout.mobile && !bare}
+  <!-- While the bar is tucked away, the phone's status bar keeps a backing so scrolled content
+       doesn't run under its clock and icons. -->
+  <div class="statusfill" aria-hidden="true"></div>
+{/if}
 
 <style>
   .bar {
@@ -180,7 +244,7 @@
     gap: 8px;
     padding-left: var(--gutter);
     /* A soft scrim keeps the bar legible over bright artwork without a hard edge. */
-    background: linear-gradient(rgba(8, 10, 16, 0.7), rgba(8, 10, 16, 0));
+    background: linear-gradient(rgba(8, 10, 16, 0.86), rgba(8, 10, 16, 0.62) 55%, rgba(8, 10, 16, 0));
     transition: background var(--t-med) var(--ease-out);
   }
   .bar::before {
@@ -196,6 +260,35 @@
   }
   .bar.solid::before {
     opacity: 1;
+  }
+  /* Over artwork the scrim goes on past the bar and ends by degrees, or it reads as a dark band
+     stuck to the window. */
+  .bar.over:not(.solid) {
+    background: none;
+  }
+  .bar.over::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: -2;
+    height: 120px;
+    background: linear-gradient(
+      rgba(8, 10, 16, 0.8),
+      rgba(8, 10, 16, 0.7) 22%,
+      rgba(8, 10, 16, 0.5) 42%,
+      rgba(8, 10, 16, 0.26) 62%,
+      rgba(8, 10, 16, 0.09) 82%,
+      transparent
+    );
+    transition: opacity var(--t-med) var(--ease-out);
+    pointer-events: none;
+  }
+  .bar.over.solid::after {
+    opacity: 0;
+  }
+  /* No window controls at the end: the profile lines up with the page. */
+  .bar.web:not(.mobile) {
+    padding-right: var(--gutter);
   }
   .bar.bare {
     padding-left: 0;
@@ -315,6 +408,9 @@
     padding-top: 12px;
     color: var(--slate-2);
   }
+  .menu .plain {
+    color: var(--slate-2);
+  }
   .menu button:hover,
   .menu a:hover {
     background: rgba(245, 245, 245, 0.08);
@@ -350,6 +446,10 @@
     background: #c42b1c;
     color: #fff;
   }
+  /* Thin grey lines get lost in a bright picture. */
+  .bar.over:not(.solid) :is(nav a:not(.active, :hover), .tool:not(:hover), .controls button:not(:hover)) {
+    color: rgba(245, 245, 245, 0.84);
+  }
   .bar.mobile {
     transition:
       background var(--t-med) var(--ease-out),
@@ -358,16 +458,26 @@
   :global(html.bar-hidden) .bar.mobile:not(.bare) {
     transform: translateY(-100%);
   }
+  .statusfill {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 50;
+    height: var(--safe-top);
+    background: rgba(13, 16, 25, 0.92);
+    opacity: 0;
+    transition: opacity var(--t-med) var(--ease-out);
+    pointer-events: none;
+  }
+  :global(html.bar-hidden) .statusfill {
+    opacity: 1;
+  }
   .bar.mobile {
-    height: var(--topbar-h);
     padding: var(--safe-top) calc(12px + var(--safe-right)) 0 calc(var(--gutter) + var(--safe-left));
     gap: 4px;
   }
   .bar.mobile .brand span {
     display: inline;
     margin-left: 2px;
-    font-family: var(--font-display);
-    font-size: 19px;
     font-weight: 650;
     letter-spacing: -0.01em;
   }
@@ -375,14 +485,24 @@
     margin-left: 4px;
   }
   @media (max-width: 1040px) {
-    .bar.mobile .brand span {
-      display: inline;
-    }
     nav a {
       padding: 8px 10px;
     }
     .brand span {
       display: none;
+    }
+  }
+  /* The Windows app enlarged in a small window (lib/windowInput.ts): the links scroll in what is
+     left, and everything else keeps its size. The window's buttons never go past the edge. */
+  @media (max-width: 860px) {
+    .bar > :not(.spacer, nav),
+    nav a {
+      flex-shrink: 0;
+    }
+    nav {
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
     }
   }
   @media (prefers-reduced-transparency: reduce) {

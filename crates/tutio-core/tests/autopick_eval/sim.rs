@@ -5,7 +5,8 @@
 use std::collections::HashMap;
 
 use tutio_core::autopick::{
-    self, AddonStat, Found, History, Prefs, Quality, SourceStat, addon_key, source_key,
+    self, AddonStat, Found, History, Prefs, Quality, SourceStat, Timing, Worth, addon_key,
+    source_key,
 };
 use tutio_core::types::Stream;
 
@@ -69,6 +70,30 @@ pub struct Session {
     pub own_language: bool,
 }
 
+impl Session {
+    /// The link with this truth showed a picture.
+    fn played(t: &Truth, ms: u64, attempts: u32) -> Self {
+        Self {
+            verdict: verdict(t),
+            ms,
+            attempts,
+            resolution: t.resolution,
+            own_language: t.own_language,
+        }
+    }
+
+    /// The title never showed: nothing played, or a "downloading" clip was taken for it.
+    fn missed(verdict: Verdict, ms: u64, attempts: u32) -> Self {
+        Self {
+            verdict,
+            ms,
+            attempts,
+            resolution: 0,
+            own_language: false,
+        }
+    }
+}
+
 const LIMIT: u64 = 12_000;
 /// The yardstick's reach: links of addons answering within the window's limit were there to
 /// be had (by the old app's 8 s timeout or not).
@@ -81,6 +106,8 @@ fn request_timeout(strategy: Strategy) -> u64 {
 }
 const SWITCH_MS: u64 = 300;
 const BATCH: usize = 12;
+/// How many links today's player tries before it says that none works.
+const MAX_TRIES: usize = 24;
 
 /// When gathering stops, and which addons made it, for this strategy.
 fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) {
@@ -92,28 +119,41 @@ fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) 
         .filter(|(_, a)| !a.links.is_empty() && a.answer_ms <= timeout)
         .map(|(i, a)| (i, a.answer_ms))
         .collect();
-    let first = answered.iter().map(|(_, t)| *t).min();
-    let mut deadline = LIMIT;
-    if let Some(first) = first {
-        if strategy.new_window() {
-            deadline = deadline.min(first + 6000);
-            let good = answered
-                .iter()
-                .filter(|(i, _)| {
-                    s.addons[*i]
-                        .links
-                        .iter()
-                        .any(|l| autopick::good_enough(&l.stream, prefs))
-                })
-                .map(|(_, t)| *t)
-                .min();
-            if let Some(good) = good {
-                deadline = deadline.min(good + 2500);
-            }
-        } else {
-            deadline = deadline.min(first + 2500);
-        }
-    }
+    // When the first addon with such a link answered.
+    let first_with = |wanted: &dyn Fn(&Stream) -> bool| {
+        answered
+            .iter()
+            .filter(|(i, _)| s.addons[*i].links.iter().any(|l| wanted(&l.stream)))
+            .map(|(_, t)| *t)
+            .min()
+    };
+    // Everyone answered, or gave up.
+    let last = s
+        .addons
+        .iter()
+        .map(|a| a.answer_ms.min(timeout))
+        .max()
+        .unwrap_or(0);
+    let deadline = if strategy.new_window() {
+        let (timing, history) = (Timing::default(), history_v2(s));
+        answered
+            .iter()
+            .filter_map(|&(i, came)| {
+                let grace = match autopick::worth(&found(s, &[i])[0], &history, prefs, |_| true) {
+                    Worth::Nothing => return None,
+                    Worth::Usable => timing.grace_weak,
+                    Worth::Good => timing.grace,
+                    Worth::Best => timing.grace_best,
+                };
+                // It may come after the limit: the wait ends with it.
+                Some((came + grace.as_millis() as u64).min(LIMIT).max(came))
+            })
+            .min()
+            // Nothing this device would try: every addon is waited for.
+            .unwrap_or(last)
+    } else {
+        first_with(&|_| true).map_or(LIMIT, |first| LIMIT.min(first + 2500))
+    };
     let heard: Vec<usize> = s
         .addons
         .iter()
@@ -121,13 +161,6 @@ fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) 
         .filter(|(_, a)| a.answer_ms <= deadline.min(timeout))
         .map(|(i, _)| i)
         .collect();
-    // Everyone answered, or gave up, before the deadline.
-    let last = s
-        .addons
-        .iter()
-        .map(|a| a.answer_ms.min(timeout))
-        .max()
-        .unwrap_or(0);
     (deadline.min(last), heard)
 }
 
@@ -142,7 +175,6 @@ fn found(s: &Scenario, heard: &[usize]) -> Vec<Found> {
                 addon_name: a.url.clone(),
                 position: *i,
                 streams: a.links.iter().map(|l| l.stream.clone()).collect(),
-                elapsed_ms: a.answer_ms,
             }
         })
         .collect()
@@ -236,7 +268,28 @@ fn playable(s: &Stream) -> bool {
     s.url.as_deref().is_some_and(|u| u.starts_with("http")) || s.info_hash.is_some()
 }
 
-fn verdict(t: &Truth) -> Verdict {
+/// The hidden truth of every link of the evening, by link key.
+fn truths(s: &Scenario) -> HashMap<String, &Truth> {
+    s.addons
+        .iter()
+        .flat_map(|a| a.links.iter())
+        .map(|l| (source_key(&l.stream), &l.truth))
+        .collect()
+}
+
+/// When a link ends under today's player, and whether with a picture.
+fn end(t: &Truth) -> (u64, bool) {
+    match t.outcome {
+        Outcome::Plays(time) => (time, true),
+        Outcome::Fails(time) => (time, false),
+        Outcome::NoMetadata => (40_000, false),
+        Outcome::NoPeers(open) => (open + 16_000, false),
+        Outcome::Stalls => (20_000, false),
+        Outcome::Placeholder => (2000, false),
+    }
+}
+
+pub fn verdict(t: &Truth) -> Verdict {
     if !t.right_episode {
         Verdict::WrongEpisode
     } else if !t.wanted_audio {
@@ -280,68 +333,77 @@ fn order(
                 .collect(),
         ),
         Strategy::V2RankOnly | Strategy::V2 => pick(
-            autopick::rank(found, history, &prefs_v2(s))
-                .into_iter()
-                .map(|c| (c.addon_url, c.stream))
-                .collect(),
+            autopick::rank_left(found, history, &prefs_v2(s), |st| {
+                tried.contains(&source_key(st))
+            })
+            .into_iter()
+            .map(|c| (c.addon_url, c.stream))
+            .collect(),
         ),
     }
 }
 
 pub fn play(s: &Scenario, strategy: Strategy) -> Session {
+    play_after(s, strategy, 0)
+}
+
+/// The evening when the addons were asked `ahead` ms before play was pressed (the title's page
+/// was open).
+pub fn play_after(s: &Scenario, strategy: Strategy, ahead: u64) -> Session {
     let prefs = prefs_v2(s);
-    let (gather_ms, heard) = window(s, strategy, &prefs);
-    let mut found = found(s, &heard);
-    let truth: HashMap<String, &Truth> = s
-        .addons
-        .iter()
-        .flat_map(|a| a.links.iter())
-        .map(|l| (source_key(&l.stream), &l.truth))
-        .collect();
+    let (gather_ms, mut heard) = window(s, strategy, &prefs);
+    if ahead > gather_ms {
+        heard = (0..s.addons.len())
+            .filter(|i| s.addons[*i].answer_ms <= ahead.min(request_timeout(strategy)))
+            .collect();
+    }
+    let first = found(s, &heard);
+    let truth = truths(s);
     let mut history = history_v2(s);
-    let mut ms = gather_ms;
+    let mut ms = gather_ms.saturating_sub(ahead);
     let mut attempts = 0;
     let mut tried: Vec<String> = Vec::new();
-    let batches = if strategy.new_player() { 2 } else { 1 };
+    // Today's player asks for the best links left after every failure; the old one had a batch.
+    let batches = if strategy.new_player() { MAX_TRIES } else { 1 };
     for batch in 0..batches {
-        if batch > 0 {
+        let queue = if batch == 0 {
+            order(s, strategy, &first, &history, &tried)
+        } else {
             // The addons the window cut off kept answering meanwhile: their links joined.
             let timeout = request_timeout(strategy);
-            let heard: Vec<usize> = (0..s.addons.len())
-                .filter(|i| s.addons[*i].answer_ms <= ms.min(timeout))
-                .collect();
-            found = self::found(s, &heard);
-        }
-        let queue = order(s, strategy, &found, &history, &tried);
-        if batch > 0 && queue.is_empty() {
+            let joined = |at: u64| {
+                let heard: Vec<usize> = (0..s.addons.len())
+                    .filter(|i| s.addons[*i].answer_ms <= (at + ahead).min(timeout))
+                    .collect();
+                found(s, &heard)
+            };
+            let mut queue = order(s, strategy, &joined(ms), &history, &tried);
+            // Nothing left: the backend waits for the addons still asking before it says so.
+            if queue.is_empty() {
+                let last = s.addons.iter().map(|a| a.answer_ms.min(timeout)).max();
+                ms = ms.max(last.unwrap_or(0).saturating_sub(ahead));
+                queue = order(s, strategy, &joined(ms), &history, &tried);
+            }
+            queue
+        };
+        // Nothing left to try.
+        if queue.is_empty() {
             break;
         }
-        let full = queue.len() >= BATCH;
-        for (addon_url, stream) in queue {
+        let tries = if strategy.new_player() { 1 } else { BATCH };
+        for (addon_url, stream) in queue.into_iter().take(tries) {
             let key = source_key(&stream);
             tried.push(key.clone());
             attempts += 1;
             ms += SWITCH_MS;
             let t = truth[&key];
-            let failed = match t.outcome {
+            match t.outcome {
                 Outcome::Plays(time) => {
                     ms += time;
-                    return Session {
-                        verdict: verdict(t),
-                        ms,
-                        attempts,
-                        resolution: t.resolution,
-                        own_language: t.own_language,
-                    };
+                    return Session::played(t, ms, attempts);
                 }
-                Outcome::Fails(time) => {
-                    ms += time;
-                    true
-                }
-                Outcome::NoMetadata => {
-                    ms += 40_000;
-                    true
-                }
+                Outcome::Fails(time) => ms += time,
+                Outcome::NoMetadata => ms += 40_000,
                 Outcome::NoPeers(open) => {
                     // The new player gives up after 15 s without peers (polled every 2 s).
                     ms += open
@@ -350,28 +412,17 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
                         } else {
                             35_000
                         };
-                    true
                 }
-                Outcome::Stalls => {
-                    ms += 20_000;
-                    true
-                }
+                Outcome::Stalls => ms += 20_000,
                 Outcome::Placeholder => {
                     ms += 2000;
                     if !strategy.new_player() {
-                        return Session {
-                            verdict: Verdict::Clip,
-                            ms,
-                            attempts,
-                            resolution: 0,
-                            own_language: false,
-                        };
+                        return Session::missed(Verdict::Clip, ms, attempts);
                     }
-                    true
                 }
-            };
-            // The new backend learns within the evening: the second batch knows these.
-            if failed && strategy.new_player() {
+            }
+            // The new backend learns within the evening: the next choice knows this.
+            if strategy.new_player() {
                 let torrent = stream.info_hash.is_some() && stream.url.is_none();
                 let e = history
                     .addons
@@ -382,17 +433,8 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
                 history.sources.entry(key).or_default().fail += 1.0;
             }
         }
-        if !full {
-            break;
-        }
     }
-    Session {
-        verdict: Verdict::Nothing,
-        ms,
-        attempts,
-        resolution: 0,
-        own_language: false,
-    }
+    Session::missed(Verdict::Nothing, ms, attempts)
 }
 
 /// The resolution the person asked for, among links that would have been a good evening.
@@ -466,12 +508,7 @@ pub fn race(s: &Scenario, width: usize) -> Session {
     let prefs = prefs_v2(s);
     let (gather_ms, heard) = window(s, Strategy::V2, &prefs);
     let found = found(s, &heard);
-    let truth: HashMap<String, &Truth> = s
-        .addons
-        .iter()
-        .flat_map(|a| a.links.iter())
-        .map(|l| (source_key(&l.stream), &l.truth))
-        .collect();
+    let truth = truths(s);
     let queue = order(s, Strategy::V2, &found, &history_v2(s), &[]);
     let mut ms = gather_ms + SWITCH_MS;
     let mut attempts = 0;
@@ -481,37 +518,21 @@ pub fn race(s: &Scenario, width: usize) -> Session {
         let mut slowest_failure = 0;
         for (_, stream) in chunk {
             let t = truth[&source_key(stream)];
-            match t.outcome {
-                Outcome::Plays(time) => {
+            match end(t) {
+                (time, true) => {
                     if first.is_none_or(|(best, _)| time < best) {
                         first = Some((time, t));
                     }
                 }
-                Outcome::Fails(time) => slowest_failure = slowest_failure.max(time),
-                Outcome::NoMetadata => slowest_failure = slowest_failure.max(40_000),
-                Outcome::NoPeers(open) => slowest_failure = slowest_failure.max(open + 16_000),
-                Outcome::Stalls => slowest_failure = slowest_failure.max(20_000),
-                Outcome::Placeholder => slowest_failure = slowest_failure.max(2000),
+                (time, false) => slowest_failure = slowest_failure.max(time),
             }
         }
         if let Some((time, t)) = first {
-            return Session {
-                verdict: verdict(t),
-                ms: ms + time,
-                attempts,
-                resolution: t.resolution,
-                own_language: t.own_language,
-            };
+            return Session::played(t, ms + time, attempts);
         }
         ms += slowest_failure + SWITCH_MS;
     }
-    Session {
-        verdict: Verdict::Nothing,
-        ms,
-        attempts,
-        resolution: 0,
-        own_language: false,
-    }
+    Session::missed(Verdict::Nothing, ms, attempts)
 }
 
 /// An architecture not built: one link at a time, but when the one being tried shows nothing
@@ -521,31 +542,8 @@ pub fn hedged(s: &Scenario, delay_ms: u64) -> Session {
     let prefs = prefs_v2(s);
     let (gather_ms, heard) = window(s, Strategy::V2, &prefs);
     let found = found(s, &heard);
-    let truth: HashMap<String, &Truth> = s
-        .addons
-        .iter()
-        .flat_map(|a| a.links.iter())
-        .map(|l| (source_key(&l.stream), &l.truth))
-        .collect();
+    let truth = truths(s);
     let queue = order(s, Strategy::V2, &found, &history_v2(s), &[]);
-    // When a link ends, and whether with a picture.
-    let end = |t: &Truth| -> (u64, bool) {
-        match t.outcome {
-            Outcome::Plays(time) => (time, true),
-            Outcome::Fails(time) => (time, false),
-            Outcome::NoMetadata => (40_000, false),
-            Outcome::NoPeers(open) => (open + 16_000, false),
-            Outcome::Stalls => (20_000, false),
-            Outcome::Placeholder => (2000, false),
-        }
-    };
-    let done = |ms: u64, attempts: u32, t: &Truth| Session {
-        verdict: verdict(t),
-        ms,
-        attempts,
-        resolution: t.resolution,
-        own_language: t.own_language,
-    };
     let mut now = gather_ms + SWITCH_MS;
     let mut attempts = 0;
     let mut i = 0;
@@ -555,7 +553,7 @@ pub fn hedged(s: &Scenario, delay_ms: u64) -> Session {
         let (a_end, a_plays) = end(a);
         if a_end <= delay_ms || i + 1 == queue.len() {
             if a_plays {
-                return done(now + a_end, attempts, a);
+                return Session::played(a, now + a_end, attempts);
             }
             now += a_end + SWITCH_MS;
             i += 1;
@@ -567,20 +565,14 @@ pub fn hedged(s: &Scenario, delay_ms: u64) -> Session {
         let (b_end, b_plays) = end(b);
         let b_end = delay_ms + b_end;
         match (a_plays, b_plays) {
-            (true, true) if a_end <= b_end => return done(now + a_end, attempts, a),
-            (_, true) => return done(now + b_end, attempts, b),
-            (true, false) => return done(now + a_end, attempts, a),
+            (true, true) if a_end <= b_end => return Session::played(a, now + a_end, attempts),
+            (_, true) => return Session::played(b, now + b_end, attempts),
+            (true, false) => return Session::played(a, now + a_end, attempts),
             (false, false) => {
                 now += a_end.max(b_end) + SWITCH_MS;
                 i += 2;
             }
         }
     }
-    Session {
-        verdict: Verdict::Nothing,
-        ms: now,
-        attempts,
-        resolution: 0,
-        own_language: false,
-    }
+    Session::missed(Verdict::Nothing, now, attempts)
 }

@@ -6,16 +6,21 @@
 //! transparent WebView draws the controls on top of it.
 
 mod ffi;
+mod pace;
+mod sound;
 
 use std::ffi::{CStr, CString, c_char};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use thiserror::Error;
 
 use ffi::{Api, MpvHandle};
+use sound::{Change, Desk};
+pub use sound::{Sound, Squeeze};
 
 #[derive(Debug, Error)]
 pub enum PlayerError {
@@ -33,6 +38,8 @@ pub enum PlayerError {
     },
     #[error("argument contains a NUL byte")]
     Nul(#[from] std::ffi::NulError),
+    #[error("could not start mpv event thread: {0}")]
+    Thread(#[from] std::io::Error),
 }
 
 pub type Result<T, E = PlayerError> = std::result::Result<T, E>;
@@ -79,24 +86,41 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     ("duration", ffi::Format::Double),
     ("pause", ffi::Format::Flag),
     ("paused-for-cache", ffi::Format::Flag),
-    ("cache-buffering-state", ffi::Format::Int64),
     ("demuxer-cache-time", ffi::Format::Double),
     ("volume", ffi::Format::Double),
     ("mute", ffi::Format::Flag),
     ("track-list", ffi::Format::String),
+    // The file's chapters (`[{"title","time"}]`), for the player page's "Skip intro" button.
+    ("chapter-list", ffi::Format::String),
     ("aid", ffi::Format::String),
-    ("sid", ffi::Format::String),
     ("speed", ffi::Format::Double),
     ("eof-reached", ffi::Format::Flag),
+];
+
+/// What a playlist may point at. The app checks the address an add-on gives, but the HLS
+/// playlist behind it names more (segments, keys, other playlists), and a `file://host/share`
+/// among them makes Windows connect to that host and hand it the person's password hash. A file
+/// opened by itself (a downloaded subtitle) isn't a playlist's, and still opens. This only binds
+/// ffmpeg: mpv's own lists of files (EDL, CUE) are kept out of subtitles by `sub-demuxer`.
+const PLAYLIST_PROTOCOLS: &str = "http,https,httpproxy,tcp,tls,crypto,data";
+
+/// What [`Desk`] listens to besides the volume, mute and speed: the sound as decoded, as the
+/// output took it, and devices coming and going. The UI never hears these.
+const OBSERVED_SOUND: &[(&str, ffi::Format)] = &[
+    ("audio-params", ffi::Format::String),
+    ("audio-out-params", ffi::Format::String),
+    ("audio-device-list", ffi::Format::String),
 ];
 
 struct Inner {
     api: Api,
     handle: MpvHandle,
+    /// Held while its changes go to mpv, so two threads' changes never cross.
+    desk: Mutex<Desk>,
 }
 
-// SAFETY: libmpv's client API is thread-safe; `mpv_wait_event` is only ever called
-// from the single event thread, and destruction happens once, from the last owner.
+// SAFETY (Send and Sync): libmpv's client API is thread-safe; `mpv_wait_event` is only ever
+// called from the single event thread, and destruction happens once, from the last owner.
 unsafe impl Send for Inner {}
 unsafe impl Sync for Inner {}
 
@@ -112,15 +136,77 @@ impl Inner {
         if code >= 0 {
             return Ok(());
         }
-        // SAFETY: mpv_error_string returns a static, NUL-terminated string.
-        let message = unsafe { CStr::from_ptr((self.api.error_string)(code)) }
-            .to_string_lossy()
-            .into_owned();
         Err(PlayerError::Mpv {
             op: op.to_owned(),
             code,
-            message,
+            message: self.api.error_text(code),
         })
+    }
+
+    fn set_property(&self, name: &str, value: &str) -> Result<()> {
+        let (n, v) = (CString::new(name)?, CString::new(value)?);
+        // SAFETY: valid handle and NUL-terminated strings.
+        let code = unsafe { (self.api.set_property_string)(self.handle.0, n.as_ptr(), v.as_ptr()) };
+        self.check(name, code)
+    }
+
+    fn get_property(&self, name: &str) -> Result<Option<String>> {
+        let n = CString::new(name)?;
+        // SAFETY: valid handle; the returned string is freed with mpv_free.
+        unsafe {
+            let ptr = (self.api.get_property_string)(self.handle.0, n.as_ptr());
+            if ptr.is_null() {
+                return Ok(None);
+            }
+            let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+            (self.api.free)(ptr.cast());
+            Ok(Some(s))
+        }
+    }
+
+    /// The undecoded stream that stands before an output that didn't open for it.
+    fn refused_stream(&self) -> Option<String> {
+        let json = |name| -> Option<serde_json::Value> {
+            serde_json::from_str(&self.get_property(name).ok()??).ok()
+        };
+        let stream = sound::direct_stream(&json("audio-params")?)?.to_owned();
+        json("audio-out-params").is_none().then_some(stream)
+    }
+
+    /// The sound as decoded and as the output took it, asked for: mpv reports them only when they
+    /// change, and a film whose sound is like the last one's changes nothing.
+    fn sound_now(&self) {
+        for name in ["audio-params", "audio-out-params"] {
+            let now = self.get_property(name).ok().flatten();
+            if let Some(now) = now.and_then(|json| serde_json::from_str(&json).ok()) {
+                self.desk(|d| d.hear(name, &now));
+            }
+        }
+    }
+
+    /// Asks the desk something and carries out what it answers. A filter mpv refuses is logged:
+    /// the film goes on with the sound it had.
+    fn desk(&self, ask: impl FnOnce(&mut Desk) -> Vec<Change>) {
+        let mut desk = self.desk.lock().unwrap_or_else(PoisonError::into_inner);
+        for change in ask(&mut desk) {
+            let done = match &change {
+                Change::Filters(af) => self.set_property("af", af),
+                Change::Passthrough(codecs) => self.set_property("audio-spdif", codecs),
+                Change::Dial((filter, option, value)) => {
+                    command_inner(self, &["af-command", "sound", option, value, filter])
+                        // No filters yet (nothing plays): they get their values as they go in.
+                        .or_else(|_| self.set_property("af", &desk.filters()))
+                }
+            };
+            if let Err(e) = done {
+                tracing::warn!(?change, error = %e, "mpv refused a change to the sound");
+            }
+        }
+        if desk.listening() {
+            // The event thread counts how long the new filters listen.
+            // SAFETY: valid handle; callable from any thread.
+            unsafe { (self.api.wakeup)(self.handle.0) };
+        }
     }
 }
 
@@ -131,6 +217,9 @@ pub struct PlayerOptions {
     pub wid: Option<i64>,
     /// Directory for mpv's own config (`mpv.conf`, `input.conf`), for power users.
     pub config_dir: Option<PathBuf>,
+    /// Leave the sound to mpv alone: no limiter, no modes, no volume watched. Only for the
+    /// measurements in `tests/sound` to compare with.
+    pub plain_sound: bool,
 }
 
 /// A libmpv instance. Cheap to clone; the instance quits when the last clone drops.
@@ -147,6 +236,8 @@ impl Drop for QuitGuard {
         // Ask mpv to shut down; the event thread sees SHUTDOWN, stops polling and
         // releases its reference, which destroys the handle safely.
         let _ = command_inner(&self.0, &["quit"]);
+        // SAFETY: valid handle; wakes `mpv_wait_event` promptly if blocked without a timeout.
+        unsafe { (self.0.api.wakeup)(self.0.handle.0) };
     }
 }
 
@@ -179,6 +270,7 @@ impl Player {
         let inner = Arc::new(Inner {
             api,
             handle: MpvHandle(raw),
+            desk: Mutex::default(),
         });
 
         let set = |name: &str, value: &str| -> Result<()> {
@@ -195,6 +287,11 @@ impl Player {
             set("config-dir", &dir.to_string_lossy())?;
             set("config", "yes")?;
         }
+        // The text after `%n%` is n bytes long: its commas are its own.
+        let web_only = format!(
+            "protocol_whitelist=%{}%{PLAYLIST_PROTOCOLS}",
+            PLAYLIST_PROTOCOLS.len()
+        );
         for (name, value) in [
             ("vo", "gpu-next"),
             ("hwdec", "auto-safe"),
@@ -204,9 +301,17 @@ impl Player {
             ("osc", "no"),
             // Links come from add-ons: never hand them to youtube-dl/yt-dlp if one is installed.
             ("ytdl", "no"),
+            ("demuxer-lavf-o", &web_only),
+            // A downloaded subtitle opens as a local file, which may name any other: read only by
+            // ffmpeg, never as one of mpv's lists of files (or YouTube's srv3, which no add-on
+            // is known to send).
+            ("sub-demuxer", "lavf"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
             ("terminal", "no"),
+            // 44.1 kHz files on a 48 kHz mixer: mpv's 16 taps lose 3 dB at 18 kHz, 32 lose 0.3
+            // (`tests/sound`).
+            ("audio-resample-filter-size", "32"),
             ("cache", "yes"),
             ("demuxer-max-bytes", "150MiB"),
             ("demuxer-max-back-bytes", "50MiB"),
@@ -221,7 +326,12 @@ impl Player {
         let code = unsafe { (inner.api.initialize)(inner.handle.0) };
         inner.check("initialize", code)?;
 
-        for (i, (name, format)) in OBSERVED.iter().enumerate() {
+        let sound = if options.plain_sound {
+            &[]
+        } else {
+            OBSERVED_SOUND
+        };
+        for (i, (name, format)) in OBSERVED.iter().chain(sound).enumerate() {
             let n = CString::new(*name)?;
             // SAFETY: valid handle and property name.
             let code = unsafe {
@@ -229,12 +339,17 @@ impl Player {
             };
             inner.check(name, code)?;
         }
+        if !options.plain_sound {
+            // mpv waits here for each file, its tracks chosen and nothing decoded yet.
+            // SAFETY: valid handle and a NUL-terminated name.
+            let code = unsafe { (inner.api.hook_add)(inner.handle.0, 0, c"on_loaded".as_ptr(), 0) };
+            inner.check("on_loaded hook", code)?;
+        }
 
         let events = Arc::clone(&inner);
         thread::Builder::new()
             .name("tutio-mpv-events".into())
-            .spawn(move || event_loop(events, on_event))
-            .expect("spawning the mpv event thread");
+            .spawn(move || event_loop(events, !options.plain_sound, on_event))?;
 
         Ok(Self {
             _quit_on_drop: Arc::new(QuitGuard(Arc::clone(&inner))),
@@ -247,58 +362,170 @@ impl Player {
         command_inner(&self.inner, args)
     }
 
-    /// Start playing `url`, optionally resuming at `start_secs`.
+    /// Start playing `url` at `start_secs` (0: its beginning). `None` leaves it to the stream: a
+    /// live one opens at what is on now.
     pub fn load(&self, url: &str, start_secs: Option<f64>) -> Result<()> {
-        match start_secs.filter(|s| *s > 1.0) {
+        match start_secs.filter(|s| s.is_finite()) {
             Some(start) => {
-                let opt = format!("start={start:.3}");
-                self.command(&["loadfile", url, "replace", "0", &opt])
+                // ffmpeg opens an HLS list with no end yet near its newest part, also when it is a
+                // film being written as it is watched. Added to the player's own option, so
+                // `PLAYLIST_PROTOCOLS` holds.
+                let mut opts = "demuxer-lavf-o-append=live_start_index=0".to_owned();
+                if start > 1.0 {
+                    opts.push_str(&format!(",start={start:.3}"));
+                }
+                self.command(&["loadfile", url, "replace", "0", &opts])?;
             }
-            None => self.command(&["loadfile", url, "replace"]),
+            None => self.command(&["loadfile", url, "replace"])?,
         }
+        // mpv carries `pause` over from the file before, and keep-open pauses at its end: the new
+        // one would open still on its first frame. Said before `loadfile`, a file standing at its
+        // end pauses itself again in between.
+        self.set_property("pause", "no")
     }
 
     pub fn set_property(&self, name: &str, value: &str) -> Result<()> {
-        let (n, v) = (CString::new(name)?, CString::new(value)?);
-        // SAFETY: valid handle and NUL-terminated strings.
-        let code = unsafe {
-            (self.inner.api.set_property_string)(self.inner.handle.0, n.as_ptr(), v.as_ptr())
-        };
-        self.inner.check(name, code)
+        // Above 100 % the limiter must be there before the volume is, and leave after it.
+        if name == "volume"
+            && let Ok(volume) = value.parse::<f64>()
+            && volume.is_finite()
+        {
+            let prev = self
+                .inner
+                .desk
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .volume();
+            let up = |d: &mut Desk| {
+                if volume > d.volume() {
+                    d.set_volume(volume)
+                } else {
+                    Vec::new()
+                }
+            };
+            self.inner.desk(up);
+            let done = self.inner.set_property(name, value);
+            if done.is_ok() {
+                self.inner.desk(|d| d.set_volume(volume));
+            } else if volume > prev {
+                self.inner.desk(|d| d.set_volume(prev));
+            }
+            return done;
+        }
+        self.inner.set_property(name, value)
+    }
+
+    /// Shapes the sound of what plays now and of everything after it.
+    pub fn set_sound(&self, sound: Sound) {
+        self.inner.desk(|d| d.set_sound(sound));
+    }
+
+    /// Hands Dolby and DTS sound to the receiver as it is in the file, for as long as the volume
+    /// is 100 %, the speed 1× and the sound not shaped. A device that doesn't take it gets it
+    /// decoded, and the UI hears `passthrough-refused`.
+    pub fn set_passthrough(&self, on: bool) {
+        self.inner.desk(|d| d.set_passthrough(on));
     }
 
     pub fn get_property(&self, name: &str) -> Result<Option<String>> {
-        let n = CString::new(name)?;
-        // SAFETY: valid handle; the returned string is freed with mpv_free.
-        unsafe {
-            let ptr = (self.inner.api.get_property_string)(self.inner.handle.0, n.as_ptr());
-            if ptr.is_null() {
-                return Ok(None);
-            }
-            let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-            (self.inner.api.free)(ptr.cast());
-            Ok(Some(s))
-        }
-    }
-
-    /// Path of the library that was loaded, for diagnostics.
-    pub fn library_path(&self) -> &Path {
-        &self.inner.api.path
+        self.inner.get_property(name)
     }
 }
 
-fn event_loop(inner: Arc<Inner>, mut on_event: impl FnMut(PlayerEvent)) {
+/// How often to look whether the output took an undecoded stream, until it opens.
+const LOOK: Duration = Duration::from_millis(150);
+
+/// `shapes`: whether the sound is this player's to look after (`PlayerOptions::plain_sound`).
+fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEvent)) {
+    // Positions arrive once per frame; the UI gets a few a second (see `pace`).
+    let mut pacer = pace::Pacer::default();
+    // While an undecoded stream may be on its way to the output: when to look whether it was
+    // taken, and the one that wasn't at the last look.
+    let mut look_at: Option<Instant> = None;
+    let mut refused: Option<String> = None;
+    // When the filters just put into a playing film may start to act.
+    let mut act_at: Option<Instant> = None;
     loop {
+        // Waits for mpv, or only until a held position or one of the two above is due (mpv's
+        // timeout is in seconds, negative for none).
+        let now = Instant::now();
+        let (listening, offering) = {
+            let desk = inner.desk.lock().unwrap_or_else(PoisonError::into_inner);
+            (desk.listening(), desk.offering())
+        };
+        act_at = listening.then(|| act_at.unwrap_or(now + sound::LISTEN));
+        look_at = offering.then(|| look_at.unwrap_or(now + LOOK));
+        let left = |at: Instant| at.saturating_duration_since(now);
+        let timeout = [pacer.wait(now), look_at.map(left), act_at.map(left)]
+            .into_iter()
+            .flatten()
+            .min()
+            .map_or(-1.0, |left| left.as_secs_f64());
         // SAFETY: only this thread waits on events; the returned pointer is valid
         // until the next mpv_wait_event call.
-        let event = unsafe { &*(inner.api.wait_event)(inner.handle.0, -1.0) };
-        match ffi::decode_event(&inner.api, event) {
-            Some(PlayerEvent::Shutdown) => {
-                on_event(PlayerEvent::Shutdown);
-                break;
+        let raw = unsafe { (inner.api.wait_event)(inner.handle.0, timeout) };
+        if raw.is_null() {
+            break;
+        }
+        let event = unsafe { &*raw };
+        if let Some(id) = ffi::hook_id(event) {
+            let track = inner.get_property("current-tracks/audio").ok().flatten();
+            let track = track.and_then(|t| serde_json::from_str(&t).ok());
+            inner.desk(|d| d.open(&track.unwrap_or_default()));
+            // SAFETY: valid handle and the id mpv just gave.
+            unsafe { (inner.api.hook_continue)(inner.handle.0, id) };
+        }
+        if ffi::is_seek(event) {
+            inner.desk(Desk::rebuilt);
+        }
+        let mut decoded = ffi::decode_event(&inner.api, event);
+        if shapes && decoded == Some(PlayerEvent::PlaybackRestart) {
+            inner.sound_now();
+        }
+        if matches!(decoded, Some(PlayerEvent::EndFile { .. })) {
+            inner.desk(Desk::close);
+        }
+        let shutdown = decoded == Some(PlayerEvent::Shutdown);
+        let now = Instant::now();
+        if let Some(PlayerEvent::Property { name, value }) = &decoded {
+            inner.desk(|d| d.hear(name, value));
+            if name == "aid" {
+                inner.desk(Desk::rebuilt);
             }
-            Some(e) => on_event(e),
-            None => {}
+            if OBSERVED_SOUND.iter().any(|(n, _)| n == name) {
+                decoded = None;
+            }
+        }
+        if look_at.is_some_and(|at| at <= now) {
+            look_at = None;
+            // Sound with a format but no output: the device refused it. mpv then falls back to
+            // decoding, but stands still at that moment until something else moves it (it says
+            // nothing about it either); turning the option off does. Twice, as an output about
+            // to open looks the same for an instant.
+            let stream = inner.refused_stream();
+            if let Some(stream) = stream.as_ref().filter(|s| refused.as_ref() == Some(*s)) {
+                tracing::info!(stream, "the audio device takes no undecoded sound");
+                inner.desk(|d| d.refuse(stream));
+                on_event(PlayerEvent::Property {
+                    name: "passthrough-refused".into(),
+                    value: true.into(),
+                });
+            }
+            refused = stream;
+        }
+        if act_at.is_some_and(|at| at <= now) {
+            act_at = None;
+            inner.desk(Desk::heard);
+        }
+        let out = match decoded {
+            Some(e) => pacer.offer(e, now),
+            None => pacer.due(now),
+        };
+        for e in out {
+            on_event(e);
+        }
+        if shutdown {
+            break;
         }
     }
     tracing::debug!("mpv event loop finished");

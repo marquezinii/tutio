@@ -59,7 +59,7 @@ function v6Groups(ip: string): string[] | null {
   }
   const [head, tail] = ip.split("::");
   const left = head ? head.split(":") : [];
-  const right = tail === undefined ? [] : tail ? tail.split(":") : [];
+  const right = tail ? tail.split(":") : [];
   if (tail4.length) right.splice(right.length - 1, 1, ...tail4);
   const missing = 8 - left.length - right.length;
   if (tail === undefined ? missing !== 0 : missing < 1) return null;
@@ -88,6 +88,21 @@ const MIN_MS = 2500;
 async function settle(started: number) {
   const wait = MIN_MS + Math.random() * 500 - (Date.now() - started);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+}
+
+// The account's web page (ADR 0007) calls this from the browser: its preflight is answered and
+// every reply says which page may read it. Only those origins, never a wildcard; the local one
+// is the web page's dev server. Non-browser callers (the apps) ignore these headers.
+const ORIGINS = new Set(["https://app.tutio.online", "http://localhost:5173"]);
+function cors(req: Request): Record<string, string> {
+  const origin = req.headers.get("Origin") ?? "";
+  return {
+    "Access-Control-Allow-Origin": ORIGINS.has(origin) ? origin : "https://app.tutio.online",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin",
+  };
 }
 
 function reply(status: number, body: Record<string, unknown>) {
@@ -137,6 +152,19 @@ async function finish(accessToken: string, password: string) {
 }
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(req) });
+  let res: Response;
+  try {
+    res = await handle(req);
+  } catch (e) {
+    console.error("tutio-signup unexpected error:", e);
+    res = reply(503, { code: "signup_failed" });
+  }
+  for (const [k, v] of Object.entries(cors(req))) res.headers.set(k, v);
+  return res;
+});
+
+async function handle(req: Request): Promise<Response> {
   if (req.method !== "POST") return reply(405, { code: "method_not_allowed" });
   let email = "";
   let password = "";
@@ -205,4 +233,4 @@ Deno.serve(async (req) => {
   }
   await settle(started);
   return reply(200, { ok: true, confirm: true });
-});
+}

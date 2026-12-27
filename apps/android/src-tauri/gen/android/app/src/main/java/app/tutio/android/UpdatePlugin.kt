@@ -84,7 +84,12 @@ class NoticeArgs {
  * (swiped away from recent apps), [UpdateJob] commits it.
  */
 @TauriPlugin
-class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
+class UpdatePlugin(private var activity: Activity) : Plugin(activity) {
+  companion object {
+    @Volatile
+    private var processObserverAdded = false
+  }
+
   private val context: Context get() = activity.applicationContext
 
   override fun load(webView: WebView) {
@@ -93,14 +98,19 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
     UpdateNotice.opening(context)
     if (Updates.readyVersion(context) == null) UpdateNotice.cancel(context)
     // The whole app went to the background (all activities stopped): the quiet moment.
-    Handler(Looper.getMainLooper()).post {
-      ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-        override fun onStop(owner: LifecycleOwner) {
-          Updates.installQuietly(context)
-          // Also the moment to tell the person about an update only they can install.
-          UpdateNotice.showIfWaiting(context)
-        }
-      })
+    // Registered once per process even if the activity/plugin is recreated.
+    if (!processObserverAdded) {
+      processObserverAdded = true
+      val appContext = context
+      Handler(Looper.getMainLooper()).post {
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+          override fun onStop(owner: LifecycleOwner) {
+            Updates.installQuietly(appContext)
+            // Also the moment to tell the person about an update only they can install.
+            UpdateNotice.showIfWaiting(appContext)
+          }
+        })
+      }
     }
   }
 
@@ -112,6 +122,7 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
   // Back on screen: neither the timer nor the job may install now. A good moment to write the
   // session ahead, if the person just allowed installs in Android's settings.
   override fun onResume(activity: AppCompatActivity) {
+    this.activity = activity
     // The person is in the app: the notification has done its job (and a tap on it later,
     // mid-film, would close the video). The dot and the home notice take over.
     UpdateNotice.cancel(context)
@@ -411,18 +422,13 @@ object Updates {
       val theirs = archive.signatures.orEmpty().map { it.toCharsString() }.toSet()
       val ours = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES)
         .signatures.orEmpty().map { it.toCharsString() }.toSet()
-      if (theirs.isNotEmpty() && ours.isNotEmpty() && theirs.intersect(ours).isEmpty()) {
-        return "update_signature"
-      }
+      if (UpdateRules.signedByAnotherKey(theirs, ours)) return "update_signature"
     } else {
+      // The signers' history too: a rotation Android accepts keeps the old key in it.
       val installed = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
       val theirs = signers(archive.signingInfo)
       val ours = signers(installed.signingInfo)
-      // Only a clear mismatch: both known, no key in common (a rotation Android accepts keeps
-      // the old key in the history).
-      if (theirs.isNotEmpty() && ours.isNotEmpty() && theirs.intersect(ours).isEmpty()) {
-        return "update_signature"
-      }
+      if (UpdateRules.signedByAnotherKey(theirs, ours)) return "update_signature"
     }
     return null
   }
@@ -750,7 +756,6 @@ object Updates {
       p.edit()
         .remove("session")
         .putInt("lastSession", id)
-        .putLong("committedCode", p.getLong("code", 0))
         .putClock(ctx, "committedAt", SystemClock.elapsedRealtime())
         .commit()
       try {
@@ -783,7 +788,6 @@ object Updates {
       .putInt("lastStatus", status)
       .putString("lastMessage", message?.take(300))
       .putLong("lastAt", System.currentTimeMillis())
-      .remove("committedCode")
       .removeClock("committedAt")
       .apply()
   }
@@ -843,8 +847,9 @@ object Updates {
  * the first time the app is left after it is ready, and once more a few days later if it is
  * still waiting. Never while the person is in the app, never for something a tap won't fix.
  * A tap opens Tutio, whose page installs it the way the Settings button does. On Android 13+
- * it shows only if the person allowed Tutio's notifications (Tutio doesn't ask); the page's
- * notice on the home page covers the rest.
+ * it shows only if the person allowed Tutio's notifications, which Tutio asks for as it opens
+ * with such an update waiting ([askForNotifications]); the page's notice on the home page
+ * covers the rest.
  */
 object UpdateNotice {
   private const val TAG = "Tutio"

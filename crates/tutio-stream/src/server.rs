@@ -123,7 +123,7 @@ where
 /// Register a new stream, cutting the oldest ones past the limit.
 fn admit(live: &Mutex<VecDeque<CancellationToken>>) -> CancellationToken {
     let token = CancellationToken::new();
-    let mut live = live.lock().unwrap();
+    let mut live = live.lock().unwrap_or_else(|e| e.into_inner());
     live.retain(|t| !t.is_cancelled());
     while live.len() >= MAX_STREAMS {
         if let Some(old) = live.pop_front() {
@@ -172,8 +172,12 @@ async fn stream_response(
     // Admitted before asking librqbit for the stream: that waits for a permit an older
     // stream may still hold.
     // Any early return frees the place; serving hands it to the serving task.
-    let place = admit(&state.live).drop_guard();
-    let mut stream = handle.stream(file_idx).await?;
+    let token = admit(&state.live);
+    let place = token.clone().drop_guard();
+    let mut stream = tokio::select! {
+        _ = token.cancelled() => anyhow::bail!("stream cancelled"),
+        res = handle.stream(file_idx) => res?,
+    };
     let len = stream.len();
 
     let mut builder = Response::builder()
@@ -182,7 +186,10 @@ async fn stream_response(
 
     let body = match parse_range(headers, len) {
         Range::Part(start, end) => {
-            stream.seek(SeekFrom::Start(start)).await?;
+            tokio::select! {
+                _ = token.cancelled() => anyhow::bail!("stream cancelled"),
+                res = stream.seek(SeekFrom::Start(start)) => res?,
+            };
             let count = end - start + 1;
             builder = builder
                 .status(StatusCode::PARTIAL_CONTENT)

@@ -23,17 +23,52 @@ where
     })
 }
 
+/// People's names: [`lenient_vec`] of them, each as [`plain`] text, the blank ones left out.
+fn names<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let mut names: Vec<String> = lenient_vec(deserializer)?;
+    for name in &mut names {
+        *name = plain(name);
+    }
+    names.retain(|n| !n.is_empty());
+    Ok(names)
+}
+
+/// A person's name as text: Cinemeta sends some with HTML in them ("Josh O&apos;Connor"). It is
+/// shown, searched for and compared with TMDB's.
+fn plain(name: &str) -> String {
+    let mut name = name.trim().to_owned();
+    for (code, text) in [
+        ("&apos;", "'"),
+        ("&#39;", "'"),
+        ("&quot;", "\""),
+        ("&amp;", "&"),
+    ] {
+        if name.contains(code) {
+            name = name.replace(code, text);
+        }
+    }
+    name
+}
+
 /// Optional text: a string (empty counts as missing) or a number; `null`, objects and lists
 /// are taken as missing instead of failing the whole item.
 fn text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Ok(match serde_json::Value::deserialize(deserializer)? {
+    Ok(as_text(serde_json::Value::deserialize(deserializer)?))
+}
+
+/// A JSON value as text: a string that isn't blank, or a number.
+fn as_text(value: serde_json::Value) -> Option<String> {
+    match value {
         serde_json::Value::String(s) if !s.trim().is_empty() => Some(s),
         serde_json::Value::Number(n) => Some(n.to_string()),
         _ => None,
-    })
+    }
 }
 
 /// Text that must be there but may come as `null`.
@@ -42,6 +77,23 @@ where
     D: Deserializer<'de>,
 {
     Ok(text(deserializer)?.unwrap_or_default())
+}
+
+/// An address or a torrent's hash, without the spaces some add-ons leave around it: what is
+/// checked ([`is_web_url`]) is then exactly what the player gets.
+fn address<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(text(deserializer)?.map(|s| s.trim().to_owned()))
+}
+
+/// [`address`], for one that must be there.
+fn required_address<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(String::deserialize(deserializer)?.trim().to_owned())
 }
 
 /// `true`/`false`, `"true"`, `1`: anything else is `false`.
@@ -66,12 +118,19 @@ where
     Ok(serde_json::from_value(serde_json::Value::deserialize(deserializer)?).unwrap_or_default())
 }
 
+/// A count, however it was written: `2`, `2.0` (some languages write every number so). Not a
+/// negative one.
+fn count(n: &serde_json::Number) -> Option<u64> {
+    let whole = || n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64);
+    n.as_u64().or_else(whole)
+}
+
 fn u64_lenient<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
 where
     D: Deserializer<'de>,
 {
     Ok(match serde_json::Value::deserialize(deserializer)? {
-        serde_json::Value::Number(n) => n.as_u64().or_else(|| n.as_f64().map(|f| f as u64)),
+        serde_json::Value::Number(n) => count(&n),
         serde_json::Value::String(s) => s.trim().parse().ok(),
         _ => None,
     })
@@ -97,7 +156,10 @@ where
 {
     Ok(
         match Option::<serde_json::Value>::deserialize(deserializer)? {
-            Some(serde_json::Value::Number(n)) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
+            // Half an episode is no episode's number: 12.5 (a recap between two) stays unnumbered.
+            Some(serde_json::Value::Number(n)) if n.as_f64().is_none_or(|f| f.fract() == 0.0) => {
+                count(&n).and_then(|n| u32::try_from(n).ok())
+            }
             Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
             _ => None,
         },
@@ -108,14 +170,14 @@ where
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_or_empty")]
     pub version: String,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub description: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub logo: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub background: Option<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub types: Vec<String>,
@@ -123,7 +185,7 @@ pub struct Manifest {
     pub resources: Vec<ManifestResource>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub catalogs: Vec<ManifestCatalog>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_list")]
     pub id_prefixes: Option<Vec<String>>,
     /// Hints are optional: `null` or odd values must not stop the add-on from installing.
     #[serde(default, deserialize_with = "or_default")]
@@ -143,29 +205,34 @@ pub struct ManifestBehaviorHints {
     pub configuration_required: bool,
 }
 
-/// A list of options as text: numbers (years) count as text, other items are dropped, and
-/// `null` or a missing list is no list.
+/// A list of options as text: numbers (years) count as text and other items are dropped. What
+/// isn't a list of text at all (`null`, an object, a list of objects) is no list, like a missing
+/// one: read as an empty list of types or id prefixes, it would say the add-on answers nothing.
 fn text_list<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let as_text = |v: serde_json::Value| match v {
-        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s),
-        serde_json::Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    };
     Ok(match serde_json::Value::deserialize(deserializer)? {
-        serde_json::Value::Array(items) => Some(items.into_iter().filter_map(as_text).collect()),
-        serde_json::Value::Null => None,
-        one => Some(as_text(one).into_iter().collect()),
+        serde_json::Value::Array(items) => {
+            let sent = items.len();
+            let texts: Vec<String> = items.into_iter().filter_map(as_text).collect();
+            (sent == 0 || !texts.is_empty()).then_some(texts)
+        }
+        one => as_text(one).map(|text| vec![text]),
     })
 }
 
 /// Only web addresses can be played. A `file:` path, a Windows share or a relative path from
-/// an add-on is no link at all (and would make the system open local files).
+/// an add-on is no link at all (and would make the system open local files). To the letter: a
+/// player given ` http://…` with a space in front reads it as a file's path.
 pub fn is_web_url(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
+    starts_with_scheme(url, "http://") || starts_with_scheme(url, "https://")
+}
+
+/// Whether `url` starts with `scheme` (ASCII), in any case.
+fn starts_with_scheme(url: &str, scheme: &str) -> bool {
+    url.get(..scheme.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
 }
 
 /// A resource is either a bare name (`"stream"`) or an object with its own filters.
@@ -175,9 +242,9 @@ pub enum ManifestResource {
     Short(String),
     Full {
         name: String,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "text_list")]
         types: Option<Vec<String>>,
-        #[serde(default, rename = "idPrefixes")]
+        #[serde(default, rename = "idPrefixes", deserialize_with = "text_list")]
         id_prefixes: Option<Vec<String>>,
     },
 }
@@ -196,7 +263,7 @@ pub struct ManifestCatalog {
     #[serde(rename = "type")]
     pub kind: String,
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub name: Option<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub extra: Vec<ExtraProp>,
@@ -287,6 +354,13 @@ struct MetaPreviewRaw {
     moviedb_id_snake: Option<String>,
 }
 
+/// Whether a rating is one: the protocol's number up to 10. Some add-ons say "N/A", or "0.0" for
+/// a title nobody voted on, which would read as a terrible score.
+fn is_rating(text: &str) -> bool {
+    let score = text.trim().replace(',', ".").parse::<f32>();
+    score.is_ok_and(|score| score > 0.0 && score <= 10.0)
+}
+
 impl From<MetaPreviewRaw> for MetaPreview {
     fn from(r: MetaPreviewRaw) -> Self {
         Self {
@@ -299,7 +373,7 @@ impl From<MetaPreviewRaw> for MetaPreview {
             logo: r.logo,
             description: r.description,
             release_info: r.release_info,
-            imdb_rating: r.imdb_rating,
+            imdb_rating: r.imdb_rating.filter(|r| is_rating(r)),
             genres: r.genres,
             moviedb_id: r.moviedb_id.or(r.moviedb_id_snake),
         }
@@ -313,14 +387,28 @@ pub struct Meta {
     pub preview: MetaPreview,
     #[serde(default, deserialize_with = "string_or_number")]
     pub runtime: Option<String>,
-    #[serde(default, deserialize_with = "lenient_vec")]
+    #[serde(default, deserialize_with = "names")]
     pub cast: Vec<String>,
-    #[serde(default, deserialize_with = "lenient_vec")]
+    #[serde(default, deserialize_with = "names")]
     pub director: Vec<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub videos: Vec<Video>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub trailer_streams: Vec<Stream>,
+    /// Where it was made, as the add-on writes it ("South Korea", "Germany, United States").
+    #[serde(
+        default,
+        deserialize_with = "text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub country: Option<String>,
+    /// The day it came out or will, as the add-on writes it (Cinemeta's lists have it too).
+    #[serde(
+        default,
+        deserialize_with = "text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub released: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -364,15 +452,14 @@ struct VideoRaw {
 
 impl From<VideoRaw> for Video {
     fn from(r: VideoRaw) -> Self {
-        let non_empty = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
         Self {
             id: r.id,
-            title: non_empty(r.title).or(non_empty(r.name)),
+            title: r.title.or(r.name),
             released: r.released,
             season: r.season,
             episode: r.episode.or(r.number),
             thumbnail: r.thumbnail,
-            overview: non_empty(r.overview).or(non_empty(r.description)),
+            overview: r.overview.or(r.description),
         }
     }
 }
@@ -380,11 +467,11 @@ impl From<VideoRaw> for Video {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Stream {
-    #[serde(default, deserialize_with = "text")]
+    #[serde(default, deserialize_with = "address")]
     pub url: Option<String>,
     #[serde(default, deserialize_with = "text")]
     pub yt_id: Option<String>,
-    #[serde(default, deserialize_with = "text")]
+    #[serde(default, deserialize_with = "address")]
     pub info_hash: Option<String>,
     #[serde(default, deserialize_with = "u32_lenient")]
     pub file_idx: Option<u32>,
@@ -410,7 +497,7 @@ impl Stream {
     /// add-on sends both (debrid services do), as in Stremio.
     pub fn source(&self) -> StreamSource<'_> {
         let url = self.url.as_deref().filter(|u| !u.is_empty());
-        if let Some(url) = url.filter(|u| !u.starts_with("magnet:")) {
+        if let Some(url) = url.filter(|u| !starts_with_scheme(u, "magnet:")) {
             StreamSource::Http(url)
         } else if let Some(hash) = self.info_hash.as_deref().filter(|h| !h.is_empty()) {
             StreamSource::Torrent {
@@ -426,6 +513,16 @@ impl Stream {
         } else {
             StreamSource::Unsupported
         }
+    }
+
+    /// The file's name, or else what the add-on calls the source: either may tell a local dub
+    /// apart ([`crate::subtitles::dubbed_hint`]).
+    pub fn label(&self) -> Option<String> {
+        self.behavior_hints.filename.clone().or_else(|| {
+            let said = [self.name.as_deref(), self.title.as_deref()];
+            let said: Vec<&str> = said.into_iter().flatten().collect();
+            (!said.is_empty()).then(|| said.join(" "))
+        })
     }
 }
 
@@ -462,6 +559,7 @@ pub struct StreamBehaviorHints {
 pub struct Subtitle {
     #[serde(default, deserialize_with = "text")]
     pub id: Option<String>,
+    #[serde(deserialize_with = "required_address")]
     pub url: String,
     #[serde(default, deserialize_with = "text_or_empty")]
     pub lang: String,
@@ -473,9 +571,54 @@ pub(crate) struct CatalogResponse {
     pub metas: Vec<MetaPreview>,
 }
 
+/// A catalog read with everything its items say (cast, country, episodes), for add-ons that send
+/// whole titles in their lists as Cinemeta does.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct FullCatalogResponse {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub metas: Vec<Meta>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct MetaResponse {
+    /// `None`: the add-on doesn't have the title ([`known`]).
+    #[serde(default, deserialize_with = "known")]
+    pub meta: Option<TitlePage>,
+}
+
+/// A title's page as an add-on answers it.
+#[derive(Debug, Clone)]
+pub(crate) struct TitlePage {
     pub meta: Meta,
+    /// The video whose sources the page is for (`behaviorHints.defaultVideoId`), when it says.
+    pub default_video: Option<String>,
+}
+
+/// A title's page, unless it says nothing of the title: `null`, empty, or only the id sent back
+/// (Cinemeta's answer for a film it doesn't know).
+fn known<'de, D>(deserializer: D) -> Result<Option<TitlePage>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Null => return Ok(None),
+        serde_json::Value::Object(o) if o.is_empty() => return Ok(None),
+        serde_json::Value::Array(a) if a.is_empty() => return Ok(None),
+        value => value,
+    };
+    let default_video = value.pointer("/behaviorHints/defaultVideoId");
+    let default_video = default_video.and_then(|id| Some(id.as_str()?.to_owned()));
+    let meta: Meta = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+    let p = &meta.preview;
+    let blank = p.name.is_empty()
+        && meta.videos.is_empty()
+        && [&p.poster, &p.background, &p.description]
+            .iter()
+            .all(|said| said.is_none());
+    Ok((!blank).then_some(TitlePage {
+        meta,
+        default_video,
+    }))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -518,6 +661,19 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(meta.preview.moviedb_id.as_deref(), Some("42"));
+    }
+
+    /// Cinemeta sends some names with HTML in them. The page shows them, and asks TMDB for the
+    /// person by them.
+    #[test]
+    fn peoples_names_are_plain_text() {
+        let meta: Meta = serde_json::from_value(serde_json::json!({
+            "id": "tt1", "type": "movie", "name": "X",
+            "cast": ["Josh O&apos;Connor", " ", "Zoë Kravitz", {}], "director": "Tom &amp; Jerry"
+        }))
+        .unwrap();
+        assert_eq!(meta.cast, ["Josh O'Connor", "Zoë Kravitz"]);
+        assert_eq!(meta.director, ["Tom & Jerry"]);
     }
 
     #[test]
@@ -568,6 +724,35 @@ mod tests {
         .unwrap();
         assert!(!m.behavior_hints.adult && m.behavior_hints.configurable);
 
+        // Details of the wrong kind cost the detail, never the add-on or what it answers.
+        let m: Manifest = serde_json::from_str(
+            r#"{"id":"a","name":"A","version":1,"description":{"en":"x"},"logo":{},
+                "background":[],"idPrefixes":["tt",null],"types":"movie",
+                "resources":[{"name":"stream","types":"movie","idPrefixes":"tt"}],
+                "catalogs":[{"type":"movie","id":"top","name":2026}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.version, "1");
+        assert_eq!(
+            (&m.description, &m.logo, &m.background),
+            (&None, &None, &None)
+        );
+        assert_eq!(m.id_prefixes, Some(vec!["tt".into()]));
+        assert_eq!(
+            m.resources[0],
+            ManifestResource::Full {
+                name: "stream".into(),
+                types: Some(vec!["movie".into()]),
+                id_prefixes: Some(vec!["tt".into()]),
+            }
+        );
+        assert_eq!(m.catalogs[0].name.as_deref(), Some("2026"));
+        let m: Manifest =
+            serde_json::from_str(r#"{"id":"a","name":"A","version":null,"idPrefixes":"tt"}"#)
+                .unwrap();
+        assert_eq!(m.version, "");
+        assert_eq!(m.id_prefixes, Some(vec!["tt".into()]));
+
         // Years as numbers: the extra stays, so the catalog still needs a genre picked.
         let m: Manifest = serde_json::from_str(
             r#"{"id":"a","name":"A","catalogs":[{"type":"movie","id":"year",
@@ -585,7 +770,11 @@ mod tests {
     #[test]
     fn only_web_addresses_are_links() {
         assert!(is_web_url("https://debrid.example/f.mkv"));
-        assert!(is_web_url(" HTTP://127.0.0.1:1234/x"));
+        assert!(is_web_url("HTTP://127.0.0.1:1234/x"));
+        // The players take what comes after a space as a path: the address is cleaned when it
+        // is read, and nothing else gets by.
+        assert!(!is_web_url(r" http://\..\..\Users\x.ts"));
+        assert!(!is_web_url("http:/é"));
         assert!(!is_web_url("file:///C:/x.mkv"));
         assert!(!is_web_url("\\\\host\\share\\x.mkv"));
         assert!(!is_web_url("ytdl:abc"));
@@ -605,6 +794,23 @@ mod tests {
     }
 
     #[test]
+    fn a_rating_that_is_no_score_is_no_rating() {
+        let rating = |sent: serde_json::Value| {
+            let title = serde_json::json!({"id":"tt1","type":"movie","name":"A","imdbRating":sent});
+            let title: MetaPreview = serde_json::from_value(title).unwrap();
+            title.imdb_rating
+        };
+        for sent in ["N/A", "0.0", "0", "-1", "NaN", "inf", "75", " ", ""] {
+            assert_eq!(rating(sent.into()), None, "{sent:?}");
+        }
+        assert_eq!(rating(0.into()), None);
+        for sent in ["7.5", "7,5", "10"] {
+            assert_eq!(rating(sent.into()).as_deref(), Some(sent));
+        }
+        assert_eq!(rating(7.5.into()).as_deref(), Some("7.5"));
+    }
+
+    #[test]
     fn classifies_stream_sources() {
         let s: Stream = serde_json::from_str(r#"{"infoHash":"abc","fileIdx":"2"}"#).unwrap();
         assert_eq!(
@@ -620,6 +826,36 @@ mod tests {
         assert_eq!(s.source(), StreamSource::Http("https://x/y.mkv"));
         let s: Stream = serde_json::from_str(r#"{}"#).unwrap();
         assert_eq!(s.source(), StreamSource::Unsupported);
+    }
+
+    #[test]
+    fn spaces_around_an_address_are_not_part_of_it() {
+        let s: Stream = serde_json::from_value(serde_json::json!({
+            "url": " https://x/y.mkv\n", "infoHash": " abc ",
+            "subtitles": [{ "url": " https://x/y.srt ", "lang": "en" }]
+        }))
+        .unwrap();
+        assert_eq!(s.source(), StreamSource::Http("https://x/y.mkv"));
+        assert_eq!(s.info_hash.as_deref(), Some("abc"));
+        assert_eq!(s.subtitles[0].url, "https://x/y.srt");
+        let s: Stream = serde_json::from_str(r#"{"url":" MAGNET:?xt=urn:btih:abc"}"#).unwrap();
+        assert_eq!(s.source(), StreamSource::Magnet("MAGNET:?xt=urn:btih:abc"));
+    }
+
+    #[test]
+    fn a_number_written_with_a_decimal_point_is_the_same_number() {
+        let v: Video =
+            serde_json::from_str(r#"{"id":"a","season":1.0,"episode":"2","number":3.0}"#).unwrap();
+        assert_eq!((v.season, v.episode), (Some(1), Some(2)));
+        for odd in ["12.5", "-1", "-1.0", "4294967296", "1e300"] {
+            let v: Video =
+                serde_json::from_str(&format!(r#"{{"id":"a","episode":{odd}}}"#)).unwrap();
+            assert_eq!(v.episode, None, "{odd}");
+        }
+        let s: Stream = serde_json::from_str(r#"{"behaviorHints":{"videoSize":1.5e9}}"#).unwrap();
+        assert_eq!(s.behavior_hints.video_size, Some(1_500_000_000));
+        let s: Stream = serde_json::from_str(r#"{"behaviorHints":{"videoSize":-1}}"#).unwrap();
+        assert_eq!(s.behavior_hints.video_size, None);
     }
 
     #[test]

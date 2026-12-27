@@ -48,6 +48,23 @@ fn unix_now() -> i64 {
         .as_secs() as i64
 }
 
+/// The server's front door answers instead of it: the form says to try again, since nothing else
+/// will, and the sync cycle that it goes on by itself. Neither ends the session.
+#[tokio::test]
+async fn a_page_instead_of_an_answer_is_no_verdict_on_the_sign_in() {
+    let s = MockServer::start().await;
+    Mock::given(path("/auth/v1/token"))
+        .respond_with(ResponseTemplate::new(502).set_body_string("<html>Bad gateway</html>"))
+        .mount(&s)
+        .await;
+    let form = cloud(&s).sign_in(&http(), "a@b.c", "secret123").await;
+    let cycle = cloud(&s).refresh(&http(), &session()).await;
+    let (form, cycle) = (form.unwrap_err(), cycle.unwrap_err());
+    assert!(!form.is_auth_failure() && !cycle.is_auth_failure());
+    assert_eq!(code(form), "sync_auth_failed");
+    assert_eq!(code(cycle), "sync_failed");
+}
+
 #[tokio::test]
 async fn signing_in_trades_the_password_for_a_session() {
     let s = MockServer::start().await;
@@ -77,6 +94,36 @@ async fn signing_in_trades_the_password_for_a_session() {
     );
     let left = got.expires_at - unix_now();
     assert!((3590..=3600).contains(&left), "{left}");
+}
+
+#[tokio::test]
+async fn whatever_starts_or_renews_a_session_says_which_device_it_is() {
+    let s = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(tokens("t1")))
+        .mount(&s)
+        .await;
+    // The app's own client, whose User-Agent the system replaces rather than joins.
+    let app = tutio_core::addon::AddonClient::new(std::time::Duration::from_secs(5));
+    let c = cloud(&s);
+    c.sign_in(app.http(), "a@b.c", "secret123").await.unwrap();
+    c.refresh(app.http(), &session()).await.unwrap();
+    c.sign_in_with_code(app.http(), "a@b.c", "12345678")
+        .await
+        .unwrap();
+    let sent = s.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 3);
+    let version = env!("CARGO_PKG_VERSION");
+    for r in sent {
+        let said: Vec<_> = r.headers.get_all("user-agent").iter().collect();
+        assert_eq!(said.len(), 1, "{}", r.url);
+        let said = said[0].to_str().unwrap();
+        assert!(
+            said.starts_with(&format!("Tutio/{version} (")) && said.ends_with(')'),
+            "{}: {said}",
+            r.url
+        );
+    }
 }
 
 #[tokio::test]
@@ -370,4 +417,47 @@ async fn deleting_the_account_reports_a_refusal_by_status() {
         .unwrap_err();
     assert!(matches!(e, Error::Status(_, 401)), "{e}");
     assert!(e.is_auth_failure());
+}
+
+/// Signing out asks whether the account still exists: only the server saying so counts as gone,
+/// since the device's data is then the last copy (R-SYNC-6).
+#[tokio::test]
+async fn only_a_clear_answer_means_the_account_is_gone() {
+    let fresh = Session {
+        expires_at: unix_now() + 3600,
+        ..session()
+    };
+    for (status, body, gone) in [
+        (
+            403,
+            json!({"code": 403, "error_code": "user_not_found"}),
+            true,
+        ),
+        (200, json!({"id": "u1"}), false),
+        (
+            403,
+            json!({"code": 403, "error_code": "session_not_found"}),
+            false,
+        ),
+        (500, json!({}), false),
+    ] {
+        let s = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/auth/v1/user"))
+            .and(header("apikey", "anon"))
+            .and(header("authorization", "Bearer old"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(&body))
+            .expect(1)
+            .mount(&s)
+            .await;
+        assert_eq!(
+            cloud(&s).account_gone(&http(), &fresh).await,
+            gone,
+            "{body}"
+        );
+    }
+    // A token past its time can't ask, and no answer is no proof.
+    let s = MockServer::start().await;
+    assert!(!cloud(&s).account_gone(&http(), &session()).await);
+    assert!(s.received_requests().await.unwrap().is_empty());
 }

@@ -1,110 +1,103 @@
 <script lang="ts" module>
+  import { lastView } from "#lib/lastView.ts";
+
+  const openView = lastView<{
+    catalogs: CatalogRef[] | null;
+    offered: number;
+    discovered: DiscoverCatalog[];
+    resume: Progress[];
+    saved: LibraryItem[];
+    featured: MetaPreview[] | null;
+    importHint: boolean;
+    noSources: boolean;
+    sourcesHintDismissed: boolean;
+    kidsBlocked: KidsStatus["blocked"];
+    places: Map<string, number>;
+  }>();
   // Report the launch time once, the first time Home has settled its hero (or that it has none).
   let reported = false;
+  /** How often an emptied kids home looks whether TMDB may be asked again (it reads a clock). */
+  const KIDS_CHECK_MS = 15_000;
+  const TOAST_MS = 3000;
+  /** With something to undo, there is that to decide too (as in For you). */
+  const UNDO_MS = 8000;
 </script>
 
 <script lang="ts">
-  import { locale, t } from "$lib/i18n/index.svelte";
-  import { genreLabel } from "$lib/genres";
-  import { typeLabel } from "$lib/playback.svelte";
-  import { api, listen } from "$lib/api";
-  import { pickFeatured } from "$lib/featured";
-  import CatalogRow from "$lib/components/CatalogRow.svelte";
-  import Hero from "$lib/components/Hero.svelte";
-  import Icon from "$lib/components/Icon.svelte";
-  import ResumeCard from "$lib/components/ResumeCard.svelte";
-  import PosterCard from "$lib/components/PosterCard.svelte";
-  import Shelf from "$lib/components/Shelf.svelte";
-  import { isMobile } from "$lib/platform";
-  import { nothingPlays } from "$lib/sources";
-  import type { CatalogRef, DiscoverCatalog, LibraryItem, MetaPreview, Progress } from "$lib/types";
-  import { ui } from "$lib/ui.svelte";
+  import { beforeNavigate } from "$app/navigation";
+  import { t } from "#lib/i18n/index.svelte.ts";
+  import { api, listen } from "#lib/api.ts";
+  import { cacheClear } from "#lib/cache.ts";
+  import { rowKey } from "#lib/catalogs.ts";
+  import { pickFeatured } from "#lib/featured.ts";
+  import { buildRows } from "#lib/homeRows.ts";
+  import CatalogRow from "#lib/components/CatalogRow.svelte";
+  import Hero from "#lib/components/Hero.svelte";
+  import Icon from "#lib/components/Icon.svelte";
+  import ResumeCard from "#lib/components/ResumeCard.svelte";
+  import { refreshNewEpisodes } from "#lib/newEpisodes.svelte.ts";
+  import { refreshSeen, seenFilter, seenNow } from "#lib/seenTitles.svelte.ts";
+  import PosterCard from "#lib/components/PosterCard.svelte";
+  import Shelf from "#lib/components/Shelf.svelte";
+  import TonightRow from "#lib/components/TonightRow.svelte";
+  import { layout } from "#lib/layout.svelte.ts";
+  import { localized } from "#lib/localize.svelte.ts";
+  import { nuvioHere } from "#lib/platform.ts";
+  import { dismissHint as dismissInstall, hint as installHint, install, pwa } from "#lib/pwa.svelte.ts";
+  import { nothingPlays } from "#lib/sources.ts";
+  import type { CatalogRef, DiscoverCatalog, KidsStatus, LibraryItem, MetaPreview, Progress } from "#lib/types.ts";
+  import { today } from "#lib/today.svelte.ts";
+  import { ui } from "#lib/ui.svelte.ts";
+  import { activeProfile, isKids } from "#lib/session.svelte.ts";
 
-  let catalogs = $state<CatalogRef[] | null>(null);
+  const { back, keep } = openView();
+  /** The highlights as they were left, without what was seen since (R-LIB-12). */
+  function leftToSee(list: MetaPreview[] | null) {
+    const hidden = seenNow();
+    if (!list?.length || !hidden) return list;
+    const left = list.filter((m) => !hidden(m.id));
+    return left.length ? left : null;
+  }
+  let catalogs = $state.raw<CatalogRef[] | null>(back?.catalogs ?? null);
   // Rows the add-ons offer before the person hid some: none at all means "install one".
-  let offered = $state(0);
-  let discovered = $state<DiscoverCatalog[]>([]);
+  let offered = $state(back?.offered ?? 0);
+  let discovered = $state.raw<DiscoverCatalog[]>(back?.discovered ?? []);
+  const day = $derived(today());
+  const year = $derived(day.slice(0, 4));
   // Rebuilt when settings (genres, releases) or the language change.
-  const rows = $derived(buildRows(catalogs ?? [], discovered));
-  const year = String(new Date().getFullYear());
-
-  type Row = {
-    key: string;
-    catalog: CatalogRef;
-    genre?: string;
-    title?: string;
-    note?: string;
-    more?: string;
-    ranked?: boolean;
-    from?: number;
-  };
-
-  /** The Explore page opened on this catalog (and genre or year), for a row's "See all". */
-  function exploreLink(c: CatalogRef, genre?: string): string {
-    const q = new URLSearchParams({ type: c.type, catalog: `${c.transportUrl}|${c.id}` });
-    if (genre) q.set("genre", genre);
-    return `/discover?${q}`;
-  }
-  const CINEMETA = "https://v3-cinemeta.strem.io/manifest.json";
-  const MOVIE_GENRES = ["Action", "Comedy", "Horror", "Animation", "Sci-Fi", "Thriller", "Romance", "Documentary", "Family"];
-  const SERIES_GENRES = ["Crime", "Comedy", "Animation", "Documentary", "Reality-TV"];
-
-  /**
-   * Cinemeta's three lists (Popular, New by year, Featured) become the rows people expect
-   * from a streaming app: new and popular movies and series, top rated, then genres.
-   * Other add-ons keep their own rows, in add-on order.
-   */
-  function buildRows(board: CatalogRef[], discover: DiscoverCatalog[]): Row[] {
-    const out: Row[] = [];
-    const find = (type: string, id: string) => discover.find((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
-    const visible = (type: string, id: string) => board.some((c) => c.transportUrl === CINEMETA && c.type === type && c.id === id);
-    const add = (c: DiscoverCatalog | undefined, title: string, genre?: string, note = "", ranked = false, from = 0) => {
-      if (c && (!genre || c.genres.includes(genre)))
-        out.push({ key: `${c.type}|${c.id}|${genre ?? ""}${ranked ? "|top10" : ""}`, catalog: c, genre, title, note, more: exploreLink(c, genre), ranked, from });
-    };
-    // With the Top 10 on, the popular row goes on from number 11 instead of repeating it.
-    const after = ui.showTop10 ? 10 : 0;
-    let cinemetaDone = false;
-    for (const c of board) {
-      if (c.transportUrl !== CINEMETA) {
-        // Only catalogs Explore can browse (no required filter it can't fill) get "See all".
-        const browsable = discover.find((d) => d.transportUrl === c.transportUrl && d.type === c.type && d.id === c.id);
-        out.push({ key: `${c.transportUrl}|${c.type}|${c.id}`, catalog: c, more: browsable ? exploreLink(c) : undefined });
-        continue;
-      }
-      if (cinemetaDone) continue;
-      cinemetaDone = true;
-      // Like the streaming services: a ranked "Top 10" after the first row of each kind.
-      if (ui.showReleases) add(find("movie", "year"), t("home.newMovies", { year }), year);
-      if (ui.showTop10 && visible("movie", "top")) add(find("movie", "top"), t("home.top10Movies"), undefined, "", true);
-      if (visible("movie", "top")) add(find("movie", "top"), t("home.popularMovies"), undefined, "", false, after);
-      if (ui.showReleases) add(find("series", "year"), t("home.newSeries", { year }), year);
-      if (ui.showTop10 && visible("series", "top")) add(find("series", "top"), t("home.top10Series"), undefined, "", true);
-      if (visible("series", "top")) add(find("series", "top"), t("home.popularSeries"), undefined, "", false, after);
-      if (visible("movie", "imdbRating")) add(find("movie", "imdbRating"), t("home.topMovies"));
-      if (visible("series", "imdbRating")) add(find("series", "imdbRating"), t("home.topSeries"));
-      if (ui.showGenres) {
-        for (const g of MOVIE_GENRES) add(find("movie", "top"), genreLabel(g, locale()), g, typeLabel("movie"));
-        for (const g of SERIES_GENRES) add(find("series", "top"), genreLabel(g, locale()), g, typeLabel("series"));
-      }
-    }
-    return out;
-  }
-  let resume = $state<Progress[]>([]);
+  const rows = $derived(buildRows(catalogs ?? [], discovered, ui, year));
+  let resume = $state.raw<Progress[]>(back?.resume ?? []);
+  // Continue watching opens the rows when there is something to continue, else Tonight does. Said
+  // once, by what is known when the rows are first drawn: what turns up later (a sync, another
+  // device) takes the place below, and the two never swap under a finger.
+  let continueFirst = $state(back?.catalogs ? back.resume.length > 0 : null);
   // The library as a row of posters, newest first.
-  let saved = $state<LibraryItem[]>([]);
+  let saved = $state.raw<LibraryItem[]>(back?.saved ?? []);
   const savedMetas = $derived(
     saved.map((i): MetaPreview => ({ id: i.metaId, type: i.metaType, name: i.name, poster: i.poster, genres: [] })),
   );
   // The hero's titles. `null`: still looking (placeholder); `[]`: none of the rows has wide
   // artwork (or they failed), so there's no hero and the rows start at the top.
-  let featured = $state<MetaPreview[] | null>(null);
-  let importHint = $state(false);
+  let featured = $state.raw<MetaPreview[] | null>(leftToSee(back?.featured ?? null));
+  let importHint = $state(back?.importHint ?? false);
   // None of the add-ons gives videos (a first launch brings only catalogs and subtitles): the
   // rows fill with posters, but Watch would find nothing. Said up front, with the way out.
-  let noSources = $state(false);
-  let sourcesHintDismissed = $state(false);
+  let noSources = $state(back?.noSources ?? false);
+  let sourcesHintDismissed = $state(back?.sourcesHintDismissed ?? false);
   let pageY = $state(0);
+  // A kids profile that can be shown nothing (no TMDB, the switch off, TMDB resting): said why.
+  let kidsBlocked = $state<KidsStatus["blocked"]>(back?.kidsBlocked ?? null);
+  const whyNothing = async () => (isKids() ? (await api.kidsStatus().catch(() => null))?.blocked ?? null : null);
+  // Not over a hint of what is still to be set up, nor where nothing may show.
+  const asksTonight = $derived(ui.showTonight && !!catalogs?.length && !kidsBlocked && !noSources);
+  // Moves on when rows that came back empty are to be asked again.
+  let rowsAsked = $state(0);
+  // How far each row was scrolled. Not "Continue watching": what was just watched is its first card.
+  const places = back?.places ?? new Map<string, number>();
+  beforeNavigate(() =>
+    keep({ catalogs, offered, discovered, resume, saved, featured, importHint, noSources, sourcesHintDismissed, kidsBlocked, places }),
+  );
+  const kids = $derived(isKids());
 
   const newestFirst = (l: LibraryItem[]) => [...l].sort((a, b) => b.addedAt - a.addedAt).slice(0, 30);
   function refreshSaved() {
@@ -127,26 +120,64 @@
       api.addons().catch(() => null),
     ]);
     if (mine !== loadSeq) return;
+    // A reason already up stays until the hero has been asked: only then is it known to be over.
+    const blocked = (await whyNothing()) ?? kidsBlocked;
+    if (mine !== loadSeq) return;
+    kidsBlocked = blocked;
     noSources = installed !== null && nothingPlays(installed);
     boardFailed = all === null;
     if (all === null) return;
     const hidden = new Set(home.hidden ?? []);
-    const board = all.filter((c) => !hidden.has(`${c.transportUrl}|${c.type}|${c.id}`));
+    const board = all.filter((c) => !hidden.has(rowKey(c)));
     catalogs = board;
     offered = all.length;
     discovered = discover;
     resume = cw;
+    continueFirst ??= cw.length > 0;
     saved = newestFirst(lib);
     // The hero shows the top of the first catalog that has wide artwork. A refresh keeps the
     // current one up until the new answer is in, so a sync doesn't flash the placeholder.
-    const picked = await pickFeatured(board, (c) => api.catalog(c), () => mine !== loadSeq);
+    const unseen = async (c: CatalogRef) => {
+      const list = api.catalog(c);
+      const [all, hidden] = await Promise.all([list, seenFilter(list)]);
+      return hidden ? all.filter((m) => !hidden(m.id)) : all;
+    };
+    const picked = await pickFeatured(board, unseen, () => mine !== loadSeq);
     if (picked === undefined) return;
     featured = picked;
+    // After the rows: the marks may ask add-ons for title pages older than 12 hours.
+    // Those pages then say which series were seen whole.
+    refreshNewEpisodes().then(() => refreshSeen(), () => {});
     if (!reported) {
       reported = true;
       requestAnimationFrame(() => api.appReady("home"));
     }
+    // Asked again: TMDB may have gone to rest with this very load.
+    const now = await whyNothing();
+    if (mine !== loadSeq) return;
+    if (kidsBlocked && !now) rowsAsked++;
+    kidsBlocked = now;
   }
+
+  // TMDB rests for a while, then may be asked again: so are the hero and the rows. The pages'
+  // empty lists from meanwhile are no good either.
+  $effect(() => {
+    if (kidsBlocked !== "resting") return;
+    let timer = setTimeout(check, KIDS_CHECK_MS);
+    let over = false;
+    async function check() {
+      const still = await api.kidsStatus().then((s) => s.blocked === "resting", () => true);
+      if (!still && !over) {
+        cacheClear();
+        await load();
+      }
+      if (!over) timer = setTimeout(check, KIDS_CHECK_MS);
+    }
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  });
 
   // First run with Nuvio installed: offer to bring the data over, once.
   async function checkImportHint() {
@@ -173,27 +204,47 @@
     api.setSetting("sources_hint_dismissed", "1").catch(() => {});
   }
 
-  // A short message over the page (a one-tap action that didn't work).
-  let toast = $state<string | null>(null);
+  // A short message over the page: a one-tap action that didn't work, or that can be undone.
+  let toast = $state<{ text: string; undo?: () => void } | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
-  function notify(text: string) {
-    toast = text;
+  function notify(text: string, undo?: () => void) {
+    toast = { text, undo };
+    holdToast(false);
+  }
+  /** Under the pointer or with the focus in it, it waits: "Undo" must not run away. */
+  function holdToast(hold: boolean) {
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = null), 3000);
+    if (!hold) toastTimer = setTimeout(() => (toast = null), toast?.undo ? UNDO_MS : TOAST_MS);
   }
   $effect(() => () => clearTimeout(toastTimer));
 
   async function removeResume(p: Progress) {
+    const who = activeProfile()?.uid ?? null;
     try {
       await api.removeProgress(p.metaId);
     } catch {
       notify(t("home.removeFailed"));
       return;
     }
+    const title = localized({ type: p.metaType, id: p.metaId })?.name ?? p.name;
+    notify(t("home.removed", { title }), () => putBack(p, who));
+    await load();
+  }
+  /** The card again, where it was in its film or episode, for whoever took it away. */
+  async function putBack(p: Progress, who: string | null) {
+    toast = null;
+    try {
+      await api.saveProgress(p, null, who);
+    } catch {
+      notify(t("forYou.saveFailed"), () => putBack(p, who));
+      return;
+    }
     await load();
   }
 
   $effect(() => {
+    // Left open overnight: another day has other new episodes.
+    void day;
     checkImportHint().catch(() => {});
     load();
     // The default addon is installed in the background on first launch.
@@ -207,6 +258,8 @@
   });
 </script>
 
+<svelte:head><title>Tutio</title></svelte:head>
+
 <svelte:window bind:scrollY={pageY} />
 
 {#if boardFailed && catalogs === null}
@@ -219,13 +272,15 @@
     <img src="/brand/mark-dark-bg.png" alt="" width="80" height="80" />
     <h1>{t("home.welcome")}</h1>
     <p class="muted">{t("home.welcomeText")}</p>
-    <div class="welcome-actions">
-      <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
-      <a class="btn" href="/import">{t("home.importOther")}</a>
-    </div>
+    {#if !kids}
+      <div class="welcome-actions">
+        <a class="btn primary" href="/addons">{t("home.installAddon")}</a>
+        <a class="btn" href="/import">{t(nuvioHere ? "home.importOther" : "onboarding.importStremio")}</a>
+      </div>
+    {/if}
   </div>
 {:else}
-  {#if isMobile}
+  {#if layout.mobile}
     <!-- Phone: quick ways into the catalog right under the top bar, as the streaming apps do. -->
     <nav class="chips" class:solid={pageY > 24} aria-label={t("home.browse")}>
       <a class="chip" href="/discover?type=movie">{t("type.movie")}</a>
@@ -241,7 +296,16 @@
     {#if catalogs !== null && catalogs.length === 0}
       <p class="muted all-hidden">{t("home.allHidden")} <a href="/settings#inicio">{t("home.showRows")}</a></p>
     {/if}
-    {#if noSources && !sourcesHintDismissed}
+    {#if kidsBlocked}
+      <aside class="hint why" role="status">
+        <div>
+          <b>{t("kids.blockedTitle")}</b>
+          <span>{t(`kids.blocked.${kidsBlocked}`)}</span>
+        </div>
+      </aside>
+    {:else if kids}
+      <!-- A kids profile isn't the one to set the app up: no import or add-on hints. -->
+    {:else if noSources && !sourcesHintDismissed}
       <!-- Import first: whoever sets Tutio up usually has add-ons in another app already. -->
       <aside class="hint" aria-labelledby="no-sources-title">
         <div>
@@ -263,6 +327,21 @@
         <a class="btn primary" href="/import">{t("home.import")}</a>
         <button class="icon-btn" onclick={dismissHint} aria-label={t("common.dismiss")}><Icon name="close" size={18} /></button>
       </aside>
+    {:else if pwa.offer && resume.length && !installHint.dismissed}
+      <!-- In a browser, to who already watches here: Tutio as an app of its own. Once. -->
+      <aside class="hint" class:why={pwa.offer !== "ask"} aria-labelledby="install-title">
+        <div>
+          <b id="install-title">{t("install.title")}</b>
+          <span>{t(`install.${pwa.offer}`)}</span>
+        </div>
+        {#if pwa.offer === "ask"}
+          <button class="btn primary" onclick={install}>{t("install.button")}</button>
+        {/if}
+        <button class="icon-btn" onclick={dismissInstall} aria-label={t("common.dismiss")}><Icon name="close" size={18} /></button>
+      </aside>
+    {/if}
+    {#if asksTonight && !continueFirst}
+      <TonightRow />
     {/if}
     {#if resume.length && ui.showContinue}
       <Shelf title={t("home.continue")} tall>
@@ -271,21 +350,37 @@
         {/each}
       </Shelf>
     {/if}
+    {#if asksTonight && continueFirst}
+      <TonightRow />
+    {/if}
 
     {#if savedMetas.length && ui.showMyList}
-      <Shelf title={t("home.myList")} more="/library">
+      <Shelf title={t("home.myList")} more="/library" place="library" {places}>
         {#each savedMetas as meta (meta.id)}
           <PosterCard {meta} />
         {/each}
       </Shelf>
     {/if}
 
-    {#each rows as row, i (`${row.key}:${i}`)}
-      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} />
+    {#each rows as row, i (`${row.key}:${i}:${rowsAsked}`)}
+      <CatalogRow catalog={row.catalog} genre={row.genre} title={row.title} note={row.note} more={row.more} ranked={row.ranked} from={row.from} hideSeen={!row.ranked} {places} />
     {/each}
   </div>
 {/if}
-{#if toast}<div class="toast" role="status">{toast}</div>{/if}
+{#if toast}
+  <div
+    class="toast"
+    class:acts={toast.undo}
+    role="group"
+    onpointerenter={() => holdToast(true)}
+    onpointerleave={() => holdToast(false)}
+    onfocusin={() => holdToast(true)}
+    onfocusout={() => holdToast(false)}
+  >
+    <span role="status">{toast.text}</span>
+    {#if toast.undo}<button onclick={toast.undo}>{t("forYou.undo")}</button>{/if}
+  </div>
+{/if}
 
 <style>
   .all-hidden {
@@ -340,14 +435,18 @@
     color: var(--slate-2);
     font-size: 13.5px;
   }
-  /* Phone: one compact line, so the rows stay in view. */
+  /* Phone: one compact line, so the rows stay in view. The kids notice (`why`) keeps its text:
+     there are no rows, and the reason is all it has to say. */
   :global(html.mobile) .hint {
     gap: 8px;
     margin-bottom: 26px;
     padding: 10px 6px 10px 14px;
     border-radius: var(--radius-m);
   }
-  :global(html.mobile) .hint span {
+  :global(html.mobile) .hint.why {
+    padding: 14px 16px;
+  }
+  :global(html.mobile) .hint:not(.why) span {
     display: none;
   }
   :global(html.mobile) .hint b {
@@ -392,6 +491,24 @@
   .chips.solid .chip {
     background: transparent;
     backdrop-filter: none;
+  }
+  /* Held sideways there is no height for a line of their own: they are in the top bar. */
+  @media (orientation: landscape) and (max-height: 480px) {
+    :global(html.mobile) .rows.bare {
+      padding-top: calc(var(--topbar-h) + 16px);
+    }
+    :global(html.mobile) .chips {
+      top: 0;
+      left: calc(120px + var(--safe-left));
+      right: calc(64px + var(--safe-right));
+      z-index: 51;
+      align-items: center;
+      height: var(--topbar-h);
+      padding: var(--safe-top) 0 0;
+    }
+    .chips::before {
+      display: none;
+    }
   }
   .chip {
     display: inline-flex;

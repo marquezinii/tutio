@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { locale, t } from "$lib/i18n/index.svelte";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
 
   // "By creating an account you agree to the Terms and the Privacy policy", with links to
   // tutio.online in the reader's language (word order differs, so the sentence is split here).

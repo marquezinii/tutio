@@ -30,14 +30,11 @@ o = (S - v) // 2
 visible = full.crop((o, o, o + v, o + v))
 
 
-def masked(size, round_shape):
+def masked(size):
     im = visible.resize((size * 4, size * 4), Image.LANCZOS)
     m = Image.new("L", im.size, 0)
     box = (0, 0, im.width - 1, im.height - 1)
-    if round_shape:
-        ImageDraw.Draw(m).ellipse(box, fill=255)
-    else:
-        ImageDraw.Draw(m).rounded_rectangle(box, radius=im.width // 5, fill=255)
+    ImageDraw.Draw(m).rounded_rectangle(box, radius=im.width // 5, fill=255)
     out = Image.new("RGBA", im.size, (0, 0, 0, 0))
     out.paste(im, (0, 0), m)
     return out.resize((size, size), Image.LANCZOS)
@@ -49,6 +46,5 @@ for name, mul in (("mdpi", 1), ("hdpi", 1.5), ("xhdpi", 2), ("xxhdpi", 3), ("xxx
     fg.resize((layer, layer), Image.LANCZOS).save(f"{d}/ic_launcher_foreground.png")
     bg.resize((layer, layer)).save(f"{d}/ic_launcher_background.png")
     legacy = round(48 * mul)
-    masked(legacy, False).save(f"{d}/ic_launcher.png")
-    masked(legacy, True).save(f"{d}/ic_launcher_round.png")
+    masked(legacy).save(f"{d}/ic_launcher.png")
     print(name, layer, legacy)

@@ -7,11 +7,12 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Wry};
 use tutio_shell::BoxFuture;
-use tutio_shell::update::{Notice, NoticeTexts, Progress, Staged, Updater};
+use tutio_shell::update::{Blocked, Notice, NoticeTexts, Progress, Staged, Updater};
 
 use crate::update::{self, Feed};
 
@@ -57,13 +58,7 @@ fn feed_urls(app: &AppHandle) -> Vec<String> {
     if cfg!(debug_assertions)
         && let Some(state) = app.try_state::<tutio_shell::state::AppState>()
     {
-        let custom = state
-            .store
-            .lock()
-            .unwrap()
-            .setting("update.feed")
-            .ok()
-            .flatten();
+        let custom = state.setting("update.feed");
         if let Some(url) = custom.filter(|u| !u.is_empty()) {
             return vec![url];
         }
@@ -77,9 +72,9 @@ fn updates_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
     Ok(app.path().app_local_data_dir()?.join("updates"))
 }
 
-/// The SHA-256 of an APK Kotlin refused (not the build the feed announced, or signed by
-/// another key): not downloaded again until the release changes. Next to `updates`, which is
-/// emptied of everything but the current APK.
+/// `<sha256> <why>`: the APK Kotlin refused (not the build the feed announced, not for this
+/// phone's Android, or signed by another key), not downloaded again until the release changes.
+/// Next to `updates`, which is emptied of everything but the current APK.
 fn rejected_file(app: &AppHandle) -> anyhow::Result<PathBuf> {
     Ok(app.path().app_local_data_dir()?.join("update-rejected"))
 }
@@ -183,12 +178,12 @@ impl AndroidUpdater {
         if let Ok(old) = app.path().app_cache_dir() {
             tokio::fs::remove_dir_all(old.join("updates")).await.ok();
         }
-        let Some(feed) = Some(feed).filter(|f| update::newer(f, current_code)) else {
+        if !update::newer(&feed, current_code) {
             // Up to date (or just updated): what an earlier version left is spent.
             update::remove_others(&dir, None).await;
             kotlin(app, "clear", json!({})).await.ok();
             return Ok(None);
-        };
+        }
         let apk = dir.join(update::apk_name(feed.version_code));
         // A build Kotlin refused: not again. Whatever is staged from before still installs.
         if let Some(why) = was_rejected(app, &feed.sha256).await {
@@ -266,6 +261,15 @@ async fn metered(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
+/// What Kotlin says keeps the staged update from installing by itself.
+fn blocked(state: &Value) -> Option<Blocked> {
+    let said = state.get("blocked").filter(|v| !v.is_null())?;
+    // `scripts/command-types.test.mjs` keeps Kotlin's words and `Blocked` the same.
+    Blocked::deserialize(said)
+        .inspect_err(|e| tracing::warn!(error = %e, "Kotlin gave an unknown reason"))
+        .ok()
+}
+
 impl Updater for AndroidUpdater {
     /// At launch: APKs of builds already installed (an update went in) are spent.
     fn start<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, Option<String>> {
@@ -304,10 +308,12 @@ impl Updater for AndroidUpdater {
     fn staged<'a>(&'a self, app: &'a AppHandle) -> BoxFuture<'a, Option<Staged>> {
         Box::pin(async move {
             let state = kotlin_state(app).await?;
-            let text = |key: &str| state.get(key).and_then(Value::as_str).map(str::to_owned);
             Some(Staged {
-                ready: text("ready"),
-                blocked: text("blocked"),
+                ready: state
+                    .get("ready")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                blocked: blocked(&state),
             })
         })
     }

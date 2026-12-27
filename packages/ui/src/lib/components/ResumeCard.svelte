@@ -1,10 +1,15 @@
 <script lang="ts">
-  import { t } from "$lib/i18n/index.svelte";
-  import type { Progress } from "$lib/types";
-  import { episodeOf, formatTime, resume } from "$lib/playback.svelte";
+  import { formatDate, t } from "#lib/i18n/index.svelte.ts";
+  import type { Progress, Video } from "#lib/types.ts";
+  import { episodeLabel, leftText, resume } from "#lib/playback.svelte.ts";
   import Icon from "./Icon.svelte";
-  import { ART_RETRY_MS, artCandidates } from "$lib/ui.svelte";
-  import { localized, onVisible, request } from "$lib/localize.svelte";
+  import { ART_RETRY_MS, artCandidates, cardBackground } from "#lib/ui.svelte.ts";
+  import { localized, onVisible, request } from "#lib/localize.svelte.ts";
+  import { hasNewEpisode } from "#lib/newEpisodes.svelte.ts";
+  import { onBack } from "#lib/net.svelte.ts";
+  import { api } from "#lib/api.ts";
+  import { upcoming } from "#lib/episodes.ts";
+  import { now } from "#lib/today.svelte.ts";
 
   let { item, onremove }: { item: Progress; onremove?: () => void } = $props();
   const titled = $derived({ type: item.metaType, id: item.metaId });
@@ -13,23 +18,50 @@
 
   const pct = $derived(Math.min(100, (item.positionSecs / item.durationSecs) * 100));
   const left = $derived(Math.max(0, item.durationSecs - item.positionSecs));
-  // "tt123:2:5" → "T2 E5" (localised) for series episodes.
-  const episode = $derived.by(() => {
-    const v = episodeOf(item.videoId);
-    return v ? t("episode.short", { s: v.season ?? 0, e: v.episode ?? 0 }) : null;
-  });
+  const episode = $derived(episodeLabel(item.videoId));
   // Queued by the player after the previous episode ended: nothing watched yet.
   const upNext = $derived(item.positionSecs <= 0);
-  // The wide background first; the poster when the title has none (or it never loads).
-  const wide = $derived(artCandidates(item.background));
-  const sources = $derived([...wide, ...artCandidates(item.poster, item.metaId)]);
+  // A queued episode may only be announced: the card says when it comes and opens the title's
+  // page instead of searching for it (R-LIB-5).
+  let queued = $state.raw<Video | null>(null);
+  const comes = $derived(queued && upcoming(queued, now()) ? (queued.released ?? null) : null);
+  $effect(() => {
+    const { metaType, metaId, videoId } = item;
+    queued = null;
+    if (!upNext || videoId === metaId) return;
+    let stale = false;
+    api
+      .meta(metaType, metaId)
+      .then((m) => {
+        if (!stale) queued = m.videos.find((x) => x.id === videoId) ?? null;
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  });
+  // The wide background first; the poster when the title has none (or it never loads). No picture
+  // is asked for before the card's size is known, which is before it is first drawn.
+  let card: HTMLElement;
+  let width = $state<number | null>(null);
+  $effect(() => {
+    width = card.clientWidth;
+  });
+  const wide = $derived(artCandidates(cardBackground(item.background, width ?? 0)));
+  const sources = $derived(width === null ? [] : [...wide, ...artCandidates(item.poster, item.metaId)]);
   let attempt = $state(0);
+  // Between one address and the next, the browser would draw its broken picture.
+  let broken = $state(false);
   const art = $derived(sources[attempt]);
   const isPoster = $derived(attempt >= wide.length);
   function retry() {
+    broken = true;
     if (attempt + 1 < sources.length) setTimeout(() => attempt++, ART_RETRY_MS);
     else failed = true;
   }
+  onBack(() => {
+    if (failed) [attempt, failed] = [0, false];
+  });
   const href = $derived(
     `/detail/${encodeURIComponent(item.metaType)}/${encodeURIComponent(item.metaId)}?video=${encodeURIComponent(item.videoId)}`,
   );
@@ -37,40 +69,63 @@
 
 <div class="wrap" use:onVisible={() => request(titled)}>
 <a
+  bind:this={card}
   class="card"
   {href}
   title={name}
   onclick={(e) => {
     // Netflix-style: one click resumes; without a saved source it opens the title page.
-    if (resume(item)) e.preventDefault();
+    if (!comes && resume(item)) e.preventDefault();
   }}
 >
   <div class="art">
     {#if art && !failed}
-      <img src={art} alt="" loading="lazy" decoding="async" class:poster={isPoster} onerror={retry} />
+      <img src={art} alt="" loading="lazy" decoding="async" class:poster={isPoster} class:broken onload={() => (broken = false)} onerror={retry} />
     {/if}
     <div class="shade"></div>
+    {#if hasNewEpisode(item.metaId)}<span class="new-ep">{t("badge.newEpisode")}</span>{/if}
     <div class="play"><Icon name="tplay" size={22} fill /></div>
     <div class="meta">
       <span class="title">{name}</span>
-      <span class="sub">{#if episode}<b>{episode}</b>{/if}{upNext ? t("resume.upNext") : t("resume.left", { time: formatTime(left) })}</span>
+      <span class="sub">{#if episode}<b>{episode}</b>{/if}{comes ? t("player.comingOn", { date: formatDate(comes, { day: "numeric", month: "short", year: "numeric" }) }) : upNext ? t("resume.upNext") : t("resume.left", { time: leftText(left) })}</span>
     </div>
     {#if !upNext}<div class="bar"><div style:transform={`scaleX(${pct / 100})`}></div></div>{/if}
   </div>
 </a>
+<!-- The card plays at once: with a mouse, this is the way to the title's page. -->
+<a class="corner about" {href} aria-label={t("resume.aboutNamed", { name })} title={t("resume.about")}><Icon name="info" size={16} /></a>
 {#if onremove}
-  <button class="remove" onclick={onremove} aria-label={t("resume.remove", { name })} title={t("resume.removeShort")}>
+  <button class="corner remove" onclick={onremove} aria-label={t("resume.remove", { name })} title={t("resume.removeShort")}>
     <Icon name="close" size={14} />
   </button>
 {/if}
 </div>
 
 <style>
+  .broken {
+    visibility: hidden;
+  }
+  /* A new episode is out since it was last watched (R-DESC-2): part of the link's name. */
+  .new-ep {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 2;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--snow);
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
   .wrap {
     position: relative;
     flex: 0 0 auto;
   }
-  .remove {
+  .corner {
     position: absolute;
     top: 8px;
     right: 8px;
@@ -87,8 +142,14 @@
       opacity var(--t-fast),
       background var(--t-fast);
   }
-  .wrap:hover .remove,
-  .remove:focus-visible {
+  .about {
+    right: 44px;
+  }
+  .about:last-child {
+    right: 8px;
+  }
+  .wrap:hover .corner,
+  .corner:focus-visible {
     opacity: 1;
   }
   /* No hover on touch screens: shown, so it isn't removed by an unseen tap near the corner. */
@@ -96,8 +157,11 @@
     .remove {
       opacity: 0.85;
     }
+    .about {
+      display: none;
+    }
   }
-  .remove:hover {
+  .corner:hover {
     background: var(--snow);
     color: var(--ink);
   }
@@ -106,6 +170,10 @@
     flex: 0 0 auto;
     display: block;
     outline: none;
+  }
+  /* Wide enough for most names, and for a part of the next one to show. */
+  :global(html.mobile) .card {
+    width: calc(var(--poster-w) * 2.05);
   }
   .art {
     position: relative;
@@ -217,8 +285,22 @@
   }
   :global(html.mobile) .meta {
     left: 10px;
-    right: 10px;
+    right: 54px;
     bottom: 15px;
+  }
+  /* The small card has no room in the middle: the sign sits beside the name, never over it. */
+  :global(html.mobile) .play {
+    top: auto;
+    left: auto;
+    right: 10px;
+    bottom: 16px;
+    width: 34px;
+    height: 34px;
+    margin: 0;
+  }
+  :global(html.mobile) .play :global(svg) {
+    width: 17px;
+    height: 17px;
   }
   :global(html.mobile) .bar {
     left: 10px;
@@ -239,5 +321,14 @@
     height: 100%;
     background: var(--snow);
     transform-origin: left;
+  }
+  @media (forced-colors: active) {
+    .bar {
+      height: 5px;
+      border: 1px solid CanvasText;
+    }
+    .bar div {
+      background: Highlight;
+    }
   }
 </style>

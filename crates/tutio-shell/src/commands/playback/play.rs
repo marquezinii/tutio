@@ -1,17 +1,26 @@
 //! Starting and stopping a title (torrent or web link) and the player controls the page uses.
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+use tutio_core::autopick::episode_in_pack;
+use tutio_core::subtitle_files::ASK_AGAIN_AFTER;
+use tutio_core::subtitles::MAX_ADDON_SUBTITLES;
 use tutio_core::types::{Stream, StreamSource};
 use tutio_stream::{FileHint, TorrentSource};
 
-use super::guards::{allowed_command, allowed_property, web_url};
-use super::prefs::apply_player_prefs;
+use super::guards::{allowed_command, allowed_property, sound_mode, web_url};
+use super::prefs::{apply_player_prefs, set_sound};
 use super::subfiles::{SubFile, fresh_dir, headers_for_sub, put_on};
-use super::subtitles::{addon_subtitles, wait_until_loaded};
+use super::subtitles::{addon_subtitles, stream_subtitles, wait_until_loaded};
 use crate::commands::sync::spawn_sync;
 use crate::commands::{CmdResult, err};
-use crate::state::Shared;
+use crate::player::SharedPlayer;
+use crate::state::{AppState, Shared};
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayRequest {
@@ -32,16 +41,93 @@ pub struct PlaybackInfo {
     file_name: Option<String>,
 }
 
-async fn release_torrent(state: &Shared<'_>) {
-    let previous = state.active_torrent.lock().unwrap().take();
-    if let (Some(hash), Some(engine)) = (previous, state.running_engine())
+/// Opens a torrent on the engine (started on the first one) and answers what `play` needs of
+/// it: the address it plays from, its hash and the file's name. Each open is matched by one
+/// [`close_torrent`].
+async fn open_torrent(
+    state: &Shared<'_>,
+    source: &TorrentSource,
+    hint: &FileHint,
+) -> CmdResult<(String, Option<String>, Option<String>)> {
+    let opened = state
+        .engine()
+        .await
+        .map_err(engine_unavailable)?
+        .open(source, hint)
+        .await
+        .map_err(err)?;
+    Ok((opened.url, Some(opened.info_hash), Some(opened.file_name)))
+}
+
+/// Lets go of one open of the torrent `hash`, if there is one; the engine deletes a torrent
+/// nobody holds.
+async fn close_torrent(state: &AppState, hash: Option<String>) {
+    if let (Some(hash), Some(engine)) = (hash, state.running_engine())
         && let Err(e) = engine.close(&hash).await
     {
         tracing::warn!(error = %e, "closing torrent failed");
     }
 }
 
-/// The add-on's request headers for this stream (`behaviorHints.proxyHeaders.request`).
+/// [`open_torrent`], and once more without the torrent held so far when the new one doesn't fit
+/// on the disk beside it.
+async fn open_making_room(
+    state: &Shared<'_>,
+    player: &SharedPlayer,
+    generation: u64,
+    source: &TorrentSource,
+    hint: &FileHint,
+) -> CmdResult<(String, Option<String>, Option<String>)> {
+    match open_torrent(state, source, hint).await {
+        Err(e)
+            if e == "no_space"
+                && make_room(state, player, generation, source.info_hash().as_deref()).await =>
+        {
+            open_torrent(state, source, hint).await
+        }
+        opened => opened,
+    }
+}
+
+/// Lets go of the torrent still held when it is another one than `wanted`: the episode just
+/// watched, as the next one opens before it is closed. Answers whether there was one. A season
+/// pack is the same torrent and makes its own room (`StreamEngine::open`).
+async fn make_room(
+    state: &AppState,
+    player: &SharedPlayer,
+    generation: u64,
+    wanted: Option<&str>,
+) -> bool {
+    let held = {
+        let _turn = state.play_lock.lock().unwrap();
+        let held = {
+            // Checked and taken under one lock, as `play` swaps it: an attempt the player has
+            // moved on from never takes a newer title's torrent.
+            let mut active = state.active_torrent.lock().unwrap();
+            let other = wanted.is_some() && active.as_deref() != wanted;
+            if !other || state.play_gen.load(Ordering::SeqCst) != generation {
+                return false;
+            }
+            active.take()
+        };
+        if held.is_none() {
+            return false;
+        }
+        // The player lets go of the file first: Windows frees it only once nothing reads it.
+        let _ = player.command(&["stop"]);
+        held
+    };
+    close_torrent(state, held).await;
+    true
+}
+
+async fn release_torrent(state: &Shared<'_>) {
+    let previous = state.active_torrent.lock().unwrap().take();
+    close_torrent(state, previous).await;
+}
+
+/// The add-on's request headers for this stream (`behaviorHints.proxyHeaders.request`), without
+/// those that are no header ([`header`]).
 fn request_headers(stream: &Stream) -> Vec<(String, String)> {
     stream
         .behavior_hints
@@ -52,17 +138,35 @@ fn request_headers(stream: &Stream) -> Vec<(String, String)> {
         .map(|headers| {
             headers
                 .iter()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .filter_map(|(k, v)| header(k, v.as_str()?))
                 .collect()
         })
         .unwrap_or_default()
 }
 
-/// mpv expects `Key: Value` pairs, comma separated.
+/// One header as HTTP allows it, or none. mpv sends them as they are written: a line break in one
+/// would end the request and start whatever the add-on wrote after it, to any address on the home
+/// network.
+fn header(name: &str, value: &str) -> Option<(String, String)> {
+    let value = value.trim();
+    let named = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c));
+    let one_line = !value.chars().any(|c| c.is_control() && c != '\t');
+    (named && one_line).then(|| (name.to_owned(), value.to_owned()))
+}
+
+/// mpv expects `Key: Value` pairs, comma separated. A backslash at the end of a value would
+/// escape the comma after it and join the next header to this one; the list has no way to
+/// write it, so it goes.
 fn header_fields(headers: &[(String, String)]) -> String {
     headers
         .iter()
-        .map(|(k, v)| format!("{k}: {}", v.replace(',', "\\,")))
+        .map(|(k, v)| {
+            let value = v.trim_end_matches('\\').replace(',', "\\,");
+            format!("{k}: {value}")
+        })
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -85,7 +189,6 @@ pub async fn play(
     state: Shared<'_>,
     request: PlayRequest,
 ) -> CmdResult<PlaybackInfo> {
-    use std::sync::atomic::Ordering;
     // First: without a player (libmpv missing or quarantined) no link can play, and a torrent
     // would be opened for nothing.
     let player = state.player(&app).map_err(player_unavailable)?;
@@ -96,7 +199,7 @@ pub async fn play(
     // new one is ready, so the next episode of the same pack carries on with the same torrent.
     let hint = FileHint {
         name: stream.behavior_hints.filename.clone(),
-        episode: request.video_id.as_deref().and_then(season_episode),
+        episode: request.video_id.as_deref().and_then(episode_in_pack),
     };
 
     let (url, info_hash, file_name) = match stream.source() {
@@ -113,29 +216,17 @@ pub async fn play(
                 file_idx,
                 sources: stream.sources.clone(),
             };
-            let opened = state
-                .engine()
-                .await
-                .map_err(engine_unavailable)?
-                .open(&source, &hint)
-                .await
-                .map_err(err)?;
-            (opened.url, Some(opened.info_hash), Some(opened.file_name))
+            open_making_room(&state, &player, generation, &source, &hint).await?
         }
         StreamSource::Magnet(magnet) => {
             let source = TorrentSource::Magnet(magnet.to_owned());
-            let opened = state
-                .engine()
-                .await
-                .map_err(engine_unavailable)?
-                .open(&source, &hint)
-                .await
-                .map_err(err)?;
-            (opened.url, Some(opened.info_hash), Some(opened.file_name))
+            open_making_room(&state, &player, generation, &source, &hint).await?
         }
         StreamSource::YouTube(_) => return Err("youtube_unsupported".into()),
-        StreamSource::External(url) => return Err(format!("external link: {url}")),
-        StreamSource::Unsupported => return Err("no_playable_source".into()),
+        // A page to open in a browser, or nothing at all.
+        StreamSource::External(_) | StreamSource::Unsupported => {
+            return Err("no_playable_source".into());
+        }
     };
     // Checked and swapped under one lock, so a stop arriving meanwhile either cancels this
     // attempt or releases what it opened.
@@ -148,103 +239,123 @@ pub async fn play(
             (std::mem::replace(&mut *active, info_hash.clone()), false)
         }
     };
-    // Each open is matched by one close; the engine deletes a torrent nobody holds.
-    if let (Some(hash), Some(engine)) = (to_close, state.running_engine())
-        && let Err(e) = engine.close(&hash).await
-    {
-        tracing::warn!(error = %e, "closing torrent failed");
-    }
+    close_torrent(&state, to_close).await;
     if cancelled {
         return Err("cancelled".into());
     }
 
-    // The file's name (or what the add-on calls the link) tells a local dub apart.
-    let name = file_name
-        .clone()
-        .or_else(|| stream.behavior_hints.filename.clone())
-        .or_else(|| {
-            let parts: Vec<&str> = [stream.name.as_deref(), stream.title.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect();
-            (!parts.is_empty()).then(|| parts.join(" "))
-        });
-    apply_player_prefs(&state, &player, name.as_deref());
-    {
-        // Still the current attempt? Checked together with the load, under the lock a stop
-        // also takes, so a stop can't land in between and leave this video playing after it.
+    // Tells a local dub apart.
+    let name = file_name.clone().or_else(|| stream.label());
+    let load_result: Result<(), String> = {
+        // Still the current attempt? Checked together with prefs and load, under the lock a
+        // stop also takes, so neither a stale attempt overwrites a newer title's prefs nor a
+        // stop lands in between and leaves this video playing after it.
         // (A newer play swaps in its own torrent and releases this one.)
         let _turn = state.play_lock.lock().unwrap();
         if state.play_gen.load(Ordering::SeqCst) != generation {
-            return Err("cancelled".into());
+            Err("cancelled".into())
+        } else {
+            apply_player_prefs(&state, &player, name.as_deref());
+            // The add-on's headers (often a debrid key) go with this file only. Set under the
+            // lock: they are cleared under it too once the file is open (see below).
+            player
+                .set_property("http-header-fields", &header_fields(&video_headers))
+                .map_err(err)
+                .and_then(|()| {
+                    // Plays from the start, also when the last title was left paused.
+                    let loaded = player.load(&url, request.resume_at).map_err(err);
+                    if loaded.is_err() && !video_headers.is_empty() {
+                        let _ = player.set_property("http-header-fields", "");
+                    }
+                    loaded
+                })
         }
-        // The add-on's headers (often a debrid key) go with this file only. Set under the
-        // lock: they are cleared under it too once the file is open (see below).
-        player
-            .set_property("http-header-fields", &header_fields(&video_headers))
-            .map_err(err)?;
-        // mpv carries `pause` over from the previous file (and keep-open pauses at the end),
-        // so a new title would otherwise open frozen on its first frame.
-        let _ = player.set_property("pause", "no");
-        player.load(&url, request.resume_at).map_err(err)?;
+    };
+    if let Err(e) = load_result {
+        // Release any torrent this failed/cancelled attempt placed in `active_torrent`.
+        let to_release = {
+            let mut active = state.active_torrent.lock().unwrap();
+            if state.play_gen.load(Ordering::SeqCst) == generation && *active == info_hash {
+                active.take()
+            } else {
+                None
+            }
+        };
+        close_torrent(&state, to_release).await;
+        return Err(e);
     }
     // Subtitles go on once the new file is loaded: `loadfile` returns before that, and a
     // `sub-add` sent right away lands on the file being replaced and is lost with it.
-    let stream_subs: Vec<SubFile> = stream
-        .subtitles
-        .iter()
-        .filter(|s| web_url(&s.url))
-        .map(|s| SubFile {
-            url: s.url.clone(),
-            title: s.lang.clone(),
-            lang: s.lang.clone(),
-            select: false,
-            headers: headers_for_sub(&url, &s.url, &video_headers),
-        })
-        .collect();
-    let addon_query = request.kind.clone().zip(request.video_id.clone());
-    if !stream_subs.is_empty() || addon_query.is_some() {
+    let own_subs = stream.subtitles.clone();
+    let addon_query = request.kind.zip(request.video_id);
+    let has_headers = !video_headers.is_empty();
+    if has_headers || !own_subs.is_empty() || addon_query.is_some() {
         let handle = app.clone();
-        let name = name.clone();
         let loaded_url = url.clone();
+        // A pick in the subtitle menu from here on stands over whatever arrives.
+        let picks = state.sub_picks.load(Ordering::SeqCst);
         tauri::async_runtime::spawn(async move {
             let state = handle.state::<crate::state::AppState>();
-            if !wait_until_loaded(&state, &player, generation, &loaded_url).await {
+            let loaded = wait_until_loaded(&state, &player, generation, &loaded_url).await;
+            // The video is open with its headers and keeps them (or timed out trying):
+            // nothing else the player fetches from now on may carry them.
+            if has_headers {
+                let _turn = state.play_lock.lock().unwrap();
+                if state.play_gen.load(Ordering::SeqCst) == generation {
+                    let _ = player.set_property("http-header-fields", "");
+                }
+            }
+            if !loaded || (own_subs.is_empty() && addon_query.is_none()) {
                 return;
             }
-            // The video is open with its headers and keeps them; nothing else the player
-            // fetches from now on may carry them.
-            {
-                let _turn = state.play_lock.lock().unwrap();
-                if state.play_gen.load(Ordering::SeqCst) != generation {
-                    return;
-                }
-                let _ = player.set_property("http-header-fields", "");
-            }
-            let Some(dir) = fresh_dir(&handle, generation) else {
+            let dir_handle = handle.clone();
+            let Some(dir) =
+                tauri::async_runtime::spawn_blocking(move || fresh_dir(&dir_handle, generation))
+                    .await
+                    .ok()
+                    .flatten()
+            else {
                 return;
             };
-            let mut pending = stream_subs;
-            // On Android each batch of subtitles rebuilds the video source (the buffer is
-            // dropped, a stall): the stream's own then wait for the add-ons' and go on with
-            // them. mpv takes them as they come, so they show in the menu right away.
-            if !cfg!(target_os = "android") {
-                put_on(
-                    &state,
-                    &player,
-                    generation,
-                    &dir,
-                    "s",
-                    std::mem::take(&mut pending),
-                )
-                .await;
+            let name = name.as_deref();
+            // The stream's own right away: they are there for this very file, and in the menu
+            // while the add-ons answer.
+            let own = stream_subtitles(&state, &player, own_subs, name)
+                .await
+                .into_iter()
+                .map(|s| {
+                    let headers = headers_for_sub(&loaded_url, &s.subtitle.url, &video_headers);
+                    SubFile::new(s, headers)
+                })
+                .collect();
+            let mut one_is_on = put_on(&state, &player, generation, &dir, "s", own, picks).await;
+            let Some((kind, video_id)) = &addon_query else {
+                return;
+            };
+            let mut addons = state.enabled_addons().await;
+            let mut room = MAX_ADDON_SUBTITLES;
+            // Those that gave no answer are asked once more, a while later.
+            for (prefix, wait) in [("a", Duration::ZERO), ("b", ASK_AGAIN_AFTER)] {
+                tokio::time::sleep(wait).await;
+                if addons.is_empty() || state.play_gen.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let query = (kind.as_str(), video_id.as_str());
+                let (mut others, silent) =
+                    addon_subtitles(&state, &player, generation, &addons, query, name).await;
+                others.truncate(room);
+                room -= others.len();
+                let others = others
+                    .into_iter()
+                    .map(|mut s| {
+                        s.select &= !one_is_on;
+                        // Other add-ons' servers never get the video's headers.
+                        SubFile::new(s, Vec::new())
+                    })
+                    .collect();
+                one_is_on |= put_on(&state, &player, generation, &dir, prefix, others, picks).await;
+                addons = silent;
             }
-            if let Some((kind, video_id)) = addon_query {
-                pending.extend(
-                    addon_subtitles(&handle, &player, generation, kind, video_id, name).await,
-                );
-            }
-            put_on(&state, &player, generation, &dir, "a", pending).await;
         });
     }
     Ok(PlaybackInfo {
@@ -270,6 +381,11 @@ pub fn player_command(app: AppHandle, state: Shared<'_>, args: Vec<String>) -> C
 
 #[tauri::command]
 pub fn player_set(app: AppHandle, state: Shared<'_>, name: String, value: String) -> CmdResult<()> {
+    // The page names a sound mode; the filters behind it are never its to choose.
+    if name == "sound-mode" {
+        let mode = sound_mode(&value).ok_or("player_command_refused")?;
+        return set_sound(&state.player_now(&app).map_err(err)?, mode).map_err(err);
+    }
     if !allowed_property(&name) {
         return Err("player_command_refused".into());
     }
@@ -285,9 +401,7 @@ pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
     // The torrent is let go even if the player refuses to stop.
     let stopped = {
         let _turn = state.play_lock.lock().unwrap();
-        state
-            .play_gen
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        state.play_gen.fetch_add(1, Ordering::SeqCst);
         let player = state.player.lock().unwrap().clone();
         player.map(|p| p.command(&["stop"]))
     };
@@ -303,23 +417,129 @@ pub async fn player_stop(app: AppHandle, state: Shared<'_>) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn torrent_stats(state: Shared<'_>) -> Option<serde_json::Value> {
-    let hash = state.active_torrent.lock().unwrap().clone()?;
-    state.running_engine()?.stats(&hash)
+pub fn torrent_stats(state: Shared<'_>) -> Option<tutio_stream::LiveStats> {
+    let (engine, hash) = playing_torrent(&state)?;
+    engine.stats(&hash)
 }
 
-/// Season and episode from a Stremio video id (`tt0944947:1:2`).
-fn season_episode(video_id: &str) -> Option<(u32, u32)> {
-    let mut parts = video_id.rsplitn(3, ':');
-    let episode = parts.next()?.parse().ok()?;
-    let season = parts.next()?.parse().ok()?;
-    parts.next()?;
-    Some((season, episode))
+fn playing_torrent(state: &AppState) -> Option<(Arc<tutio_stream::StreamEngine>, String)> {
+    let hash = state.active_torrent.lock().unwrap().clone()?;
+    Some((state.running_engine()?, hash))
+}
+
+/// How long the player screen may be out of sight before its torrent stops: a glance at a
+/// message costs it nothing, a film left paused in a pocket doesn't use up the data plan.
+const REST_AFTER: Duration = Duration::from_secs(30);
+
+/// The player screen went out of sight with the film paused (Android): its torrent stops, both
+/// ways, unless the person is back within [`REST_AFTER`]. Answers once that time is over.
+#[tauri::command]
+pub async fn torrent_rest(state: Shared<'_>) -> CmdResult<()> {
+    let Some(_turn) = still_gone_after(&state, REST_AFTER).await else {
+        return Ok(());
+    };
+    match playing_torrent(&state) {
+        Some((engine, hash)) => engine.rest(&hash).await.map_err(err),
+        None => Ok(()),
+    }
+}
+
+/// The player screen is back, or this device's network is: the torrent goes on, looking for
+/// peers anew when it has none.
+#[tauri::command]
+pub async fn torrent_resume(state: Shared<'_>) -> CmdResult<()> {
+    let mut turn = state.torrent_turn.lock().await;
+    *turn += 1;
+    match playing_torrent(&state) {
+        Some((engine, hash)) => engine.resume(&hash).await.map_err(err),
+        None => Ok(()),
+    }
+}
+
+/// Waits this long; then the turn, when nobody came back, left again or played anything else
+/// meanwhile.
+async fn still_gone_after(
+    state: &AppState,
+    wait: std::time::Duration,
+) -> Option<tokio::sync::MutexGuard<'_, u64>> {
+    let playing = state.play_gen.load(Ordering::SeqCst);
+    let mine = {
+        let mut turn = state.torrent_turn.lock().await;
+        *turn += 1;
+        *turn
+    };
+    tokio::time::sleep(wait).await;
+    let turn = state.torrent_turn.lock().await;
+    (*turn == mine && state.play_gen.load(Ordering::SeqCst) == playing).then_some(turn)
 }
 
 #[cfg(test)]
-mod torrent_tests {
-    use super::{header_fields, season_episode};
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    use tutio_core::Store;
+
+    use super::{header_fields, make_room, request_headers, still_gone_after};
+    use crate::player::{FakePlayer, SharedPlayer};
+    use crate::state::AppState;
+
+    #[test]
+    fn a_torrent_that_does_not_fit_gets_the_finished_ones_room() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let fake = Arc::new(FakePlayer::default());
+        let player: SharedPlayer = fake.clone();
+        let (old, new) = ("aa".repeat(20), "bb".repeat(20));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let try_room = |held: Option<&str>, generation: u64, wanted: Option<&str>| {
+            *state.active_torrent.lock().unwrap() = held.map(str::to_owned);
+            let made = runtime.block_on(make_room(&state, &player, generation, wanted));
+            let left = state.active_torrent.lock().unwrap().clone();
+            (made, left, std::mem::take(&mut *fake.0.lock().unwrap()))
+        };
+        state.play_gen.store(5, Ordering::SeqCst);
+
+        // The player lets go of the file, and the torrent goes: the open is tried again.
+        let stopped = vec![vec!["stop".to_owned()]];
+        assert_eq!(try_room(Some(&old), 5, Some(&new)), (true, None, stopped));
+        // The same torrent (a season pack) makes its own room.
+        let kept = |held: &str| (false, Some(held.to_owned()), Vec::new());
+        assert_eq!(try_room(Some(&old), 5, Some(&old)), kept(&old));
+        // An attempt the player moved on from never takes the newer title's torrent.
+        assert_eq!(try_room(Some(&old), 4, Some(&new)), kept(&old));
+        // Nothing held, or no telling whether it is another one: there is nothing to let go.
+        assert_eq!(try_room(None, 5, Some(&new)), (false, None, Vec::new()));
+        assert_eq!(try_room(Some(&old), 5, None), kept(&old));
+    }
+
+    /// The torrent stops only for whoever is still away when the time is over.
+    #[tokio::test]
+    async fn coming_back_or_playing_something_calls_the_rest_off() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let wait = Duration::from_millis(50);
+        assert!(still_gone_after(&state, wait).await.is_some());
+
+        let back = async { *state.torrent_turn.lock().await += 1 };
+        assert!(
+            tokio::join!(still_gone_after(&state, wait), back)
+                .0
+                .is_none()
+        );
+
+        let played = async { state.play_gen.fetch_add(1, Ordering::SeqCst) };
+        assert!(
+            tokio::join!(still_gone_after(&state, wait), played)
+                .0
+                .is_none()
+        );
+
+        // Left, back and left again: one rest, not two.
+        let left = || async { still_gone_after(&state, wait).await.is_some() };
+        assert_eq!(tokio::join!(left(), left()), (false, true));
+    }
 
     #[test]
     fn header_list_for_mpv_escapes_commas() {
@@ -332,13 +552,42 @@ mod torrent_tests {
             r"Authorization: Bearer k,Referer: https://a.b/?x=1\,2"
         );
         assert_eq!(header_fields(&[]), "");
+        let h = vec![
+            ("X-A".to_owned(), r"C:\a\".to_owned()),
+            ("X-B".to_owned(), "b".to_owned()),
+        ];
+        assert_eq!(header_fields(&h), r"X-A: C:\a,X-B: b");
     }
 
+    /// mpv puts these on the wire as they are: a line break would end the request and start
+    /// another, to any address on the home network a source may name.
     #[test]
-    fn reads_season_and_episode_from_the_video_id() {
-        assert_eq!(season_episode("tt0944947:1:2"), Some((1, 2)));
-        assert_eq!(season_episode("kitsu:1376:12"), Some((1376, 12)));
-        assert_eq!(season_episode("tt0111161"), None);
-        assert_eq!(season_episode("kitsu:12"), None);
+    fn headers_that_could_carry_another_request_are_dropped() {
+        let kept = |name: &str, value: &str| {
+            let stream = serde_json::from_value(serde_json::json!({
+                "url": "https://a.example/f.mkv",
+                "behaviorHints": {"proxyHeaders": {"request": {name: value}}}
+            }))
+            .unwrap();
+            request_headers(&stream).pop().map(|(_, v)| v)
+        };
+        let same = |name, value: &str| assert_eq!(kept(name, value).as_deref(), Some(value));
+        same("Referer", "https://a.example/?x=1,2");
+        same("Authorization", "Bearer k:\t\"é\"");
+        same("X-Empty", "");
+        // A line break after a value is only sloppy.
+        assert_eq!(
+            kept("Referer", " https://a \r\n").as_deref(),
+            Some("https://a")
+        );
+        assert_eq!(
+            kept("X", "a\r\n\r\nPOST /set HTTP/1.1\r\nHost: 192.168.1.1"),
+            None
+        );
+        assert_eq!(kept("X", "a\nY: b"), None);
+        assert_eq!(kept("X", "a\0b"), None);
+        for name in ["", "X: a\r\nY", "X Y", "X,Y", "X:", "Ç"] {
+            assert_eq!(kept(name, "a"), None, "{name:?}");
+        }
     }
 }

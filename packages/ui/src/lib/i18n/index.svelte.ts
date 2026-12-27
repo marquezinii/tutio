@@ -62,7 +62,7 @@ export function t(key: MessageKey, vars?: Record<string, string | number>): stri
 }
 
 /** Base keys that have `.one` and `.other` forms. */
-export type PluralKey = { [K in MessageKey]: K extends `${infer B}.one` ? B : never }[MessageKey];
+type PluralKey = { [K in MessageKey]: K extends `${infer B}.one` ? B : never }[MessageKey];
 
 /**
  * A text with a count, in the form the current language uses for it (`key.one`, `key.other`;
@@ -103,11 +103,18 @@ export function timeAgo(seconds: number, now = Date.now() / 1000): string {
   return rtf.format(-Math.floor(hours / 24), "day");
 }
 
+/** A date with no time of its own (`2026-12-20`, or midnight UTC): its day is the same everywhere. */
+export function isDayOnly(iso: string): boolean {
+  return /T00:00(:00(\.0+)?)?(Z|[+-]00:?00)$/.test(iso) || /^\d{4}-\d{2}-\d{2}$/.test(iso);
+}
+
 /**
  * `Intl` date in the current language. Add-ons send release days as midnight UTC, which
  * west of Greenwich is still the evening before: those are shown as the day they name.
+ * Empty for what isn't a date (add-ons also send "TBA").
  */
 export function formatDate(iso: string, opts: Intl.DateTimeFormatOptions) {
-  const dayOnly = /T00:00(:00(\.0+)?)?(Z|[+-]00:?00)$/.test(iso) || /^\d{4}-\d{2}-\d{2}$/.test(iso);
-  return new Date(iso).toLocaleDateString(state.locale, dayOnly ? { ...opts, timeZone: "UTC" } : opts);
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString(state.locale, isDayOnly(iso) ? { ...opts, timeZone: "UTC" } : opts);
 }

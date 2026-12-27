@@ -9,7 +9,7 @@ Regras:
 - O convite e o acompanhamento são feitos pelo Felipe, por mensagem direta. Nada de post público
   nesta rodada.
 - Nunca cite um add-on pelo nome, nem sugira onde conseguir um. A pessoa usa os que já tem.
-- As respostas chegam por e-mail em `contact@tutio.online` (ou pelo botão "Relatar por e-mail" no
+- As respostas chegam por e-mail em `contact@tutio.online` (ou pelo botão "Relatar um problema por e-mail" no
   app). Anote só o que a pessoa disser; nada de pedir print de add-on ou de conta.
 
 Data de início da rodada: _____ · Data das perguntas (início + 14 dias): _____
@@ -20,7 +20,7 @@ Data de início da rodada: _____ · Data das perguntas (início + 14 dias): ____
 > mesmos add-ons do Stremio. A ideia: você configura uma vez e a família só aperta Assistir; ele
 > escolhe a fonte sozinho e troca quando uma falha.
 >
-> Ainda é uma versão de teste (alfa). Topa usar por duas semanas no lugar do que você usa hoje e
+> Ainda é uma versão beta. Topa usar por duas semanas no lugar do que você usa hoje e
 > me contar o que achou? Leva 10 minutos para instalar.
 >
 > Baixe em **tutio.online**. Dois avisos que vão aparecer e são normais:
@@ -29,13 +29,13 @@ Data de início da rodada: _____ · Data das perguntas (início + 14 dias): ____
 > - **Android:** o celular pede para permitir instalar apps do navegador. Permita: o app não está
 >   na Play Store.
 >
-> Se algo der errado, no app vá em Configurações › Sobre › **Relatar por e-mail**.
+> Se algo der errado, no app vá em Ajustes › Sobre › **Relatar um problema por e-mail**.
 
 ## 2. Tarefas (mandar junto com o convite)
 
 1. Instale o Tutio no computador ou no celular.
-2. Crie uma conta e traga seus dados do Stremio ou do Nuvio (primeira tela: "Já usa o Nuvio ou o
-   Stremio? Trazer meus dados"), ou adicione um add-on que você já usa.
+2. Crie uma conta e traga seus dados do Stremio ou do Nuvio (primeira tela: "Traga seus
+   addons"), ou adicione um add-on que você já usa.
 3. Crie um perfil para outra pessoa da casa.
 4. Assista algo do começo e pare no meio.
 5. Continue de onde parou em outro aparelho (se tiver) ou depois de fechar o app.

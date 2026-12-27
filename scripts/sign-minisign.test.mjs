@@ -100,17 +100,14 @@ test("the_command_writes_a_signature_for_the_version", () => {
 });
 
 test("the_command_writes_nothing_for_an_untrusted_key_or_a_wrong_password", () => {
-  // The app trusts another key (Tutio's pin): this key's signature must not be written.
-  const root = tree(TEST_PUB);
+  // Without the test's pin the app trusts another key (Tutio's own): this key's signature must
+  // not be written.
   const untrusted = tree(TEST_PUB);
-  const r2 = spawnSync(process.execPath, [join(untrusted, "scripts/sign-minisign.mjs"), "setup.exe", VERSION], {
-    cwd: untrusted,
-    encoding: "utf8",
-    env: { ...process.env, TUTIO_MINISIGN_PUBKEY: undefined, TAURI_SIGNING_PRIVATE_KEY: TEST_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: TEST_PASSWORD },
-  });
-  assert.notEqual(r2.status, 0);
-  assert.match(r2.stderr, /updater key changed/);
+  const unpinned = sign(untrusted, ["setup.exe", VERSION], { TUTIO_MINISIGN_PUBKEY: undefined, TAURI_SIGNING_PRIVATE_KEY: TEST_KEY });
+  assert.notEqual(unpinned.status, 0);
+  assert.match(unpinned.stderr, /updater key changed/);
   assert.ok(!existsSync(join(untrusted, "setup.exe.sig")));
+  const root = tree(TEST_PUB);
   const wrong = sign(root, ["setup.exe", VERSION], { TAURI_SIGNING_PRIVATE_KEY: TEST_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "x" });
   assert.match(wrong.stderr, /wrong password/);
   const none = sign(root, ["setup.exe", VERSION], { TAURI_SIGNING_PRIVATE_KEY: "" });

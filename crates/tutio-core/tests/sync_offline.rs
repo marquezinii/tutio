@@ -23,6 +23,8 @@ struct Backend {
     /// The whole server is over its storage ceiling: batches with live rows are refused.
     server_full: bool,
     clock: u64,
+    /// The time it says it answers at (`Date`), in seconds after 10:00.
+    now: u64,
 }
 
 impl Backend {
@@ -92,7 +94,31 @@ impl Respond for Fake {
             .collect();
         page.sort_by(|a, b| a["synced_at"].as_str().cmp(&b["synced_at"].as_str()));
         let page: Vec<&Value> = page.into_iter().skip(offset).take(limit).collect();
-        ResponseTemplate::new(200).set_body_json(page)
+        let date = format!(
+            "Thu, 17 Dec 2026 10:{:02}:{:02} GMT",
+            db.now / 60,
+            db.now % 60
+        );
+        ResponseTemplate::new(200)
+            .insert_header("date", date)
+            .set_body_json(page)
+    }
+}
+
+fn cloud_at(server: &MockServer) -> Cloud {
+    Cloud {
+        url: server.uri(),
+        anon_key: "anon".into(),
+    }
+}
+
+fn session() -> Session {
+    Session {
+        access_token: "token".into(),
+        refresh_token: "refresh".into(),
+        expires_at: i64::MAX / 2,
+        user_id: USER.into(),
+        email: "me@example.com".into(),
     }
 }
 
@@ -103,18 +129,8 @@ async fn backend() -> (MockServer, Arc<Mutex<Backend>>, Cloud, Session) {
         .respond_with(Fake(db.clone()))
         .mount(&server)
         .await;
-    let cloud = Cloud {
-        url: server.uri(),
-        anon_key: "anon".into(),
-    };
-    let session = Session {
-        access_token: "token".into(),
-        refresh_token: "refresh".into(),
-        expires_at: i64::MAX / 2,
-        user_id: USER.into(),
-        email: "me@example.com".into(),
-    };
-    (server, db, cloud, session)
+    let cloud = cloud_at(&server);
+    (server, db, cloud, session())
 }
 
 fn profile_row(uid: &str) -> Value {
@@ -127,6 +143,8 @@ fn library_row(profile: &str, i: usize) -> Value {
            "name": "Film", "poster": null, "added_at": 1, "updated_at": 1, "deleted": false})
 }
 
+/// A pull reads page after page until an empty one (2,300 rows: three pages of rows, then the
+/// empty fourth) and leaves the cursor at the last row.
 #[tokio::test]
 async fn pull_pages_until_a_short_page() {
     let (_server, db, cloud, session) = backend().await;
@@ -355,13 +373,9 @@ async fn a_push_refused_for_another_reason_is_reported_by_status() {
         .respond_with(ResponseTemplate::new(503).set_body_string("busy"))
         .mount(&server)
         .await;
-    let cloud = Cloud {
-        url: server.uri(),
-        anon_key: "anon".into(),
-    };
-    let (_s, _db, _c, session) = backend().await;
     let store = Mutex::new(Store::open_in_memory().unwrap());
-    let out = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+    let http = reqwest::Client::new();
+    let out = sync_once(&http, &cloud_at(&server), &session(), &store)
         .await
         .unwrap();
     let err = out.push_error.expect("the push failed");
@@ -384,13 +398,9 @@ async fn a_refused_pull_changes_nothing() {
         .expect(0)
         .mount(&server)
         .await;
-    let cloud = Cloud {
-        url: server.uri(),
-        anon_key: "anon".into(),
-    };
-    let (_s, _db, _c, session) = backend().await;
     let store = Mutex::new(Store::open_in_memory().unwrap());
-    let err = sync_once(&reqwest::Client::new(), &cloud, &session, &store)
+    let http = reqwest::Client::new();
+    let err = sync_once(&http, &cloud_at(&server), &session(), &store)
         .await
         .unwrap_err();
     assert!(err.is_auth_failure(), "{err}");
@@ -448,10 +458,89 @@ async fn pulls_reread_two_minutes_before_the_cursor() {
         .unwrap();
     let q: Vec<(String, String)> = first_library_pull.url.query_pairs().into_owned().collect();
     let get = |k: &str| q.iter().find(|(n, _)| n == k).unwrap().1.clone();
-    assert_eq!(get("synced_at"), "gt.2026-12-17T10:03:00+00:00");
+    assert_eq!(get("synced_at"), "gt.2026-12-17T10:03:00.500000+00:00");
     assert_eq!(get("order"), "synced_at.asc,profile_uid,meta_id");
     assert_eq!(get("limit"), "1000");
     assert_eq!(get("offset"), "0");
+}
+
+/// What came in one burst (an import, a first sign-in) is read again only while a row dated
+/// before it may still show up: then a sync with nothing new is one request, and none of it.
+#[tokio::test]
+async fn an_old_burst_is_not_read_again() {
+    let (server, db, cloud, session) = backend().await;
+    {
+        let mut db = db.lock().unwrap();
+        db.add("profiles", profile_row("p-ana"));
+        for i in 0..3 {
+            db.add("library", library_row("p-ana", i));
+        }
+        db.now = 60;
+    }
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    let asked = async |now: u64| -> Vec<String> {
+        db.lock().unwrap().now = now;
+        let before = server.received_requests().await.unwrap().len();
+        sync_once(&http, &cloud, &session, &store).await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        requests[before..]
+            .iter()
+            .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/rest/v1/library")
+            .map(|r| {
+                let bound = r.url.query_pairs().find(|(k, _)| k == "synced_at");
+                bound.unwrap().1.into_owned()
+            })
+            .collect()
+    };
+    let films = || {
+        let st = store.lock().unwrap();
+        let ana = st.profiles().unwrap()[0].id;
+        st.library(ana).unwrap().len()
+    };
+    // The rows are from 10:00:02 to 10:00:04.
+    assert_eq!(asked(60).await.len(), 2);
+    let again = asked(100).await;
+    assert_eq!(again[0], "gt.2026-12-17T09:58:04.000004+00:00", "too early");
+    // This one still reads them, and settles.
+    assert_eq!(asked(600).await.len(), 2);
+    let after_them = "gt.2026-12-17T10:00:04.000004+00:00";
+    assert_eq!(asked(700).await, [after_them]);
+    assert_eq!(asked(800).await, [after_them]);
+
+    // Something newer comes as ever, and has its own two minutes.
+    {
+        let mut db = db.lock().unwrap();
+        db.clock = 850;
+        db.add("library", library_row("p-ana", 7));
+    }
+    assert_eq!(asked(900).await[0], after_them);
+    assert_eq!(films(), 4);
+    assert_eq!(asked(910).await[0], "gt.2026-12-17T10:12:11.000851+00:00");
+}
+
+/// A server whose clock is wrong: settling early loses the two minutes, never a newer row.
+#[tokio::test]
+async fn a_server_with_a_wrong_clock_loses_nothing_newer() {
+    let (_server, db, cloud, session) = backend().await;
+    {
+        let mut db = db.lock().unwrap();
+        db.add("profiles", profile_row("p-ana"));
+        db.add("library", library_row("p-ana", 1));
+        db.now = 3000;
+    }
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    for i in 2..5 {
+        sync_once(&http, &cloud, &session, &store).await.unwrap();
+        // A second after the last one, far behind the `Date`.
+        let mut db = db.lock().unwrap();
+        db.add("library", library_row("p-ana", i));
+    }
+    sync_once(&http, &cloud, &session, &store).await.unwrap();
+    let st = store.lock().unwrap();
+    let ana = st.profiles().unwrap()[0].id;
+    assert_eq!(st.library(ana).unwrap().len(), 4);
 }
 
 /// A table over its cap: its new rows are refused until it shrinks, so the person deletes
@@ -522,4 +611,70 @@ async fn a_full_server_is_told_apart_from_a_full_account() {
         .unwrap();
     let refused = out.push_error.expect("refused").to_string();
     assert!(refused.contains("sync_server_full"), "{refused}");
+}
+
+/// Every answer waited for before the push is time the place a film was left at stays on a
+/// phone that is about to freeze the app. The profiles come alone: the connection they open is
+/// the one the other tables share, and a session refused costs one request.
+#[tokio::test]
+async fn the_other_tables_are_read_together_after_the_profiles() {
+    use std::time::{Duration, Instant};
+    use wiremock::matchers::method;
+    const ROUND_TRIP: Duration = Duration::from_secs(1);
+    let server = MockServer::start().await;
+    let asked: Arc<Mutex<Vec<(String, Instant)>>> = Default::default();
+    let log = asked.clone();
+    Mock::given(method("GET"))
+        .respond_with(move |req: &Request| {
+            let table = req.url.path().trim_start_matches("/rest/v1/").to_owned();
+            log.lock().unwrap().push((table, Instant::now()));
+            ResponseTemplate::new(200)
+                .set_body_json(json!([]))
+                .set_delay(ROUND_TRIP)
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::new();
+    sync_once(&http, &cloud_at(&server), &session(), &store)
+        .await
+        .unwrap();
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 8, "{asked:?}");
+    assert_eq!(asked[0].0, "profiles");
+    let rest: Vec<Instant> = asked[1..].iter().map(|(_, at)| *at).collect();
+    let (first, last) = (*rest.iter().min().unwrap(), *rest.iter().max().unwrap());
+    assert!(first - asked[0].1 >= ROUND_TRIP, "{asked:?}");
+    assert!(last - first < ROUND_TRIP, "{asked:?}");
+}
+
+/// A batch of 500 rows on a slow uplink takes longer than an answer is worth waiting for: cut
+/// off, the same batch would be sent again on every sync and never arrive.
+#[tokio::test]
+async fn a_push_may_take_longer_than_the_other_requests() {
+    use std::time::Duration;
+    use wiremock::matchers::method;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(201).set_delay(Duration::from_millis(1500)))
+        .mount(&server)
+        .await;
+    let store = Mutex::new(Store::open_in_memory().unwrap());
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .build()
+        .unwrap();
+    let out = sync_once(&http, &cloud_at(&server), &session(), &store)
+        .await
+        .unwrap();
+    assert!(out.push_error.is_none(), "{:?}", out.push_error);
+    assert!(out.report.pushed > 0);
 }

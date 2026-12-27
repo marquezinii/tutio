@@ -3,6 +3,9 @@
   "version": "1.1026892.2026",
   "description": "Tutio interface (SvelteKit), shared by every app",
   "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
@@ -11,23 +14,26 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:web": "playwright test -c playwright.web.config.ts"
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "@fontsource-variable/outfit": "^5.3.0",
-    "@tauri-apps/api": "^2"
+    "@fontsource-variable/outfit": "^6.0.0",
+    "@tauri-apps/api": "^2",
+    "hls.js": "1.7.5"
   },
   "devDependencies": {
-    "@playwright/test": "1.64.1",
-    "@sveltejs/adapter-static": "^3.0.10",
-    "@sveltejs/kit": "^2.65.1",
-    "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@playwright/test": "1.66.1",
+    "@sveltejs/adapter-static": "^4.0.2",
+    "@sveltejs/kit": "^3.7.0",
+    "@sveltejs/ts-content-mapper": "^0.2.2",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "happy-dom": "^21.0.4",
-    "svelte": "^5.56.3",
-    "svelte-check": "^4.6.0",
-    "typescript": "~6.0.3",
-    "vite": "^8.0.16",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "private": true

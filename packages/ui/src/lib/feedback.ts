@@ -7,7 +7,7 @@ import { t } from "./i18n/index.svelte";
 /** The project's public contact address (also on tutio.online). */
 export const CONTACT = "contact@tutio.online";
 
-export type FeedbackInfo = { version: string; platform: "windows" | "android" | "web"; os: string };
+type FeedbackInfo = { version: string; platform: "windows" | "android" | "web"; os: string };
 
 /** A `mailto:` link to [CONTACT] with the subject and a body ready to fill in. */
 export function feedbackMailto(info: FeedbackInfo): string {

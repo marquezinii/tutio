@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { playerKeyAction, type KeyContext } from "./keys";
 
-const ctx: KeyContext = { step: 10, duration: 3600, menuOpen: false, fullscreen: false, onButton: false };
+const ctx: KeyContext = { step: 10, duration: 3600, menuOpen: false, fullscreen: false, onButton: false, f11: false };
 const key = (k: string, extra: { shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean } = {}) => ({
   key: k,
   shiftKey: false,
@@ -43,13 +43,44 @@ describe("player keys", () => {
     expect(playerKeyAction(key("<"), ctx)).toEqual({ kind: "speed", by: -1 });
   });
 
+  it("z_and_x_shift_the_subtitles", () => {
+    expect(playerKeyAction(key("z"), ctx)).toEqual({ kind: "subDelay", by: -1 });
+    expect(playerKeyAction(key("X", { shiftKey: true }), ctx)).toEqual({ kind: "subDelay", by: 1 });
+    // A menu owns the keyboard (its own buttons change the delay there).
+    expect(playerKeyAction(key("x"), { ...ctx, menuOpen: true })).toBeNull();
+    expect(playerKeyAction(key("z", { ctrlKey: true }), ctx)).toBeNull();
+  });
+
+  it("esc_closes_the_next_episodes_card_before_anything_else", () => {
+    expect(playerKeyAction(key("Escape"), { ...ctx, cardOpen: true })).toEqual({ kind: "closeCard" });
+    expect(playerKeyAction(key("Escape"), { ...ctx, cardOpen: true, fullscreen: true })).toEqual({ kind: "closeCard" });
+    // A menu open over it goes first.
+    expect(playerKeyAction(key("Escape"), { ...ctx, cardOpen: true, menuOpen: true })).toEqual({ kind: "closeMenu" });
+    expect(playerKeyAction(key("Escape"), ctx)).toEqual({ kind: "back" });
+  });
+
+  it("s_skips_the_part_playing", () => {
+    expect(playerKeyAction(key("s"), ctx)).toEqual({ kind: "skip" });
+    expect(playerKeyAction(key("S", { shiftKey: true }), ctx)).toEqual({ kind: "skip" });
+    expect(playerKeyAction(key("s"), { ...ctx, menuOpen: true })).toBeNull();
+    expect(playerKeyAction(key("s", { ctrlKey: true }), ctx)).toBeNull();
+  });
+
+  it("f11_is_full_screen_only_in_the_windows_app", () => {
+    const app = { ...ctx, f11: true };
+    expect(playerKeyAction(key("F11"), app)).toEqual({ kind: "fullscreen" });
+    expect(playerKeyAction(key("F11"), { ...app, fullscreen: true })).toEqual({ kind: "fullscreen" });
+    // In a browser the key is the browser's: both at once would undo each other.
+    expect(playerKeyAction(key("F11"), ctx)).toBeNull();
+  });
+
   it("next_fullscreen_and_escape", () => {
     expect(playerKeyAction(key("N", { shiftKey: true }), ctx)).toEqual({ kind: "nextEpisode" });
     expect(playerKeyAction(key("n"), ctx)).toBeNull();
     expect(playerKeyAction(key("f"), ctx)).toEqual({ kind: "fullscreen" });
     expect(playerKeyAction(key("Escape"), { ...ctx, menuOpen: true })).toEqual({ kind: "closeMenu" });
     // The rest of the player's shortcuts are off while a menu is open.
-    for (const k of ["3", " ", "m", "f", "k", "c", "ArrowUp"]) {
+    for (const k of ["3", " ", "m", "f", "k", "c", "z", "ArrowUp"]) {
       expect(playerKeyAction(key(k), { ...ctx, menuOpen: true })).toBeNull();
     }
     expect(playerKeyAction(key("Escape"), { ...ctx, fullscreen: true })).toEqual({ kind: "fullscreen" });

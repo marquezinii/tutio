@@ -3,12 +3,13 @@
   // form; when YouTube refuses one (embedding switched off, removed, not in this country) the
   // next trailer plays, and when none can, the trailer opens on YouTube instead. Ends, Esc,
   // the close button, a click beside it or the phone's Back: back to the page.
-  import { onBackButtonPress } from "@tauri-apps/api/app";
-  import { api, inTauri } from "$lib/api";
-  import { isAndroid, isMobile } from "$lib/platform";
-  import { modal } from "$lib/a11y";
-  import { locale, t } from "$lib/i18n/index.svelte";
-  import { YOUTUBE_EMBED, embedUrl, playerEvent, trailerHref, type Trailer } from "$lib/trailer";
+  import { api } from "#lib/api.ts";
+  import { closeOnBack } from "#lib/back.ts";
+  import { busyWhileOpen } from "#lib/idle.svelte.ts";
+  import { layout } from "#lib/layout.svelte.ts";
+  import { modal } from "#lib/a11y.ts";
+  import { locale, t } from "#lib/i18n/index.svelte.ts";
+  import { YOUTUBE_EMBED, embedUrl, playerEvent, trailerHref, type Trailer } from "#lib/trailer.ts";
   import Icon from "./Icon.svelte";
 
   let {
@@ -59,50 +60,38 @@
   }
 
   function openOutside() {
-    const t = current ?? trailers[0];
-    if (!t) return;
-    api.openLink(trailerHref(t)).catch(() => {});
+    api.openLink(trailerHref(current ?? trailers[0])).catch(() => {});
     onclose();
   }
 
   $effect(() => () => clearInterval(asking));
+  $effect(() => busyWhileOpen());
 
-  // The phone's Back closes the trailer, not the title's page. While this listens the app no
-  // longer goes back by itself, so it goes with the trailer.
-  $effect(() => {
-    if (!inTauri || !isAndroid) return;
-    const back = onBackButtonPress(() => onclose()).catch(() => null);
-    return () => {
-      back.then((l) => l?.unregister()).catch(() => {});
-    };
-  });
+  // The phone's Back closes the trailer, not the title's page.
+  $effect(() => closeOnBack(() => onclose()));
 </script>
 
 <svelte:window onmessage={onMessage} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" class:mobile={isMobile} onclick={(e) => e.target === e.currentTarget && onclose()}>
+<div class="backdrop" class:mobile={layout.mobile} onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="box" role="dialog" aria-modal="true" aria-label={t("detail.trailerOf", { name })} tabindex="-1" use:modal={{ onEscape: onclose }}>
     <header>
       <span class="name">{name}</span>
-      {#if trailers.length}
-        <button class="btn glass small" onclick={openOutside}>
-          <Icon name="external" size={16} />
-          <span>{t("detail.openYouTube")}</span>
-        </button>
-      {/if}
+      <button class="btn glass small" onclick={openOutside}>
+        <Icon name="external" size={16} />
+        <span>{t("detail.openYouTube")}</span>
+      </button>
       <button class="icon-btn" onclick={onclose} aria-label={t("win.close")}><Icon name="close" size={20} /></button>
     </header>
     <div class="screen">
       {#if !current}
         <div class="none" role="status">
           <p>{t("detail.trailerUnplayable")}</p>
-          {#if trailers.length}
-            <button class="btn primary" onclick={openOutside}>
-              <Icon name="external" size={18} />
-              <span>{t("detail.openYouTube")}</span>
-            </button>
-          {/if}
+          <button class="btn primary" onclick={openOutside}>
+            <Icon name="external" size={18} />
+            <span>{t("detail.openYouTube")}</span>
+          </button>
         </div>
       {:else if "youtube" in current}
         {#key current.youtube}
@@ -132,6 +121,9 @@
     inset: 0;
     z-index: 45;
     display: grid;
+    /* One column that never grows past the screen: the header's buttons and long title can't
+       push the box wider than a phone (min-width: auto would). */
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
     padding: calc(var(--topbar-h) + 8px) var(--gutter) 32px;
     background: rgba(6, 8, 13, 0.82);
@@ -151,6 +143,8 @@
   .box {
     /* As wide as fits while the 16:9 picture stays whole on short windows. */
     width: min(1120px, 100%, calc((100vh - var(--topbar-h) - 120px) * 16 / 9));
+    min-width: 0;
+    max-width: 100%;
     display: flex;
     flex-direction: column;
     gap: 12px;

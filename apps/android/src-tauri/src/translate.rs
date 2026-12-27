@@ -20,6 +20,10 @@ fn yes(v: &str) -> bool {
     matches!(v, "yes" | "true" | "1")
 }
 
+fn finite(v: &str) -> Option<f64> {
+    v.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 /// `aid`/`sid` values: `no` turns the track type off, `auto` lets the player choose,
 /// a number picks that track (mpv numbering: 1-based per type).
 fn track(kind: &str, value: &str) -> Option<Call> {
@@ -34,17 +38,34 @@ fn track(kind: &str, value: &str) -> Option<Call> {
 /// Subtitle look: each mpv property becomes one key of a partial style the plugin merges.
 fn sub_style(name: &str, value: &str) -> Option<Call> {
     let (key, v) = match name {
-        "sub-scale" => ("scale", json!(value.parse::<f64>().ok()?)),
+        "sub-scale" => ("scale", json!(finite(value)?)),
         "sub-color" => ("color", json!(value)),
         "sub-bold" => ("bold", json!(yes(value))),
-        "sub-pos" => ("position", json!(value.parse::<f64>().ok()?)),
-        "sub-margin-y" => ("marginY", json!(value.parse::<f64>().ok()?)),
+        "sub-pos" => ("position", json!(finite(value)?)),
+        "sub-margin-y" => ("marginY", json!(finite(value)?)),
         "sub-back-color" => ("backColor", json!(value)),
-        "sub-border-size" => ("borderSize", json!(value.parse::<f64>().ok()?)),
-        "sub-shadow-offset" => ("shadowOffset", json!(value.parse::<f64>().ok()?)),
+        "sub-border-size" => ("borderSize", json!(finite(value)?)),
+        "sub-shadow-offset" => ("shadowOffset", json!(finite(value)?)),
         _ => return None,
     };
     call("subStyle", json!({ key: v }))
+}
+
+/// The small window's buttons, named in the app's language, and how far back and forward go.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PipLabels {
+    play: String,
+    pause: String,
+    back: String,
+    forward: String,
+    step: u16,
+}
+
+/// What headsets, cars and watches are told is on: the film, or the episode and its series.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct NowPlaying {
+    title: String,
+    show: Option<String>,
 }
 
 /// Translates `set_property(name, value)`. `None`: nothing to do on Android (mpv-only knobs
@@ -52,19 +73,33 @@ fn sub_style(name: &str, value: &str) -> Option<Call> {
 pub fn set(name: &str, value: &str) -> Option<Call> {
     match name {
         "pause" => call("pause", json!({ "paused": yes(value) })),
-        "volume" => call("volume", json!({ "volume": value.parse::<f64>().ok()? })),
-        "mute" => call("mute", json!({ "muted": yes(value) })),
-        "speed" => call("speed", json!({ "speed": value.parse::<f64>().ok()? })),
-        "time-pos" => call(
-            "seek",
-            json!({ "seconds": value.parse::<f64>().ok()?, "relative": false }),
-        ),
+        "volume" => call("volume", json!({ "volume": finite(value)? })),
+        // The sound mode's numbers (`tutio_core::sound`), as the plugin's own processor reads them.
+        "sound" => call("sound", serde_json::from_str(value).ok()?),
+        "speed" => call("speed", json!({ "speed": finite(value)? })),
         "aid" => track("audio", value),
         "sid" => track("sub", value),
         // Android only: the player screen goes landscape without system bars; brightness
         // follows the swipe gesture (-1 = system setting).
         "fullscreen" => call("fullscreen", json!({ "on": yes(value) })),
-        "brightness" => call("brightness", json!({ "value": value.parse::<f64>().ok()? })),
+        "brightness" => call("brightness", json!({ "value": finite(value)? })),
+        // The screen stays on while the page finds and opens a source, when nothing plays yet.
+        "keep-awake" => call("keepAwake", json!({ "on": yes(value) })),
+        // Picture-in-picture: into the small window now (the player's button), and its buttons.
+        "pip" if yes(value) => call("pip", json!({})),
+        "pip-labels" => {
+            let labels: PipLabels = serde_json::from_str(value).ok()?;
+            (labels.step > 0).then(|| call("pipLabels", json!(labels)))?
+        }
+        "now-playing" => call(
+            "nowPlaying",
+            json!(serde_json::from_str::<NowPlaying>(value).ok()?),
+        ),
+        // Subtitles later (positive) or earlier, in seconds: the plugin shifts its text
+        // renderer. Before the `sub-` style arm below, which would swallow it. `audio-delay`
+        // has no equivalent (Media3 keeps time by the audio) and falls through to `None`: the
+        // page doesn't offer it on Android.
+        "sub-delay" => call("subDelay", json!({ "seconds": finite(value)? })),
         "alang" => call("languages", json!({ "audio": value })),
         "slang" => call("languages", json!({ "subs": value })),
         _ if name.starts_with("sub-") => sub_style(name, value),
@@ -80,13 +115,13 @@ pub fn command(args: &[&str]) -> Option<Call> {
         // 0-9 on a keyboard: a share of the title, which the plugin turns into a position.
         ["seek", pct, "absolute-percent"] => call(
             "seek",
-            json!({ "percent": pct.parse::<f64>().ok()?, "relative": false }),
+            json!({ "percent": finite(pct)?, "relative": false }),
         ),
         ["seek", secs, rest @ ..] => {
             let relative = !matches!(rest.first(), Some(&"absolute"));
             call(
                 "seek",
-                json!({ "seconds": secs.parse::<f64>().ok()?, "relative": relative }),
+                json!({ "seconds": finite(secs)?, "relative": relative }),
             )
         }
         ["sub-add", url, rest @ ..] => call(
@@ -132,17 +167,15 @@ pub fn headers(fields: &str) -> serde_json::Map<String, Value> {
 pub fn read(state: &Value, name: &str) -> Option<String> {
     let v = match name {
         "duration" => state.get("duration")?,
-        "time-pos" => state.get("position")?,
-        "aid" => state.get("aid")?,
         "sid" => state.get("sid")?,
         "current-tracks/audio/lang" => state.get("audioLang")?,
+        "current-tracks/sub/lang" => state.get("subLang")?,
         _ => return None,
     };
     match v {
         Value::Null => None,
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(if *b { "yes" } else { "no" }.into()),
         other => Some(other.to_string()),
     }
 }
@@ -150,6 +183,90 @@ pub fn read(state: &Value, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtitle_delay_reaches_the_plugin_and_audio_delay_does_not() {
+        assert_eq!(
+            set("sub-delay", "-1.5"),
+            call("subDelay", json!({ "seconds": -1.5 }))
+        );
+        assert_eq!(set("sub-delay", "soon"), None);
+        assert_eq!(set("audio-delay", "0.2"), None);
+    }
+
+    #[test]
+    fn the_sound_mode_reaches_the_plugin_as_numbers() {
+        assert_eq!(
+            set("sound", r#"{"voiceDb":2.0,"rest":null}"#),
+            call("sound", json!({ "voiceDb": 2.0, "rest": null }))
+        );
+        assert_eq!(set("sound", "night"), None);
+        // Windows only: Android decides by itself what a receiver gets.
+        assert_eq!(set("passthrough", "yes"), None);
+    }
+
+    #[test]
+    fn picture_in_picture_from_the_button_with_its_labels() {
+        assert_eq!(set("pip", "yes"), call("pip", json!({})));
+        assert_eq!(set("pip", "no"), None);
+        let labels = r#"{"play":"Reproduzir","pause":"Pausar","back":"Voltar 10 segundos","forward":"Avançar 10 segundos","step":10}"#;
+        assert_eq!(
+            set("pip-labels", labels),
+            call(
+                "pipLabels",
+                json!({
+                    "play": "Reproduzir",
+                    "pause": "Pausar",
+                    "back": "Voltar 10 segundos",
+                    "forward": "Avançar 10 segundos",
+                    "step": 10,
+                })
+            )
+        );
+        for refused in [
+            "one label",
+            r#"{"play":"Play","pause":"Pause"}"#,
+            &labels.replace("10}", "0}"),
+            &labels.replace("10}", "-10}"),
+        ] {
+            assert_eq!(set("pip-labels", refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn what_is_playing_reaches_the_plugin_as_two_texts() {
+        assert_eq!(
+            set(
+                "now-playing",
+                r#"{"title":"S1 E2 · Piloto","show":"A série"}"#
+            ),
+            call(
+                "nowPlaying",
+                json!({ "title": "S1 E2 · Piloto", "show": "A série" })
+            )
+        );
+        // A film has no series, and nothing else of the page's goes along.
+        assert_eq!(
+            set(
+                "now-playing",
+                r#"{"title":"Um filme","poster":"https://x/p.jpg"}"#
+            ),
+            call("nowPlaying", json!({ "title": "Um filme", "show": null }))
+        );
+        assert_eq!(set("now-playing", "Um filme"), None);
+    }
+
+    #[test]
+    fn the_screen_is_held_and_let_go() {
+        assert_eq!(
+            set("keep-awake", "yes"),
+            call("keepAwake", json!({ "on": true }))
+        );
+        assert_eq!(
+            set("keep-awake", "no"),
+            call("keepAwake", json!({ "on": false }))
+        );
+    }
 
     #[test]
     fn seek_absolute() {
@@ -273,12 +390,25 @@ mod tests {
 
     #[test]
     fn state_reads_in_mpv_form() {
-        let s = json!({ "duration": 5400.5, "sid": "no", "aid": 1, "audioLang": "en", "position": null });
+        let s = json!({ "duration": 5400.5, "sid": 1, "audioLang": "en" });
         assert_eq!(read(&s, "duration").as_deref(), Some("5400.5"));
-        assert_eq!(read(&s, "sid").as_deref(), Some("no"));
-        assert_eq!(read(&s, "aid").as_deref(), Some("1"));
+        assert_eq!(read(&s, "sid").as_deref(), Some("1"));
         assert_eq!(read(&s, "current-tracks/audio/lang").as_deref(), Some("en"));
-        assert_eq!(read(&s, "time-pos"), None);
+        let s = json!({ "sid": 1, "subLang": "eng" });
+        assert_eq!(read(&s, "current-tracks/sub/lang").as_deref(), Some("eng"));
+        let s = json!({ "sid": 1, "subLang": null });
+        assert_eq!(read(&s, "current-tracks/sub/lang"), None);
+        assert_eq!(read(&json!({ "sid": "no" }), "sid").as_deref(), Some("no"));
+        assert_eq!(read(&json!({ "duration": null }), "duration"), None);
         assert_eq!(read(&s, "volume"), None);
+    }
+
+    #[test]
+    fn non_finite_numbers_are_rejected() {
+        assert_eq!(set("volume", "NaN"), None);
+        assert_eq!(set("speed", "inf"), None);
+        assert_eq!(set("sub-scale", "-inf"), None);
+        assert_eq!(command(&["seek", "NaN", "relative"]), None);
+        assert_eq!(command(&["seek", "inf", "absolute-percent"]), None);
     }
 }

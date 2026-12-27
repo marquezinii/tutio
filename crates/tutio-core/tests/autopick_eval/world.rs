@@ -733,6 +733,69 @@ pub fn regressions() -> Vec<Scenario> {
         ));
     }
 
+    // A debrid addon is down (or its subscription ended) with more links than there are tries;
+    // a plain one has the film a step below in picture.
+    {
+        let dead = (0..26)
+            .map(|i| {
+                (
+                    direct(
+                        "[RD+] Down\n1080p",
+                        "Film.2024.1080p.WEB-DL",
+                        &format!("https://down/{i}"),
+                    ),
+                    outcome(Outcome::Fails(1500), 1080),
+                )
+            })
+            .collect();
+        let fine = vec![(
+            direct("Site\n720p", "Film.2024.720p", "https://site/ok"),
+            plays(2000, 720),
+        )];
+        out.push(scenario(
+            "an addon down with 26 links, another works (en)",
+            "en",
+            "tt17",
+            vec![addon("down", 500, dead), addon("site", 600, fine)],
+        ));
+    }
+
+    // The sharpest picture: a healthy 4K torrent of 25 GB beside a web 1080p.
+    {
+        let mut s = scenario(
+            "4K torrent beside a web 1080p (en, best)",
+            "en",
+            "tt18",
+            vec![
+                addon(
+                    "torrentio",
+                    600,
+                    vec![(
+                        torrentio(
+                            "4k HDR",
+                            "Film.2023.2160p.WEB-DL.HDR10",
+                            500,
+                            "25 GB",
+                            "",
+                            "k4",
+                        ),
+                        plays(7000, 2160),
+                    )],
+                ),
+                addon(
+                    "site",
+                    500,
+                    vec![(
+                        direct("Site\n1080p", "Film.2023.1080p", "https://site/hd"),
+                        plays(2000, 1080),
+                    )],
+                ),
+            ],
+        );
+        s.quality = Quality::Best;
+        out.push(s);
+    }
+
     // App in English, audio set to Portuguese: the dub is what this person wants.
     {
         let mut s = scenario(
@@ -1032,7 +1095,7 @@ fn one(m: &Model, rng: &mut Rng, index: usize) -> Scenario {
         // A link tried here lately (a third of evenings): its past matches what it does now
         // most of the time.
         if rng.chance(0.33) && !links.is_empty() {
-            let l = &links[rng.next() as usize % links.len()];
+            let l = rng.pick(&links);
             let works = matches!(l.truth.outcome, Outcome::Plays(_));
             let agrees = rng.chance(0.85);
             let (ok, fail) = if works == agrees {
@@ -1060,7 +1123,7 @@ fn one(m: &Model, rng: &mut Rng, index: usize) -> Scenario {
                 .filter(|l| !usual || l.truth.resolution == asked)
                 .collect();
             if !candidates.is_empty() {
-                let l = candidates[rng.next() as usize % candidates.len()];
+                let l = *rng.pick(&candidates);
                 binge = Some(Binge {
                     addon_url: url.clone(),
                     binge_group: l.stream.behavior_hints.binge_group.clone(),

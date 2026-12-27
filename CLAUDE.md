@@ -9,8 +9,10 @@ messages in English.
 Where each thing lives and which check covers it: `CONTRIBUTING.md` (table at the top).
 Short version: `packages/ui` (the one interface), `crates/tutio-core` (add-ons, library,
 sync), `crates/tutio-stream` (torrents), `crates/tutio-shell` (Tauri commands shared by the
-apps), `crates/tutio-player` (libmpv, Windows only), `apps/desktop`, `apps/android`, `apps/tv`
-(empty), `site` (tutio.online Worker), `supabase` (sync backend), `scripts`, `docs`.
+apps), `crates/tutio-player` (libmpv, Windows only), `crates/tutio-web` + `apps/web` (Tutio in
+the browser: the core for wasm32 in a worker; live on app.tutio.online since 2026-12-21), `apps/desktop`,
+`apps/android`, `apps/tv` (empty), `site` (tutio.online Worker), `supabase` (sync backend),
+`scripts`, `docs`.
 Boundaries (who may depend on whom, where rules and setting keys live, the test that keeps
 each): `docs/architecture.md`; `node --test scripts/architecture.test.mjs` fails when one breaks.
 Business rules go in `tutio-core` with a test, not in a Tauri command (ADR 0004); setting keys
@@ -37,7 +39,8 @@ are named only in `tutio_core::keys`.
   `packages/ui/build`). `tests/live_sync.rs` is `#[ignore]`: run it with `-- --ignored` against
   the local stack (`pnpm supabase start`) when sync or `supabase/` changes, with
   `TUTIO_LIVE_URL`, `TUTIO_LIVE_KEY`, `TUTIO_LIVE_MAIL` and `TUTIO_LIVE_SECRET_KEY` taken from
-  `pnpm supabase status -o env` (the secret key lets a full run get past the sign-up limits).
+  `pnpm supabase status -o env` (the secret key lets a full run get past the sign-up limits). CI's
+  `sync-server` job runs them on `dev` (never on `main`) when sync, `supabase/` or the account page change.
   `crates/tutio-player/tests/real_mpv.rs` drives the shipped libmpv (Windows only).
 - Automatic source choice (`crates/tutio-core/src/autopick`, the player's attempts): `cargo test
   -p tutio-core --test autopick_eval -- --nocapture` plays the frozen old choice and today's on
@@ -53,14 +56,20 @@ are named only in `tutio_core::keys`.
   path filters (a test checks they agree).
 - UI: `pnpm check` (0 errors), `pnpm test:ui` (vitest; tests sit next to the code as `*.test.ts`)
   and `pnpm --filter @tutio/ui e2e` (Playwright smoke flows over the mock; browsers from
-  `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version). Texts go through `t("…")` in all five languages:
+  `C:\Tools`, so run `. /c/Tools/env.sh` first; `@playwright/test` is pinned to their version).
+  `pnpm --filter @tutio/ui e2e:web` opens the real web build (after `node apps/web/build.mjs`). Texts go through `t("…")` in all five languages:
   `node --test scripts/i18n.test.mjs` (same keys and placeholders everywhere).
+- A Tauri command, or a struct one takes or gives: `node scripts/command-types.mjs` rewrites
+  `packages/ui/src/lib/commands.rust.ts`, and `pnpm check` fails where `commands.ts` or `types.ts`
+  disagrees (`commands.contract.ts`). Never edit the generated file.
 - Boundaries: a change to a `Cargo.toml`, a `tauri.conf.json`, `tutio-core/src/store`, `keys.rs`,
   `clock.rs`, the ranking or the shell state files runs `node --test scripts/architecture.test.mjs`
   (CI's tooling job runs it too).
 - Scripts or workflows: `node --test "scripts/*.test.mjs"` (release plan, minisign, i18n, and
   `model.test.mjs`, which keeps the numbers the interface, the core and the Supabase migrations
-  each repeat equal). Lint workflows
+  each repeat equal). A test that checks CI's path filters reads them through
+  `scripts/ci-filters.mjs`. The account emails in `supabase/templates` are generated: edit
+  `scripts/email-templates.mjs` and run it (`email-templates.test.mjs` fails on a stale one). Lint workflows
   with `actionlint` (in `C:\Tools`; CI runs it too) when changed. Actions are pinned by commit
   (`uses: owner/action@<sha> # vX.Y.Z`); Dependabot moves the pins.
 - Secrets: the repository is public. CI's `secrets` job runs gitleaks over the whole history
@@ -68,7 +77,10 @@ are named only in `tutio_core::keys`.
   --redact .` (in `C:\Tools`). A real secret that reached a commit is burned: rotate it first,
   then decide with the maintainer about rewriting history.
 - A dependency added, removed or bumped (Cargo, the UI's pnpm deps, Android Gradle): regenerate
-  `node scripts/third-party-notices.mjs` (CI fails on a stale `THIRD_PARTY_NOTICES.md`).
+  `node scripts/third-party-notices.mjs` (CI fails on a stale `THIRD_PARTY_NOTICES.md`). After a
+  Gradle change, first refresh the resolved Android runtime classpath in `scripts/third-party-android.json`
+  with `node scripts/third-party-android.mjs` (needs the Android build environment); the notices
+  read that snapshot, including Maven transitives, instead of the `implementation()` lines.
 - Disk: Cargo never deletes old build output (target/ once reached 166 GB).
   `pwsh scripts/tidy-target.ps1` runs `cargo clean` when the toolchain changed or target/ is
   over 40 GB; the maintainer's local `.claude/settings.local.json` runs it at session start.
@@ -79,7 +91,7 @@ are named only in `tutio_core::keys`.
 ## Deploys outside CI (ask the maintainer first)
 
 CI only builds and releases the apps. These go out by hand, and only with the maintainer's OK:
-- Supabase migrations and edge functions (`pnpm supabase db push`, `pnpm supabase functions
+- Supabase migrations and edge functions (`pnpm supabase db push --remote`, `pnpm supabase functions
   deploy …`), with the pinned CLI; the Supabase MCP connector can't see this project. If
   `pnpm supabase start` can't pull an image, delete `supabase/.temp/*-version` (linking pins the
   remote's versions). On Windows `supabase_vector` restarts in a loop (its log: listing the
@@ -91,12 +103,10 @@ CI only builds and releases the apps. These go out by hand, and only with the ma
 
 ## Current plan
 
-Diagnosis of the whole project and the phased roadmap:
-`docs/superpowers/specs/2026-12-16-diagnostico-proxima-fase-design.md` (fixed findings carry a
-✔ and their commit). Phase 1 (`plans/2026-12-16-fase-1-fundacoes.md`) and phase 2
-(`plans/2026-12-17-fase-2-testes-estrutura.md`) are done. Phase 3 (TV) is on hold by the
-maintainer's call and needs its own design document first. Manual deploys still waiting are at
-the top of `docs/releasing.md`.
+Phases 1, 2 and 5, the domain model and the December 2026 feature rounds are done; their specs and
+plans are in git history (`git log -- docs/superpowers`). Phase 3 (TV) is on hold by the
+maintainer's call and needs its own design document first (what has to change:
+`apps/tv/README.md`). Manual deploys still waiting are at the top of `docs/releasing.md`.
 
 Product, positioning and requirements (competitors, personas, requirement IDs P-/F-/N-, success
 metrics that never track anyone): `docs/superpowers/specs/2026-12-19-objetivo-produto-requisitos-design.md`.
@@ -107,23 +117,17 @@ actions and the 2027-01-31 close-out (task 7) remain.
 How the product behaves (journeys J-, business rules R-<area>-, state machines E-, each pointing
 at the code that enforces it): `docs/product/jornadas-regras-estados.md`; update a rule there in
 the same commit that changes it. Vocabulary: `GLOSSARY.md` (one word per concept; new UI text and docs say
-"source" for a way to play; old code comments saying "link" stay as they are). Hard-to-reverse decisions: `docs/adr/`. That round's
-design: `docs/superpowers/specs/2026-12-20-jornadas-regras-estados-design.md`.
+"source" for a way to play; old code comments saying "link" stay as they are). Hard-to-reverse decisions: `docs/adr/`.
 
-Architecture and boundaries (phase 5, done 2026-12-20):
-`docs/superpowers/specs/2026-12-20-arquitetura-limites-design.md` and
-`plans/2026-12-20-fase-5-arquitetura-limites.md`. What it left for later, with the reason for
-each (sync table descriptor, shared updater download, splitting `AppState`, rules still in
-commands), is in the spec's section 7. The skills it used are lenses, not requirements: no
-services, CQRS, event sourcing, new layers or build tools without a concrete, shown need.
+Architecture and boundaries: `docs/architecture.md` (what was left for later, with the reason for
+each, is under "Known debts"). Architecture skills are lenses, not requirements: no services,
+CQRS, event sourcing, new layers or build tools without a concrete, shown need.
 
-Domain model and consistency (done 2026-12-20):
-`docs/superpowers/specs/2026-12-20-modelagem-dominio-consistencia-design.md`.
-`docs/domain-model.md` maps each concept to its identity, its invariants (and who enforces
+Domain model and consistency: `docs/domain-model.md` maps each concept to its identity, its invariants (and who enforces
 each) and its name in each layer. Stored names (tables, setting keys, backup fields, the
 Supabase schema) never change; code names follow `GLOSSARY.md` (ADR 0005). Who may do what in a
-household is `tutio-core` `store/household.rs`. What it left for later is in the spec's
-section 9.
+household is `tutio-core` `store/household.rs`. What was left for later is
+under "Known gaps" there.
 
 ## Android
 
@@ -137,8 +141,6 @@ section 9.
 - `res/xml/network_security_config.xml` must keep allowing http: a dependency
   (rustls-platform-verifier) ships one that forbids it, which breaks http streams and subtitles.
 - More gotchas (debug APK size, stale native libs, test update feed): `apps/android/README.md`.
-- The 2026-12-14 Android spec and plan are history: they say `apps/tutio`, but the code ended up
-  as `apps/desktop` + `apps/android`.
 
 ## Never
 

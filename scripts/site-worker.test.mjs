@@ -1,9 +1,12 @@
 // Characterization tests for the tutio.online Worker (site/worker.js): the download redirects,
 // the updater feeds it relays, and what it caches. GitHub and the Cloudflare cache are faked.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-const { default: worker } = await import("../site/worker.js");
+const { default: worker, accountRedirect } = await import("../site/worker.js");
 
 const LATEST = "https://github.com/marquezinii/tutio/releases/latest/download/";
 const RELEASES = "https://github.com/marquezinii/tutio/releases/latest";
@@ -43,12 +46,14 @@ afterEach(() => {
 
 const env = { ASSETS: { fetch: async (req) => new Response(`asset ${new URL(req.url).pathname}`) } };
 
-async function get(path) {
+/** The Worker's answer for `path`, once what it left running (ctx.waitUntil) has finished. */
+async function getWith(path, withEnv, init) {
   const ctx = { waitUntil: (p) => waited.push(p) };
-  const res = await worker.fetch(new Request(`https://tutio.online${path}`), env, ctx);
+  const res = await worker.fetch(new Request(`https://tutio.online${path}`, init), withEnv, ctx);
   await Promise.all(waited);
   return res;
 }
+const get = (path) => getWith(path, env);
 
 const json = (value) => () =>
   new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
@@ -154,7 +159,7 @@ test("every_other_path_is_a_static_page", async () => {
   assert.equal(fetched.length, 0, "GitHub is never asked for a static page");
 });
 
-// Was a bug (docs/characterization-2026-12.md): the prefix was checked on the raw string, and
+// Was a bug: the prefix was checked on the raw string, and
 // the redirect normalizes dot segments, so they led to another repository's release files.
 test("a_feed_url_cannot_climb_out_of_this_projects_releases", async () => {
   for (const url of [
@@ -191,13 +196,6 @@ function counting(throws = false) {
       },
     },
   };
-}
-
-async function getWith(path, withEnv, init) {
-  const ctx = { waitUntil: (p) => waited.push(p) };
-  const res = await worker.fetch(new Request(`https://tutio.online${path}`, init), withEnv, ctx);
-  await Promise.all(waited);
-  return res;
 }
 
 test("feed requests are counted by platform", async () => {
@@ -254,8 +252,7 @@ test("the site's own version lookup is not counted", async () => {
   assert.deepEqual(points, []);
 });
 
-test("the home page asks for the feed as the site, not as an app", async () => {
-  const { readFileSync } = await import("node:fs");
+test("the home page asks for the feed as the site, not as an app", () => {
   const build = readFileSync(new URL("../site/build.mjs", import.meta.url), "utf8");
   assert.match(build, /fetch\("\/latest\.json\?site"\)/);
   assert.doesNotMatch(build, /fetch\("\/latest\.json"\)/);
@@ -263,9 +260,78 @@ test("the home page asks for the feed as the site, not as an app", async () => {
 
 // Request headers (with the client's IP) would otherwise sit in Workers Logs for days,
 // which the privacy policy says is not kept.
-test("workers logs keep no invocation logs", async () => {
-  const { readFileSync } = await import("node:fs");
+test("workers logs keep no invocation logs", () => {
   const text = readFileSync(new URL("../site/wrangler.jsonc", import.meta.url), "utf8");
   const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
   assert.equal(config.observability?.logs?.invocation_logs, false);
+});
+
+// The apps open tutio.online/account; the page itself lives on the app host (ADR 0007).
+const PAGE = "https://app.tutio.online/account";
+
+test("the account paths redirect to the app host keeping the language", async () => {
+  const cases = [
+    ["/conta", undefined, "pt-BR"],
+    ["/conta/", "en-US,en;q=0.9", "pt-BR"],
+    ["/en/account", "pt-BR", "en"],
+    ["/en/account/", undefined, "en"],
+    ["/account", "en-GB,en;q=0.9", "en"],
+    ["/account/", "pt-BR,pt;q=0.9,en;q=0.8", "pt-BR"],
+    ["/account", "fr-FR,fr;q=0.9,en;q=0.5,pt;q=0.4", "en"],
+    ["/account", "de-DE, pt;q=0.7, en;q=0.6", "pt-BR"],
+    ["/account", "en;q=0, pt;q=0.1", "pt-BR"],
+    // Neither of the two: English is the one more of them read.
+    ["/account", "fr", "en"],
+    ["/account", "es-ES,es;q=0.9", "en"],
+    ["/account", "*", "pt-BR"],
+    ["/account", undefined, "pt-BR"],
+  ];
+  for (const [path, lang, want] of cases) {
+    const headers = lang ? { "Accept-Language": lang } : {};
+    const res = await getWith(path, env, { headers });
+    assert.equal(res.status, 302, path);
+    assert.equal(res.headers.get("Location"), `${PAGE}?lang=${want}`, `${path} ${lang}`);
+    // Chosen per visitor: no cache keeps one person's language for the next.
+    assert.equal(res.headers.get("Cache-Control"), "no-store");
+    assert.equal(res.headers.get("Vary"), "Accept-Language");
+  }
+  assert.equal(fetched.length, 0, "GitHub is never asked");
+});
+
+test("only the account paths redirect", () => {
+  for (const path of ["/accounts", "/en/conta", "/account/x", "/", "/en/"]) {
+    assert.equal(accountRedirect(path, "en"), null, path);
+  }
+});
+
+test("the worker runs first on every account path, or the 404 page would answer", () => {
+  const text = readFileSync(new URL("../site/wrangler.jsonc", import.meta.url), "utf8");
+  const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
+  for (const p of ["/account", "/conta", "/en/account"]) {
+    for (const path of [p, `${p}/`]) {
+      assert.ok(config.assets.run_worker_first.includes(path), path);
+      assert.ok(accountRedirect(path.replace(/\/$/, ""), "") !== null, path);
+    }
+  }
+});
+
+// ---- the pages -------------------------------------------------------------------------------
+
+test("search engines send Portuguese speakers to the Portuguese pages and everyone else to the English", () => {
+  execFileSync(process.execPath, [fileURLToPath(new URL("../site/build.mjs", import.meta.url))]);
+  const said = (file) =>
+    [...readFileSync(new URL(`../site/dist/${file}`, import.meta.url), "utf8").matchAll(/<link rel="alternate" hreflang="([^"]+)" href="https:\/\/tutio\.online([^"]*)">/g)].map((m) => [m[1], m[2]]);
+  // Both versions of a page name the same addresses, or the engines ignore them.
+  for (const [pt, en, files] of [["/", "/en/", ["index.html", "en/index.html"]], ["/ajuda", "/en/help", ["ajuda.html", "en/help.html"]]])
+    for (const file of files) assert.deepEqual(said(file), [["pt-BR", pt], ["pt", pt], ["en", en], ["x-default", en]], file);
+});
+
+// ---- Trakt signs in without the site (C-2) ---------------------------------------------------
+
+test("Trakt's sign-in doesn't pass through the site: no route, no client id, no secret", async () => {
+  const text = readFileSync(new URL("../site/wrangler.jsonc", import.meta.url), "utf8");
+  const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
+  assert.ok(!config.assets.run_worker_first.some((p) => p.startsWith("/api/")));
+  assert.equal(config.vars, undefined);
+  assert.doesNotMatch(text, /TRAKT/);
 });

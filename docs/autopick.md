@@ -12,20 +12,29 @@
 > app e, o maior, todo pedido de add-on cortado em 8 s, perdendo os add-ons debrid lentos. Num
 > simulador que roda a versão anterior (congelada) e a atual sobre as mesmas 400 noites, com a
 > verdade de cada fonte escondida das duas e os limites reais do app (8 s por pedido no antigo,
-> torrents abandonados no tempo do player), a atual acerta **93,0 %** das noites contra **69,0 %**
-> (e 57,0 % de "tocar a primeira fonte"); em 8 sementes, de 92 a 93,5 % contra 65,5 a 72 %.
-> Noite a noite: 99 só a nova acerta, 3 só a antiga (dublagens sem nenhuma marca no rótulo, que
+> torrents abandonados no tempo do player), a atual acerta **95,2 %** das noites contra **69,0 %**
+> (e 57,0 % de "tocar a primeira fonte"); em 8 sementes, de 94 a 95 % contra 65,5 a 72 %.
+> Noite a noite: 108 só a nova acerta, 3 só a antiga (dublagens sem nenhuma marca no rótulo, que
 > nenhuma das duas vê). Os números valem para o mundo que o simulador supõe (abaixo); a prova no
 > mundo real é assistir com os add-ons de verdade.
+>
+> **A rodada de 2026-12-24** mediu isso: 43 títulos nos add-ons de uma casa brasileira (links
+> diretos, quase sem torrent nem debrid), com uma amostra das fontes aberta para comparar o rótulo
+> com o vídeo. Três achados: rótulos brasileiros não eram lidos, um servidor quebrado derrubava o
+> add-on inteiro, e o add-on mais lento ficava quase sempre de fora. Com a página do título aberta
+> por alguns segundos, a mediana até a imagem caiu de 8 para 4 a 5 s (ver *Real add-ons*).
 
 ## How it works
 
 ```
-play ─► gather (every addon at once) ─► rank ─► player tries links in order ─► picture
-           │ waits 2.5 s after a link        │ score per link         │ a link fails, stalls,
-           │ worth playing, 6 s after a      │ (labels + history)     │ or is a "downloading"
-           │ weak one, 12 s at most; each    │                        │ clip: next one; credit
-           │ request gets 20 s               │                        │ once it can't be a clip
+title page open (0.6 s) ─┐
+play ─► gather (every addon at once) ─► rank ─► player tries the best link ──► picture
+           │ once a source this device would │ score per link         │ a link fails, stalls,
+           │ try is in: 1 s more if nothing  │ (labels + history)     │ or is a "downloading"
+           │ could beat it, 2.5 s if it is   │                        │ clip: rank again
+           │ worth playing, 6 s if weak,     │                        │ credited
+           │ 12 s at most; until then every  │                        │ once it can't be a clip
+           │ add-on (20 s per request)       │                        │
            ▼                                 ▼                        ▼
       cache (10 min, the next          History (store):          report ─► history
       episode prefetched; late         per addon and kind,       (addon+kind, link)
@@ -33,14 +42,18 @@ play ─► gather (every addon at once) ─► rank ─► player tries links i
 ```
 
 - `crates/tutio-core/src/autopick/`: `traits.rs` reads the labels (resolution, seeders, size,
-  episode tags, debrid cache marks, release, formats), `gather.rs` asks the add-ons, `mod.rs`
-  scores and orders.
-- `crates/tutio-shell/src/commands/sources.rs`: the commands (`auto_sources`,
-  `prefetch_sources`, `source_report`) and the person's preferences;
-  `crates/tutio-shell/src/sources_cache.rs`: the gathering cache.
+  episode tags, debrid cache marks, release, formats), `servers.rs` which server behind the add-on
+  a source comes from, `gather.rs` asks the add-ons (one gathering per title, shared by its page
+  and the player), `mod.rs` scores and orders, `browser.rs` says which sources a browser plays (the web version).
+- `crates/tutio-core/src/sources.rs`: the gathering cache, the batch the player tries and the
+  attempt reports; `crates/tutio-core/src/player_prefs.rs`: the person's preferences.
+  `crates/tutio-shell/src/commands/sources.rs` (the apps) and `crates/tutio-web` (the browser)
+  are the commands (`auto_sources`, `prefetch_sources`, `source_report`) over them.
 - `crates/tutio-core/src/store/cache.rs`: the history (`source_stats` per add-on and kind of source,
   `link_stats` per source, both faded with time).
-- `packages/ui/src/routes/player/+page.svelte`: the attempts, timeouts and reports.
+- `packages/ui/src/routes/player/+page.svelte`: the attempts, timeouts and reports;
+  `packages/ui/src/lib/player/attempt.ts`: when a source that showed its picture can be credited
+  to its add-on (`pastClip`, `isPlaylist`).
 
 ## What the 2026-12-19 round changed
 
@@ -81,6 +94,46 @@ them turned up a ninth. All were confirmed in the code before being fixed.
 Hardening: at most 250 sources per add-on are scored, the spread across add-ons is linear (it was
 quadratic; a test checks it gives the same order), labels with any emoji or unit never panic.
 
+## Real add-ons (2026-12-24)
+
+The simulator can't show whether its assumptions hold, so this round started from real answers:
+43 titles (25 films, 18 episodes) asked of the six source add-ons of a Brazilian household, 1,606
+sources, and about 300 of the web ones opened with ffprobe to compare the label with the file.
+Almost all were direct web links; the simulated world is mostly torrents and debrid.
+
+| What the real answers showed | Now |
+|---|---|
+| Labels no rule read: `T04·E21`, `👥 15`, `📦 ~1.75 GB`, `Full HD`, `1280×534`, `404p` | Read. The frame beats the badge (a "720p" was 1920 wide in 13 of 79). Add-ons echo the episode asked for as `T04·E21` next to the file's own name, so that form only speaks when the name says nothing |
+| Web add-ons send a title from a dozen servers, which fail apart: one failed every time while its neighbours never did, and the add-on took the blame | Each server has its own record, starting from its add-on's (`servers.rs`: the names that tell a source from its neighbours, no list to keep). A server known to fail stops counting against the add-on |
+| The slowest add-on always takes 6 s, and was nearly always cut off | The title's page asks as it opens; a play joins that gathering, and the waits count from when each answer came |
+| A play pressed during a prefetch waited for the whole prefetch | Whoever joins has their own patience |
+| "Full HD" was 720p in all four opened from one add-on | A word without pixels counts about as much as 720p, and never ends the wait early |
+| Torrents hanging on one peer beat web links, once their peers were read | Below five peers each one missing costs; above a dozen, more only break ties, below a web link alike |
+| The first list was followed to its end, whatever failed on the way | The best sources left are asked for again after every failure: what failed changes the order, and more add-ons have answered |
+
+The same evenings before and after, on the links opened (time from play to the first data the
+player can show; torrents weren't opened, so evenings that start with one have no time):
+
+| quality asked | | median s | p90 s | first web source tried played | really 4K / 1080p / 720p |
+|---|---|---|---|---|---|
+| sharpest | before | 8.1 | 17.1 | 27 of 34 | 9 / 16 / 8 |
+| | now, Watch pressed at once | 7.0 | 18.7 | 28 of 37 | 10 / 16 / 10 |
+| | now, page open for 6 s | 3.9 | 16.0 | 28 of 35 | 10 / 16 / 8 |
+| up to 1080p (default) | before | 7.9 | 18.8 | 25 of 32 | 2 / 20 / 8 |
+| | now, Watch pressed at once | 6.9 | 16.6 | 24 of 34 | 2 / 19 / 10 |
+| | now, page open for 6 s | 3.6 | 16.5 | 24 of 29 | 0 / 21 / 8 |
+
+(Of the 43 titles, 9 to 14 start with a torrent, which isn't in these columns. "Before" is
+approximate: the old order over everything, cut where the old wait would have ended.)
+
+Playing them three nights over, learning as the player does (nights two and three counted): the
+first source tried played on 80 of 86 evenings with one record per add-on and on 84 with one per
+server; the slowest tenth took 11.1 and 7.3 s.
+
+What this doesn't show: one household, one evening, a sample of the links, timed by ffprobe on a
+PC and not by the players. `tests/autopick_live.rs` repeats the reading of the labels against
+anybody's own add-ons (it prints no address).
+
 ## Limits of the architecture
 
 What the design can't do, fixed or not:
@@ -99,12 +152,16 @@ What the design can't do, fixed or not:
    while it looks for the metadata, so a torrent with no peer at all still costs the 40 s
    connection timeout. *Remains*.
 5. **"A picture appeared" is the only success signal.** A source that stalls an hour in, or plays
-   the wrong audio without saying so, still counts as a success. *Mitigated* for clips; stalls
-   mid-film don't switch sources. *Remains*.
-6. **One window for the whole gathering.** Playback can't start on the first good source while
-   slower add-ons are still answering, and the first batch never sees what comes after the
-   window. *Mitigated* by the two-level wait, the prefetch of the next episode, and late answers
-   joining the gathered sources for the next batch or try.
+   the wrong audio without saying so, still counts as a success here. *Mitigated* for clips, and
+   for the person watching: 30 s with nothing arriving mid-film moves automatic mode on to the
+   next source, from the same second (`ui/lib/player/stall.ts`, R-PLAY-14). *Remains* for the audio.
+6. **One window for the whole gathering.** The first choice never sees what comes after the
+   window. *Mitigated*: the title's page starts the gathering before play is pressed (as the
+   credits do for the next episode), the wait is short once nothing could beat what is there, and
+   late answers are in the choice made after a failure. The window only opens once a source
+   this device would try is in (before that every add-on is waited for, each request up to
+   20 s, about 33 s when one fails late and its second try hangs), and a choice with nothing
+   left waits for the add-ons still asking.
 7. **Local history only.** By design (the product never tracks anyone): each device learns
    alone, from a few attempts a week. Records fade so a bad week doesn't stick.
 
@@ -161,6 +218,29 @@ language markers 91.2 → 91.5 %, the binge bonus at the best picture only (reso
 answers change no evening of the corpus (its labels have no runs; second batches are rare and
 it doesn't model retries or prefetches): unit tests cover them.
 
+**Two waits changed on 2026-12-24.** The window no longer closes while there is nothing this
+device would try (a torrent with torrents off or in a browser, or no answer at all by 12 s), and
+a batch that runs out waits for the add-ons still asking, short batches included. The first rule
+moved v2 from 93.0 % to 95.0 % good (nothing played 4.0 → 2.0 %; p90 18.4 → 21.9 s and attempts
+1.48 → 1.51: evenings that ended in "no sources" now play, later); the second changes no evening
+of the corpus. Browser gathering and the second try of a failed add-on aren't modelled: the
+tests in `tests/autopick_gather.rs` cover them.
+
+**The player and the waits changed later on 2026-12-24** (see *Real add-ons*), and the simulator
+with them: today's strategy waits by what each answer is worth, asks again after every failure (24
+tries at most), and can start with the title's page open. The new weights and waits together moved
+v2 from 6.2 to 5.7 s (median) and from 21.9 to 18.9 s (p90) at the same share of good evenings; the
+page open for 6 s takes them to 3.6 and 14.4 s. Servers behind an add-on aren't modelled.
+
+**A second reading of all this on 2026-12-24** found nine more faults, each now with a test: since
+the player asks again after every failure, an add-on that was down took every try (what was tried
+of an add-on now makes room for the others, `rank_left`); "Legendado PT-BR" and lists of subtitles
+counted as the sound's language; a 4K torrent of 20 to 40 GB lost to a web 1080p though the
+sharpest was asked for; aggregator labels (`☁⚡`, `🚀 FHD`, `❌ Not Ready`, `📅 3d`) and Portuguese
+runs (`T04E01-E24`, `1 a 5ª Temporada`) were misread; a picture's name passed for a server's. The
+corpus knows none of these labels: it moves by the wider spread and the size rule alone (p90 18.9 →
+18.5 s, good unchanged), and two regression evenings hold the first and the third.
+
 **What this can and can't show.** The truth model encodes assumptions: that a cache mark means
 what the add-on says, that more seeders mean a healthier torrent, that a viewer wants their own
 language or the original. Under those assumptions the evaluation measures whether each strategy
@@ -191,6 +271,8 @@ Regression scenarios (verdict, resolution, dub, time to picture):
 | 1.2 TB pack under a 20 GB limit (en) | good 1080p (57.2 s) | good 1080p (57.2 s) | good 1080p (6.9 s) | good 1080p (6.9 s) |
 | Dolby Vision only on a phone (en, best) | bad picture (3.6 s) | bad picture (3.6 s) | good 2160p (3.6 s) | good 2160p (3.6 s) |
 | twelve dead, then one (en) | nothing played (22.1 s) | nothing played (22.1 s) | nothing played (22.1 s) | good 720p (24.4 s) |
+| an add-on down with 26 links, another works (en) | nothing played (22.2 s) | good 720p (6.5 s) | good 720p (8.3 s) | good 720p (6.5 s) |
+| 4K torrent beside a web 1080p (en, best) | good 2160p (7.9 s) | good 2160p (7.9 s) | good 2160p (7.9 s) | good 2160p (7.9 s) |
 | audio preference over app language | good 1080p (4.9 s) | good 1080p (4.9 s) | good 1080p dub (5.4 s) | good 1080p dub (5.4 s) |
 
 Generated corpus (400 evenings, seed 20261219):
@@ -199,63 +281,81 @@ Generated corpus (400 evenings, seed 20261219):
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | first source | 57.0% | 2.8% | 10.0% | 18.5% | 6.2% | 5.5% | 8.5 | 56.3 | 1.66 | 37.7% | 24.8% |
 | v1 | 69.0% | 2.8% | 7.8% | 14.5% | 1.2% | 4.8% | 6.7 | 25.6 | 1.35 | 89.5% | 85.0% |
-| v2 ranking only | 90.2% | 0.5% | 2.2% | 2.0% | 0.2% | 4.8% | 5.9 | 16.7 | 1.37 | 88.6% | 83.9% |
-| v2 | 93.0% | 0.5% | 2.2% | 0.0% | 0.2% | 4.0% | 6.1 | 18.4 | 1.48 | 88.4% | 83.5% |
+| v2 ranking only | 90.2% | 0.2% | 2.0% | 2.5% | 0.2% | 4.8% | 5.8 | 14.7 | 1.36 | 89.2% | 83.1% |
+| v2 | 95.2% | 0.2% | 2.0% | 0.0% | 0.5% | 2.0% | 5.7 | 18.5 | 1.49 | 88.7% | 83.5% |
 
 The last two columns are over each strategy's own good evenings, which differ (v2's include
 harder ones). Evening by evening, the fair comparison: good with both **273**, only with v2
-**99**, only with v1 **3**. Over the 273: the resolution asked for v1 244 / v2 241, an
-own-language dub v1 157 / v2 164, v2 faster on 76 evenings and slower on 54.
+**108**, only with v1 **3**. Over the 273: the resolution asked for v1 244 / v2 242, an
+own-language dub v1 157 / v2 165, v2 faster on 124 evenings and slower on 45.
 
 Where each evening went (v1's verdict in rows, v2's in columns):
 
 | v1 \ v2 | good | wrong episode | foreign dub | "downloading" clip | bad picture | nothing played |
 |---|---|---|---|---|---|---|
 | good | 273 | 0 | 3 | 0 | 0 | 0 |
-| wrong episode | 10 | 1 | 0 | 0 | 0 | 0 |
+| wrong episode | 11 | 0 | 0 | 0 | 0 | 0 |
 | foreign dub | 27 | 0 | 4 | 0 | 0 | 0 |
 | "downloading" clip | 53 | 1 | 1 | 0 | 0 | 3 |
-| bad picture | 3 | 0 | 1 | 0 | 1 | 0 |
-| nothing played | 6 | 0 | 0 | 0 | 0 | 13 |
+| bad picture | 3 | 0 | 0 | 0 | 2 | 0 |
+| nothing played | 14 | 0 | 0 | 0 | 0 | 5 |
 
 The three evenings v1 got right and v2 didn't are foreign dubs with no mark in the label (noise
 no strategy can see; v1 dodged them by chance). v2's three "nothing played" from a v1 clip were
-evenings where v1 "played" a debrid clip and nothing else worked. The six the other way came
-with the 20 s stream timeout: v2's "nothing played" fell by exactly six evenings in the step
-where only the timeout changed, so they are add-ons answering after 8 s, which v1 never heard.
+evenings where v1 "played" a debrid clip and nothing else worked. Of the fourteen the other way,
+six came with the 20 s stream timeout (v2's "nothing played" fell by exactly six evenings in the
+step where only the timeout changed: add-ons answering after 8 s, which v1 never heard) and eight
+with the wait of 2026-12-24 (add-ons answering after the 12 s limit, with nothing else there).
 
 Other seeds (good evenings; evenings good only with v2 / only with v1):
 
 | seed | first source | v1 | v2 ranking only | v2 | only v2 / only v1 |
 |---|---|---|---|---|---|
-| 1 | 55.5% | 67.2% | 89.5% | 92.0% | 104 / 5 |
-| 2 | 57.2% | 72.2% | 90.8% | 93.0% | 86 / 3 |
-| 3 | 53.8% | 65.5% | 89.5% | 92.0% | 112 / 6 |
-| 4 | 58.5% | 67.8% | 90.0% | 92.2% | 101 / 3 |
-| 5 | 55.5% | 68.2% | 91.8% | 92.5% | 99 / 2 |
-| 6 | 56.0% | 65.5% | 88.5% | 92.0% | 110 / 4 |
-| 7 | 54.8% | 67.2% | 92.5% | 93.5% | 107 / 2 |
-| 8 | 52.2% | 70.8% | 91.0% | 93.0% | 92 / 3 |
+| 1 | 55.5% | 67.2% | 88.8% | 94.0% | 114 / 7 |
+| 2 | 57.2% | 72.2% | 90.5% | 94.2% | 91 / 3 |
+| 3 | 53.8% | 65.5% | 89.8% | 93.5% | 116 / 4 |
+| 4 | 58.5% | 67.8% | 89.0% | 93.5% | 109 / 6 |
+| 5 | 55.5% | 68.2% | 91.8% | 94.5% | 107 / 2 |
+| 6 | 56.0% | 65.5% | 88.5% | 94.8% | 121 / 4 |
+| 7 | 54.8% | 67.2% | 92.5% | 94.8% | 113 / 3 |
+| 8 | 52.2% | 70.8% | 91.0% | 95.0% | 102 / 5 |
 
 A harsher world (`Model::harsh`: 60 % of uncached debrid sources unmarked, 8 % of sources the wrong
 episode with no tag, 12 % foreign dubs with no tag, 40 % stale seeders, 60 % of histories out of
-date): v2 82.0 %, v1 61.3 %, first source 48.0 %; evening by evening 96 only with v2, 13 only with
+date): v2 83.0 %, v1 61.3 %, first source 48.0 %; evening by evening 102 only with v2, 15 only with
 v1. The gain shrinks as labels say less, and stays.
 
 Alternatives not built, same corpus:
 
 | approach | good | median s to good picture | p90 s | sources opened per evening |
 |---|---|---|---|---|
-| v2, one source at a time | 93.0% | 6.1 | 18.4 | 1.48 |
-| v2, 2 sources at once | 91.5% | 5.5 | 10.3 | 2.24 |
-| v2, 3 sources at once | 90.8% | 5.1 | 9.3 | 3.12 |
-| v2, the next source joins after 4 s without a picture | 92.5% | 6.1 | 12.5 | 1.62 |
-| v2, the next source joins after 8 s without a picture | 92.5% | 6.1 | 14.2 | 1.47 |
+| v2, one source at a time | 95.2% | 5.7 | 18.5 | 1.49 |
+| v2, the title's page open for 3 s (built) | 95.2% | 3.8 | 16.2 | 1.50 |
+| v2, the title's page open for 6 s (built) | 95.2% | 3.6 | 14.4 | 1.50 |
+| v2, 2 sources at once | 93.0% | 5.2 | 10.4 | 2.27 |
+| v2, 3 sources at once | 92.5% | 4.8 | 9.5 | 3.18 |
+| v2, the next source joins after 4 s without a picture | 95.0% | 5.7 | 12.5 | 1.61 |
+| v2, the next source joins after 8 s without a picture | 95.0% | 5.7 | 13.7 | 1.47 |
 
-The hedged start at 4 s cuts the slowest tenth from 18.4 s to 12.5 s and opens 9 % more sources,
-for two good evenings in 400 (not looked into one by one; likely a second source that shows its
+The hedged start at 4 s cuts the slowest tenth from 18.5 s to 12.5 s and opens 8 % more sources,
+for one good evening in 400 (not looked into one by one; likely a second source that shows its
 picture first while being the worse one);
-racing two sources cuts more but loses six and opens half again as many.
+racing two sources cuts more but loses nine and opens half again as many.
+
+Browser evenings (Tutio in the browser, 2026-12-21): the batch keeps only sources
+`autopick::browser_playable` passes (no torrents, only https to a named host on the internet,
+no header proxies, no codec the browser lacks), measured on the same corpus:
+
+| browser | evenings with a source it plays | with one that plays well | sources it plays |
+|---|---|---|---|
+| plain (H.264, AAC) | 94.2% | 90.8% | 53.6% |
+| HEVC, AV1, Dolby audio | 94.5% | 92.8% | 82.5% |
+
+The model's evenings carry many debrid web links, so these shares say what happens *if* a
+person's add-ons answer like that; someone whose add-ons send only torrents has no evening in a
+browser at all (the player then says so and points to the apps). Labels that don't name a codec
+pass, so a source can still fail in the `<video>`: the player moves on to the next, as with any
+broken source.
 
 ## Running it
 
@@ -266,7 +366,8 @@ cargo test -p tutio-core --test autopick_eval -- --nocapture
 prints the regression and corpus tables and fails when v2 does worse than v1 (good evenings,
 losses evening by evening, wrong episodes, foreign dubs, bad pictures, clips, the resolution
 asked for, the dub, the median wait) or drops below the floors measured on 2026-12-19 (90 %
-good, at most 1 % wrong episodes; they still hold on the stricter yardstick of 2026-12-20). The diagnostics run with `--ignored` (add `--release`, they
+good, at most 1 % wrong episodes; they still hold on the stricter yardstick of 2026-12-20) or,
+for browser evenings, on 2026-12-21 (88 % good on a plain browser). The diagnostics run with `--ignored` (add `--release`, they
 are slow in debug builds):
 
 - `other_seeds_agree`, `a_harsher_world_still_prefers_v2`, `alternatives`, `transitions`;
@@ -281,9 +382,9 @@ floors in `main.rs`. Never edit `v1.rs`: it is the baseline.
 1. **Hedged start**: when the source being tried shows nothing after 4 s, open the next one
    alongside (the torrent engine fetching its metadata, or a range request on a web source) and
    play whichever shows a picture first, preferring the better-ranked one when both arrive
-   within a second or two (the likely cause of the two evenings it loses in the simulator).
-2. **Real-world check**: watch a few series episodes and films on a phone with real add-ons
-   (a torrent add-on with and without a debrid service), Settings → Playback in Portuguese and in English.
+   within a second or two (the likely cause of the evening it loses in the simulator).
+2. **Real-world check, the rest**: 2026-12-24 covered web add-ons in Portuguese from a PC. Still
+   to do: a phone, a torrent add-on with and without a debrid service, and English
+   (`tests/autopick_live.rs`, then watching).
 3. **Torrent health before metadata**: expose peer counts while the engine looks for metadata,
    so a dead torrent is dropped in seconds, not 40.
-4. **Stalls mid-film**: switch source (resuming at the same second) when one stops for good.

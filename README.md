@@ -22,11 +22,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="Tutio home screen" width="900" />
+  <img src="docs/screenshots/home.webp" alt="Tutio home screen" width="900" />
 </p>
 
-> **Alpha.** Tutio is young and moving fast. It already plays, resumes and syncs, but expect
-> rough edges. Bug reports are very welcome in [Issues](https://github.com/marquezinii/tutio/issues).
+> **Beta.** Tutio is ready for every day and still moving fast: something may go wrong now and
+> then. Bug reports are very welcome in [Issues](https://github.com/marquezinii/tutio/issues).
 
 ## Download
 
@@ -43,6 +43,10 @@ on your phone and tap **`Tutio_<version>_arm64.apk`**. Tutio isn't on the Play S
 Android asks you to allow installs from your browser the first time. Updates download over Wi‑Fi
 and install while Tutio is in the background (Android 12+, once you allow it in Settings → Updates).
 
+**In the browser**, with nothing to install: [app.tutio.online](https://app.tutio.online/). It plays direct
+links in the formats the browser understands; torrents and some formats (HEVC, DTS) need the app.
+It can be installed from there too, and opens without internet.
+
 ## Why Tutio
 
 **It just plays.** People install several add-ons; some have the title, some don't, some are
@@ -52,11 +56,11 @@ which add-ons actually work on *your* connection. You can still pick by hand whe
 
 **Set it up once for the whole family.** One person installs the add-ons; every profile and
 every device signed in to that account gets them automatically. Grandparents just pick their
-profile and press Watch. The main profile can lock add-ons so nobody breaks the setup by
-accident.
+profile and press Watch. The family add-on lock, set on your account's page at tutio.online, keeps the
+setup from being broken by accident.
 
 <p align="center">
-  <img src="docs/screenshots/profiles.png" alt="Who's watching? with family profiles" width="640" />
+  <img src="docs/screenshots/profiles.webp" alt="Who's watching? with family profiles" width="640" />
 </p>
 
 **Picks up exactly where you stopped.** Pause, close the app, pull the plug: your position is
@@ -64,12 +68,12 @@ saved every 10 seconds, on pause and on exit. With the optional free sync it fol
 devices, so you can start on the PC and finish somewhere else.
 
 **Light.** One native process: no bundled browser, no Node server, no Java. On Windows, about a
-35 MB installer and around 200 MB of RAM while browsing, with the home screen up in under a
-second. On phones, a 20 MB app; the target is 150 MB of memory on the home screen.
+40 MB installer and around 150 MB of RAM while browsing, with the home screen up in under a
+second. On phones, a 25 MB app; the target is 150 MB of memory on the home screen.
 
 <p align="center">
-  <img src="docs/screenshots/detail.png" alt="Title page" width="440" />
-  <img src="docs/screenshots/player.png" alt="Player" width="440" />
+  <img src="docs/screenshots/detail.webp" alt="Title page" width="440" />
+  <img src="docs/screenshots/player.webp" alt="Player" width="440" />
 </p>
 
 ## Features
@@ -77,16 +81,19 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 | | |
 |---|---|
 | **Automatic sources** | Ranks sources by the quality you prefer (up to 1080p by default, 4K or data saver), seeders, your language and each add-on's track record; skips failures by itself |
+| **For you** | Suggestions from what each profile watches, and why each one is there ("Because you finished Dark"). Worked out on your device; "Not interested" changes them at once |
+| **Tonight** | How long you have and what you feel like, in two taps: three titles that fit, each with its reason and the time it would end. Or let it surprise you |
 | **Explore** | The whole catalog of your add-ons (Cinemeta brings the IMDb catalog of movies and series) by popularity, release year or rating, filtered by genre, with endless scrolling and sharp posters |
 | **Manual mode** | Prefer choosing? Every source, grouped by add-on, one click away |
 | **Profiles** | Up to 8, each with its own library, progress and seen marks; 42 built-in illustrated avatars, people of every look |
 | **Continue watching** | One click resumes at the exact second, even after closing the app mid-film |
 | **Cloud sync (optional, free)** | Profiles, library, progress, seen marks and add-ons across devices. Private, delta-based, works offline first. The first screen offers *Sign in*, *Create account* or *Continue without an account* |
-| **Family add-ons** | Add-ons belong to the account; the main profile can lock them |
+| **Family add-ons** | Add-ons belong to the account; a lock on your account's page (tutio.online/account) leaves them to the main profile |
+| **Connected services** | Per profile and optional: scrobble what you watch to [SIMKL](https://simkl.com) and bring in your history from it; [Trakt](https://trakt.tv) follows once it approves Tutio's app (see [Connected services](#connected-services)) |
 | **Import** | One click from **Nuvio** (reads its local data, no login) and **Stremio** (account add-ons and library) |
-| **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, next episode by itself, keyboard shortcuts |
-| **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, volume levelling, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
-| **Torrents** | Built-in, in-process engine with seeking; nothing exposed beyond your PC |
+| **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, sound modes (clearer voices, night), the cast during the film, next episode by itself, keyboard shortcuts |
+| **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
+| **Torrents** | Built-in, in-process engine with seeking; its stream is served to your PC only. As with any torrent app, watching one also shares parts of it with other people (at most 2 Mbit/s) |
 | **Languages** | English, Português (Brasil), Español, Français, Deutsch; follows your system |
 | **Updates** | Signed, silent updates: downloaded in the background, installed when you're not using Tutio |
 | **Your data** | Full JSON export and restore. No ads, no tracking, no telemetry |
@@ -94,7 +101,7 @@ second. On phones, a 20 MB app; the target is 150 MB of memory on the home scree
 ## How the automatic mode decides
 
 For every title, Tutio queries all your enabled add-ons in parallel and waits a moment for the
-slow ones (12 seconds at most; later answers still join the next try). Each source gets a score:
+slow ones (12 seconds at most once there is something to play; later answers still join the next try). Each source gets a score:
 
 - **Picture**: the resolution you asked for wins; CAM/telesync rips are pushed to the bottom.
 - **Health**: direct sources start fast; torrents earn points for seeders and lose them when dead or huge.
@@ -111,8 +118,9 @@ broken add-on can't burn every try.
 
 | Status | Milestone |
 |:-:|---|
-| ✅ | **Windows alpha**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
-| ✅ | **Android phones alpha**: the same app, Media3 video, updates itself without a store |
+| ✅ | **Windows beta**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
+| ✅ | **Android phones beta**: the same app, Media3 video, updates itself without a store |
+| ✅ | **In the browser**: [app.tutio.online](https://app.tutio.online/), installable, opens without internet |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), same app and features |
 | 📺 | **TVs**: Android TV and Google TV (including Chromecast with Google TV), then Samsung (Tizen) and LG (webOS). Remote-first interface |
 | 👪 | **Family sharing across accounts**: let relatives with their own accounts inherit your add-ons |
@@ -133,18 +141,25 @@ open movies from the Blender Foundation (CC-BY).
 ## Privacy
 
 - Everything is stored locally first (SQLite in your user folder) and works offline.
-- Sync is opt-in. Only profiles, library, progress, seen marks, add-on addresses and the
-  account settings (the main profile, the family lock) travel; sources never leave your device. Rows are protected by per-user row-level security.
+- Sync is opt-in. Only profiles, library, lists, progress, seen marks, time watched, add-on addresses,
+  what each profile chose for itself (language, audio, subtitles, next episode, skipping intros) and
+  the account settings (the main profile, the family lock) travel; sources, searches, video quality,
+  sound and appearance never go to the account. Rows are protected by per-user row-level security.
 - Add-on addresses travel as they are. Some add-ons put a personal key in the address (a debrid
   key, for instance): with sync on, that key is stored in your cloud account, which only your
   account can read. On the device, the add-on list and the sign-in session are kept in Tutio's local database
   without extra encryption; moving them to the system's keychain is planned.
-- Delete your cloud account from Settings at any moment; it erases everything stored for it.
+- Delete your cloud account on your account's page (tutio.online/account) at any moment; it
+  erases everything stored for it.
+- Trakt and SIMKL get nothing until a profile connects them; then the app talks to them
+  directly (never through tutio.online), and the connection stays on that device only.
 - The app has no analytics, no ads and no third-party trackers. The update check is counted
   per day and platform, nothing else (no IP, no device). Names, posters and trailers in your
-  language come from TMDB, which gets the title's code and the language (and, like any
-  website, your device's request); you can turn that off. (The website, tutio.online, counts visits with Cloudflare Web Analytics, which sets
-  no cookies.)
+  language, the cast and the saga a movie is part of come from TMDB, which gets the title's code and the language (and, like any
+  website, your device's request); you can turn that off. Each profile's taste, for the suggestions in
+  Discover, is worked out on the device and never sent: TMDB gets the codes of a few titles it liked,
+  genres and people to look for and, for Tonight, a maximum length, under the same switch. (The
+  website, tutio.online, counts visits with Cloudflare Web Analytics, which sets no cookies.)
 
 ## Building from source
 
@@ -181,7 +196,7 @@ crates/tutio-core     add-on protocol, aggregation, automatic source ranking, SQ
 crates/tutio-stream   torrent engine + local HTTP range server (librqbit)
 crates/tutio-player   libmpv runtime binding (dynamic loading)
 supabase/             optional cloud sync: schema with RLS, sign-up function
-site/                 tutio.online (Cloudflare Worker)
+site/                 tutio.online (Cloudflare Worker); site/app: the account page on app.tutio.online
 assets/               branding and app icons
 scripts/              release helpers (version stamp, libmpv, installer art)
 ```
@@ -203,19 +218,35 @@ the apps that changed (Windows, Android or both). Pull request labels (`release:
 <details>
 <summary>Self-hosting sync</summary>
 
-Sync runs on any Supabase project, including the free tier:
+Sync runs on any Supabase project, including the free tier. From a copy of this repository:
 
 ```sh
-supabase link --project-ref <ref>
-supabase db push
-supabase functions deploy tutio-signup --no-verify-jwt
-supabase config push   # turns off direct sign-ups: accounts go through the throttled function
+pnpm supabase link --project-ref <ref>
+pnpm supabase db push --remote   # without --remote it would change a local database
+pnpm supabase functions deploy tutio-signup --no-verify-jwt
+pnpm supabase config push   # turns off direct sign-ups: accounts go through the throttled function
 ```
 
-Then in Tutio open Settings → Account and sync → "Use my own server" and paste the project URL and
-publishable key. `cargo test -p tutio-core --test live_sync -- --ignored` with
-`TUTIO_LIVE_URL` / `TUTIO_LIVE_KEY` set checks the whole flow with a throwaway account.
+Then, in the project's Auth settings, set up your own SMTP server and raise the limit of emails per
+hour (the push leaves it at 2). Creating an account emails a code, and Supabase's built-in mailer
+only reaches the project's own team.
+
+In Tutio, open Settings → Account and sync → "Use my own server" and paste the project URL and
+publishable key. To check it all, create an account in the app and sign in on a second device.
 </details>
+
+## Connected services
+
+Settings › Connected services links a profile to SIMKL with a short code typed on its site.
+From then on the player tells it what that profile watches (title, episode, progress) and the
+app brings in what was watched there. Nothing is sent before a profile connects, never from a
+kids profile, and disconnecting ends the session on the service.
+
+Trakt works the same way and is ready in the code; released versions offer it once Trakt
+approves Tutio's app for everyone.
+
+**Tutio uses Trakt but is not endorsed or certified by Trakt.** Tutio is not affiliated with
+SIMKL either.
 
 ## Contributing
 

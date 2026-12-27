@@ -14,9 +14,9 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// Release signing. keystore.properties (gitignored) holds storeFile, password and keyAlias:
-// locally it points at %USERPROFILE%\.tauri\tutio-android.jks, in CI the release job writes it
-// from secrets. Without it the release APK comes out unsigned (PR builds).
+// Release signing on this machine. keystore.properties (gitignored) holds storeFile, password and
+// keyAlias, and points at %USERPROFILE%\.tauri\tutio-android.jks. Without it the release APK comes
+// out unsigned: that is how CI builds it, and signs it in a job of its own (android-sign).
 val keystoreProperties = Properties().apply {
     val propFile = rootProject.file("keystore.properties")
     if (propFile.exists()) {
@@ -50,7 +50,6 @@ android {
     }
     buildTypes {
         getByName("debug") {
-            manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
@@ -94,24 +93,36 @@ rust {
 }
 
 dependencies {
-    implementation("androidx.webkit:webkit:1.14.0")
-    implementation("androidx.appcompat:appcompat:1.7.1")
-    implementation("androidx.activity:activity-ktx:1.10.1")
-    implementation("com.google.android.material:material:1.12.0")
-    implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation("androidx.webkit:webkit:1.18.0")
+    implementation("androidx.appcompat:appcompat:1.8.0")
+    implementation("androidx.activity:activity-ktx:1.13.1")
+    implementation("com.google.android.material:material:1.14.0")
+    implementation("androidx.lifecycle:lifecycle-process:2.11.1")
     // Video (PlayerPlugin): Media3 with HLS, the caption view, and ffmpeg audio for the
     // AC3/EAC3/DTS/TrueHD tracks common in films that phones can't decode themselves.
-    implementation("androidx.media3:media3-exoplayer:1.9.4")
-    implementation("androidx.media3:media3-exoplayer-hls:1.9.4")
-    implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
-    implementation("androidx.media3:media3-ui:1.9.4")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-dash:1.11.2")
+    implementation("androidx.media3:media3-ui:1.11.2")
+    // Headset buttons and media keys (SystemControls.kt).
+    implementation("androidx.media3:media3-session:1.11.2")
+    // Its newest release, built for Media3 1.9. Jellyfin's own apps ship it with 1.11 too: all it
+    // calls is still there. Check that again (a film with AC3 sound) when Media3 moves.
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     // Kotlin half of rustls-platform-verifier (Android trust store for Rust's HTTPS). Must
     // match the rustls-platform-verifier-android version in Cargo.lock.
     implementation("org.rustls:rustls-platform-verifier:0.2.0")
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.1.4")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
+    // Reads the sound modes' numbers and reference levels in SoundTest. The version the app
+    // already gets through Tauri (pinned below); org.json is only a stub on the plain JVM.
+    testImplementation("com.fasterxml.jackson.core:jackson-databind:2.13.5")
+}
+
+// SoundTest reads these two from the core: without them here, new numbers in the sound modes left
+// the task "up to date" and the tests of the old ones green.
+tasks.withType<Test>().configureEach {
+    inputs.files(listOf("src/sound.json", "tests/sound-cases.json").map { rootProject.file("../../../../../crates/tutio-core/$it") })
+        .withPathSensitivity(PathSensitivity.NONE)
 }
 
 // Jackson 2.14+ (Tauri asks for 2.15) links java.lang.BootstrapMethodError, which Android 7

@@ -1,31 +1,97 @@
 // Every command the backend registers (crates/tutio-shell/src/lib.rs plus each app's own),
 // with its arguments and what it returns. `invoke` in api.ts and the browser mock are typed
-// from this map, so a renamed command or a changed payload fails `pnpm check`.
-// commands.test.ts checks the list against the Rust registrations.
+// from this map. commands.test.ts checks the list against the Rust registrations, and
+// commands.contract.ts every argument and answer against the Rust types: a field changed on one
+// side only fails `pnpm check`. The browser's worker (crates/tutio-web) answers with types of its
+// own: scripts/command-types.test.mjs keeps them the shape of these.
 import type { Channel } from "@tauri-apps/api/core";
 import type {
   Addon,
   AddonResult,
   AddonsAccess,
   Binge,
+  Calendar,
   Candidate,
+  CatalogPage,
   CatalogRef,
+  CustomList,
   DiscoverCatalog,
+  EpisodeRef,
   ImportPreview,
   ImportReport,
+  KidsStatus,
   LibraryItem,
-  Localized,
   LocalizeItem,
-  Trailers,
+  Localized,
   Meta,
   MetaPreview,
+  Mood,
+  ForYou,
+  Person,
   PlaybackInfo,
+  Chapter,
+  SkipSegment,
   Profile,
   Progress,
+  Saga,
+  SeenMark,
   Stream,
   SyncInfo,
-  SeenMark,
+  TasteMark,
+  TitleCast,
+  Tonight,
+  Trailers,
 } from "./types";
+
+/** What the player is doing when it saves a position, for Trakt and SIMKL. */
+export type Playback = "playing" | "paused" | "stopped";
+
+/** What was watched since the last save, for the viewing log (crates/tutio-core/src/viewing.rs). */
+export interface Played {
+  /** Seconds the person spent: without pauses or stalls, and half the film's at 2x. */
+  secs: number;
+  /** Minutes this device's clock is ahead of UTC, for the person's own day. */
+  utcOffset: number;
+}
+
+/** The viewing log of the profile in use, as Settings shows it. */
+export interface ViewingStatus {
+  on: boolean;
+  empty: boolean;
+  /** This device is in an account, which keeps a copy. */
+  account: boolean;
+}
+
+export type TrackerService = "trakt" | "simkl";
+
+/** A connected service as Settings shows it (crates/tutio-shell/src/commands/trackers.rs). */
+export interface TrackerInfo {
+  service: TrackerService;
+  connected: boolean;
+  /** "Connected as …". */
+  user: string | null;
+  /** The service refused the connection: connect again. */
+  needsReconnect: boolean;
+  /** Unix seconds of the last import of its history. */
+  importedAt: number | null;
+  /** Older items that import left on the service, to keep the account under its sync caps. */
+  leftOut: number;
+  /** A code already shown that still works: it goes on waiting to be typed. */
+  connecting: ConnectCode | null;
+}
+
+/** The code to type on the service's site while connecting. */
+export interface ConnectCode {
+  userCode: string;
+  verificationUrl: string;
+  /** Seconds between polls. */
+  interval: number;
+  /** Seconds before the code stops working. */
+  expiresIn: number;
+}
+
+/** Where a connection attempt stands. */
+type Connecting = "pending" | "slowDown" | "connected" | "expired" | "denied";
 
 /** A command that takes no arguments. */
 type None = void;
@@ -76,7 +142,7 @@ export interface NoticeTexts {
   open: string;
 }
 
-export interface UpdateNotice {
+interface UpdateNotice {
   /** Tutio was just opened from the update notification: install now. */
   requested: boolean;
   /** Unix ms the ready update has waited for the person (Android), if it does ... */
@@ -90,11 +156,27 @@ export interface SearchRow {
   result: AddonResult<MetaPreview[]>;
 }
 
-export interface Insets {
+/** A search (crates/tutio-core/src/search.rs), in the order to show it. */
+export interface SearchResults {
+  /** The title that stands out: none, one, or a film and a series that answer equally well. */
+  top: MetaPreview[];
+  /** One per catalog asked, the most relevant first (also the ones that failed or found nothing). */
+  rows: SearchRow[];
+}
+
+interface Insets {
   top: number;
   bottom: number;
-  left?: number;
-  right?: number;
+  left: number;
+  right: number;
+}
+
+/** How the torrent being played is doing (crates/tutio-stream/src/lib.rs). */
+export interface LiveStats {
+  /** Peers connected now. */
+  peers: number;
+  /** The download speed, as text. */
+  speed: string;
 }
 
 export type Commands = {
@@ -111,38 +193,76 @@ export type Commands = {
     { transportUrl: string; kind: string; id: string; skip: number | null; genre: string | null },
     MetaPreview[]
   >;
+  catalog_page: Cmd<
+    { transportUrl: string; kind: string; id: string; skip: number | null; genre: string | null },
+    CatalogPage
+  >;
   meta: Cmd<{ kind: string; id: string }, Meta>;
   open_link: Cmd<{ url: string }, void>;
   app_ready: Cmd<{ stage: string }, void>;
   start_error: Cmd<None, string | null>;
   auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null }, Candidate[]>;
+  addons_answer: Cmd<None, boolean>;
   prefetch_sources: Cmd<{ kind: string; id: string }, number>;
   source_report: Cmd<
-    { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; sourceKey: string | null },
+    { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; sourceKey: string | null; servers: string[] | null },
     void
   >;
   source_stats_clear: Cmd<None, void>;
   streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
-  search: Cmd<{ query: string }, SearchRow[]>;
+  calendar: Cmd<{ retry: boolean }, Calendar>;
+  search: Cmd<{ query: string }, SearchResults>;
   localize: Cmd<{ items: LocalizeItem[]; locale: string }, (Localized | null)[]>;
   localize_available: Cmd<None, boolean>;
   trailers: Cmd<{ item: LocalizeItem; locale: string }, Trailers | null>;
+  title_cast: Cmd<{ title: LocalizeItem; episode: EpisodeRef | null }, TitleCast | null>;
+  person: Cmd<{ name: string; personId: number | null; title: LocalizeItem; locale: string }, Person | null>;
+  saga: Cmd<{ title: LocalizeItem; locale: string }, Saga | null>;
+  for_you: Cmd<{ refresh: boolean }, ForYou>;
+  tonight: Cmd<{ minutes: number | null; mood: Mood | null; evening: number; refresh: boolean }, Tonight>;
+  taste_starters: Cmd<None, MetaPreview[]>;
+  taste_marks: Cmd<None, TasteMark[]>;
+  taste_mark: Cmd<{ mark: TasteMark }, void>;
+  taste_unmark: Cmd<{ metaId: string }, void>;
   profiles_list: Cmd<None, { profiles: Profile[]; active: number }>;
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
   profile_delete: Cmd<{ id: number }, void>;
-  profile_switch: Cmd<{ id: number }, void>;
+  profile_switch: Cmd<{ id: number; pin: string | null }, void>;
+  kids_status: Cmd<None, KidsStatus>;
+  watch_history: Cmd<None, LibraryItem[]>;
+  forget_title: Cmd<{ uid: string; metaId: string }, void>;
+  import_watchlist: Cmd<{ uid: string; items: LibraryItem[] }, number>;
   continue_watching: Cmd<None, Progress[]>;
   progress_get: Cmd<{ videoId: string }, Progress | null>;
-  progress_save: Cmd<{ progress: Progress }, void>;
+  /** `unmoved`: the film is where it was last saved. The row stays as it is; the connected services
+   * hear what that changes for them (the apps only: a browser has none, and doesn't ask). */
+  progress_save: Cmd<{ progress: Progress; playback?: Playback | null; profile?: string | null; played?: Played | null; unmoved?: boolean | null }, void>;
   progress_remove: Cmd<{ metaId: string }, void>;
+  viewing_add: Cmd<{ title: { metaId: string; metaType: string; name: string }; played: Played; profile?: string | null }, void>;
+  viewing_status: Cmd<None, ViewingStatus>;
+  viewing_set: Cmd<{ on: boolean }, void>;
+  viewing_erase: Cmd<None, void>;
   library_list: Cmd<None, LibraryItem[]>;
   library_add: Cmd<{ metaId: string; metaType: string; name: string; poster: string | null }, void>;
   library_remove: Cmd<{ metaId: string }, void>;
+  lists_list: Cmd<None, CustomList[]>;
+  list_create: Cmd<{ name: string }, CustomList>;
+  list_rename: Cmd<{ uid: string; name: string }, void>;
+  list_delete: Cmd<{ uid: string }, void>;
+  list_items: Cmd<{ uid: string }, LibraryItem[]>;
+  lists_with: Cmd<{ metaId: string }, string[]>;
+  list_add: Cmd<{ uid: string; metaId: string; metaType: string; name: string; poster: string | null }, void>;
+  list_remove: Cmd<{ uid: string; metaId: string }, void>;
   watched_for: Cmd<{ metaId: string }, string[]>;
   watched_set: Cmd<{ items: SeenMark[]; seen: boolean }, void>;
+  seen_titles: Cmd<None, string[]>;
   setting_get: Cmd<{ key: string }, string | null>;
   setting_set: Cmd<{ key: string; value: string }, void>;
+  player_prefs_get: Cmd<None, unknown>;
+  player_prefs_set: Cmd<{ changes: unknown }, void>;
+  language_get: Cmd<None, string | null>;
+  language_set: Cmd<{ language: string }, void>;
   import_origins: Cmd<None, { nuvio: ImportPreview[] | null }>;
   import_nuvio: Cmd<{ separate: boolean }, ImportReport>;
   import_stremio: Cmd<{ email: string | null; password: string | null; authKey: string | null }, ImportReport>;
@@ -156,17 +276,28 @@ export type Commands = {
   player_command: Cmd<{ args: string[] }, void>;
   player_set: Cmd<{ name: string; value: string }, void>;
   player_stop: Cmd<None, void>;
-  torrent_stats: Cmd<None, Record<string, unknown> | null>;
+  /** `null`: no torrent plays, or it isn't live yet (before its metadata arrives). */
+  torrent_stats: Cmd<None, LiveStats | null>;
+  torrent_rest: Cmd<None, void>;
+  torrent_resume: Cmd<None, void>;
+  skip_segments: Cmd<{ kind: string; videoId: string; chapters: Chapter[]; duration: number }, SkipSegment[]>;
   sync_status: Cmd<None, SyncInfo>;
   sync_sign_up: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo | null>;
   sync_confirm_sign_up: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
   sync_sign_in: Cmd<{ email: string; password: string; locale: string | null }, SyncInfo>;
+  sync_request_code: Cmd<{ email: string }, void>;
+  sync_sign_in_code: Cmd<{ email: string; code: string; locale: string | null }, SyncInfo>;
   sync_request_reset: Cmd<{ email: string }, void>;
   sync_reset_password: Cmd<{ email: string; code: string; password: string; locale: string | null }, SyncInfo>;
   sync_now: Cmd<None, { pulled: number; pushed: number }>;
-  sync_sign_out: Cmd<{ defaultName: string | null; force: boolean | null }, void>;
-  sync_delete_account: Cmd<None, void>;
+  sync_sign_out: Cmd<{ defaultName: string | null; force: boolean | null; keep: boolean | null }, boolean>;
   sync_configure: Cmd<{ url: string; key: string }, SyncInfo>;
+  trackers_status: Cmd<None, TrackerInfo[]>;
+  tracker_connect: Cmd<{ service: TrackerService }, ConnectCode>;
+  tracker_poll: Cmd<{ service: TrackerService }, Connecting>;
+  tracker_cancel: Cmd<{ service: TrackerService }, void>;
+  tracker_import: Cmd<{ service: TrackerService }, { watched: number; progress: number; leftOut: number }>;
+  tracker_disconnect: Cmd<{ service: TrackerService }, void>;
   update_status: Cmd<None, UpdateStatus>;
   update_check: Cmd<None, UpdateStatus>;
   update_apply: Cmd<None, void>;
@@ -174,7 +305,36 @@ export type Commands = {
   update_notice: Cmd<{ texts: NoticeTexts }, UpdateNotice>;
   // The apps' own commands (apps/*/src-tauri/src/lib.rs).
   device_insets: Cmd<None, Insets>;
+  discord_available: Cmd<None, boolean>;
+  discord_presence: Cmd<{ now: NowPlaying | null }, void>;
+  addon_links_on: Cmd<None, boolean>;
+  addon_links_set: Cmd<{ on: boolean }, void>;
+  addon_link_take: Cmd<None, string | null>;
+  media_controls: Cmd<{ now: MediaPanel | null }, void>;
 };
+
+/** What the player tells the desktop's Discord "Watching" (`tutio_core::presence::NowPlaying`). */
+export interface NowPlaying {
+  title: string;
+  season: number | null;
+  episode: number | null;
+  episodeTitle: string | null;
+  poster: string | null;
+  positionSecs: number;
+  durationSecs: number | null;
+  paused: boolean;
+}
+
+/** What Windows' media panel shows, and which buttons it has (apps/desktop `media.rs`). */
+export interface MediaPanel {
+  title: string;
+  /** The series, for an episode. */
+  show: string | null;
+  poster: string | null;
+  /** There is a next episode to go to. */
+  next: boolean;
+  paused: boolean;
+}
 
 export type CommandName = keyof Commands;
 export type ArgsOf<K extends CommandName> = Commands[K]["args"];
@@ -192,35 +352,68 @@ const names: { [K in CommandName]: true } = {
   discover_catalogs: true,
   cache_clear: true,
   catalog: true,
+  catalog_page: true,
   meta: true,
   open_link: true,
   app_ready: true,
   start_error: true,
   auto_sources: true,
+  addons_answer: true,
   prefetch_sources: true,
   source_report: true,
   source_stats_clear: true,
   streams: true,
+  calendar: true,
   search: true,
   localize: true,
   localize_available: true,
   trailers: true,
+  title_cast: true,
+  person: true,
+  saga: true,
+  for_you: true,
+  tonight: true,
+  taste_starters: true,
+  taste_marks: true,
+  taste_mark: true,
+  taste_unmark: true,
   profiles_list: true,
   profile_create: true,
   profile_update: true,
   profile_delete: true,
   profile_switch: true,
+  kids_status: true,
+  watch_history: true,
+  forget_title: true,
+  import_watchlist: true,
   continue_watching: true,
   progress_get: true,
   progress_save: true,
   progress_remove: true,
+  viewing_add: true,
+  viewing_status: true,
+  viewing_set: true,
+  viewing_erase: true,
   library_list: true,
   library_add: true,
   library_remove: true,
+  lists_list: true,
+  list_create: true,
+  list_rename: true,
+  list_delete: true,
+  list_items: true,
+  lists_with: true,
+  list_add: true,
+  list_remove: true,
   watched_for: true,
   watched_set: true,
+  seen_titles: true,
   setting_get: true,
   setting_set: true,
+  player_prefs_get: true,
+  player_prefs_set: true,
+  language_get: true,
+  language_set: true,
   import_origins: true,
   import_nuvio: true,
   import_stremio: true,
@@ -232,21 +425,37 @@ const names: { [K in CommandName]: true } = {
   player_set: true,
   player_stop: true,
   torrent_stats: true,
+  torrent_rest: true,
+  torrent_resume: true,
+  skip_segments: true,
   sync_status: true,
   sync_sign_up: true,
   sync_confirm_sign_up: true,
   sync_sign_in: true,
+  sync_request_code: true,
+  sync_sign_in_code: true,
   sync_request_reset: true,
   sync_reset_password: true,
   sync_now: true,
   sync_sign_out: true,
-  sync_delete_account: true,
   sync_configure: true,
+  trackers_status: true,
+  tracker_connect: true,
+  tracker_poll: true,
+  tracker_cancel: true,
+  tracker_import: true,
+  tracker_disconnect: true,
   update_status: true,
   update_check: true,
   update_apply: true,
   update_hold: true,
   update_notice: true,
   device_insets: true,
+  discord_available: true,
+  discord_presence: true,
+  addon_links_on: true,
+  addon_links_set: true,
+  addon_link_take: true,
+  media_controls: true,
 };
 export const COMMANDS = Object.keys(names) as CommandName[];

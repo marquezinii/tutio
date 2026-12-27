@@ -1,8 +1,14 @@
-//! Files the person keeps (backups) go to the phone's shared Downloads, through the Kotlin
-//! `FilesPlugin`. Tauri's `download_dir()` on Android is the app's own folder: no files app
-//! shows it, and it is deleted with the app, taking the backup with it.
+//! Files the person keeps (backups) go to the phone's shared Downloads, or where they choose on
+//! older versions, through the Kotlin `FilesPlugin`. Tauri's `download_dir()` on Android is the
+//! app's own folder: no files app shows it, and it is deleted with the app, taking the backup
+//! with it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use anyhow::Context;
 use serde_json::{Value, json};
+
+static NEXT_EXPORT: AtomicU64 = AtomicU64::new(0);
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Wry};
 use tutio_shell::BoxFuture;
@@ -30,16 +36,19 @@ fn saver(
     Box::pin(async move { save_download(&app, &name, bytes).await })
 }
 
-/// Save `bytes` as `name` in the shared Downloads and return where the person finds it
-/// ("Downloads/<name>"; Android renames a file that would clash). Android 10+ only, where
-/// MediaStore needs no storage permission; older versions answer an error and the caller
-/// keeps the file in the app's folder.
+/// Save `bytes` as `name` and return where the person finds it: "Downloads/<name>" (Android
+/// renames a file that would clash), or its name alone below Android 10, where the person says
+/// where it goes (`backup_cancelled` when they don't).
 pub async fn save_download(app: &AppHandle, name: &str, bytes: Vec<u8>) -> anyhow::Result<String> {
     // Handed over as a file, like the update APK: no megabytes of base64 through the bridge.
     let dir = app.path().app_cache_dir()?.join("exports");
-    tokio::fs::create_dir_all(&dir).await?;
-    let staged = dir.join(name);
-    tokio::fs::write(&staged, &bytes).await?;
+    let seq = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
+    let staged = dir.join(format!("{seq}-{name}"));
+    let written = async {
+        tokio::fs::create_dir_all(&dir).await?;
+        tokio::fs::write(&staged, &bytes).await
+    };
+    written.await.context("storage_failed")?;
     let handle = app.state::<Handle>().0.clone();
     let saved = handle
         .run_mobile_plugin_async::<Value>(
@@ -54,10 +63,6 @@ pub async fn save_download(app: &AppHandle, name: &str, bytes: Vec<u8>) -> anyho
         .map_err(anyhow::Error::from);
     tokio::fs::remove_file(&staged).await.ok();
     let saved = saved?;
-    let shown = saved
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or(name)
-        .to_owned();
-    Ok(format!("Downloads/{shown}"))
+    let place = saved.get("place").and_then(Value::as_str).unwrap_or(name);
+    Ok(place.to_owned())
 }

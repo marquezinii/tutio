@@ -4,8 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::RwLock;
-use tutio_core::store::SEEDED_PROFILE;
-use tutio_core::{Addon, AddonClient, CINEMETA_URL, OPENSUBTITLES_URL, Store, keys};
+use tutio_core::{Addon, AddonClient, Store, keys};
 use tutio_stream::StreamEngine;
 
 use crate::player::{NewPlayer, SharedPlayer};
@@ -35,84 +34,47 @@ pub struct AppState {
     pub sync_lock: tokio::sync::Mutex<()>,
     /// Torrent currently feeding the player, closed when playback stops.
     pub active_torrent: Mutex<Option<String>>,
+    /// Bumped whenever the player screen is left or is back: a torrent's rest still waiting for
+    /// its time is called off. Held while the torrent is stopped or started, so one never
+    /// overtakes the other.
+    pub torrent_turn: tokio::sync::Mutex<u64>,
     /// Bumped by every play/stop, so a slow attempt that finishes after the player moved on
     /// (automatic mode skipping a source) is discarded instead of hijacking playback.
     pub play_gen: std::sync::atomic::AtomicU64,
+    /// Counts the choices made in the player's subtitle menu: subtitles still downloading when
+    /// one is made never switch themselves on over it (R-PLAY-10).
+    pub sub_picks: std::sync::atomic::AtomicU64,
     /// Held while `play` checks it is still current and loads, and while `player_stop` moves
     /// the generation on and stops: a stop can't fall between a play's check and its load.
     pub play_lock: Mutex<()>,
-    /// Titles and art in the app's language (None: the build has no TMDB token).
-    pub tmdb: Option<tutio_core::tmdb::Tmdb>,
-    /// Limits requests to TMDB at once, across every batch the UI sends.
-    pub tmdb_gate: tokio::sync::Semaphore,
-    /// TMDB failures in a row: past a few, it rests for a few minutes.
-    pub tmdb_breaker: Mutex<crate::tmdb_gate::Breaker>,
+    /// TMDB (titles and art in the app's language, trailers, people, the kids filter), with
+    /// its gate and rest (`tutio_core::tmdb_service`). Unavailable when the build has no token.
+    pub tmdb: tutio_core::tmdb_service::TmdbService,
     /// A player build holds `player` (see [`AppState::player_now`]).
     player_building: AtomicBool,
+    /// The default add-ons are being installed ([`Self::offer_default_addons`]).
+    offering_defaults: AtomicBool,
+    /// The player that got the starting volume (see [`AppState::first_title_on`]).
+    started_at_volume: Mutex<Option<std::sync::Weak<dyn crate::player::Player>>>,
     cache_dir: PathBuf,
     /// Automatic mode's links gathered lately (the next episode's, prefetched).
-    pub sources: Arc<crate::sources_cache::SourceCache>,
+    pub sources: Arc<tutio_core::sources::SourceCache>,
+    /// Held while a PIN is checked, so two tries at once can't both count from the same
+    /// record (the record itself is in the store: `tutio_core::store::PinTries`).
+    pub pin_turn: Mutex<()>,
+    /// Trakt and SIMKL (each `None` inside when the build has no client id for it).
+    pub trackers: Arc<tutio_core::trackers::Trackers>,
+    /// Read-held while the player's news is on its way to them: closing waits on it for a moment.
+    pub tracker_sends: Arc<tokio::sync::RwLock<()>>,
+    /// What the services were last told about the player (`tutio_core::trackers::Scrobbler`).
+    pub scrobbler: Mutex<tutio_core::trackers::Scrobbler>,
 }
 
 pub type Shared<'a> = tauri::State<'a, AppState>;
 
-/// Last sync outcome, shown in Settings.
-#[derive(Debug, Clone, Default, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncStatus {
-    pub last_sync: Option<i64>,
-    pub error: Option<String>,
-    /// The last error was the server refusing this device's sign-in: signing in again (same
-    /// account) is the fix, and keeps what hasn't been sent yet.
-    pub needs_sign_in: bool,
-}
-
-impl SyncStatus {
-    pub fn failed(&mut self, e: &tutio_core::Error) {
-        self.error = Some(e.to_string());
-        self.needs_sign_in = e.is_auth_failure();
-    }
-
-    pub fn succeeded(&mut self, at: i64) {
-        self.last_sync = Some(at);
-        self.error = None;
-        self.needs_sign_in = false;
-    }
-}
-
-/// A self-hosted sync server from Settings: `Ok(None)` when both fields are empty (the official
-/// server), `Ok(Some((url, key)))` when both are filled and the address is safe to send a
-/// password to. The URL comes back normalized, without a trailing slash.
-pub fn custom_server(url: &str, key: &str) -> Result<Option<(String, String)>, &'static str> {
-    let (url, key) = (url.trim(), key.trim());
-    match (url.is_empty(), key.is_empty()) {
-        (true, true) => return Ok(None),
-        (false, false) => {}
-        _ => return Err("sync_server_incomplete"),
-    }
-    let parsed = url::Url::parse(url).map_err(|_| "sync_server_insecure")?;
-    let host = parsed.host().ok_or("sync_server_insecure")?;
-    let secure = match parsed.scheme() {
-        "https" => true,
-        // Plain http only where nobody else is on the way: this computer or the home network.
-        "http" => is_local_host(&host),
-        _ => false,
-    };
-    if !secure {
-        return Err("sync_server_insecure");
-    }
-    let normalized = parsed.as_str().trim_end_matches('/').to_owned();
-    Ok(Some((normalized, key.to_owned())))
-}
-
-/// Loopback, private LAN (RFC 1918), link-local, or IPv6 unique-local (fc00::/7).
-fn is_local_host(host: &url::Host<&str>) -> bool {
-    match host {
-        url::Host::Domain(d) => *d == "localhost",
-        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        url::Host::Ipv6(ip) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
-    }
-}
+/// Last sync outcome, shown in Settings (`tutio_core::sync::SyncStatus`).
+pub use tutio_core::sync::SyncStatus;
+pub use tutio_core::sync::custom_server;
 
 /// The TMDB token is baked in at build time (`TUTIO_TMDB_TOKEN`, a CI secret); the same
 /// variable at run time wins, to try a token on a development machine without rebuilding.
@@ -123,66 +85,97 @@ pub fn tmdb_token() -> Option<String> {
         .filter(|t| !t.trim().is_empty())
 }
 
-/// The official backend is baked in at build time (`TUTIO_SUPABASE_URL` / `_KEY`);
-/// a self-hosted one can be set in Settings and wins over it. A self-hosted address that is
-/// set but incomplete or unsafe leaves sync unavailable: it never falls back to the official
-/// server, which would take a password typed for another one.
-pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
-    let url = store
-        .setting(keys::SYNC_URL)
+/// A tracker's public client id, baked in at build time (`TUTIO_TRAKT_CLIENT_ID`,
+/// `TUTIO_SIMKL_CLIENT_ID`, CI secrets); the same variable at run time wins, to try one on a
+/// development machine. Without it the service doesn't show (the integrations design, §1).
+fn tracker_client_id(runtime: &str, built: Option<&str>) -> Option<String> {
+    std::env::var(runtime)
         .ok()
-        .flatten()
-        .unwrap_or_default();
-    let key = store
-        .setting(keys::SYNC_KEY)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    let (url, key) = if url.trim().is_empty() {
-        // CI always defines these; they are empty until the official backend exists.
-        (
-            option_env!("TUTIO_SUPABASE_URL")
-                .filter(|v| !v.trim().is_empty())?
-                .to_owned(),
-            option_env!("TUTIO_SUPABASE_KEY")
-                .filter(|v| !v.trim().is_empty())?
-                .to_owned(),
-        )
-    } else {
-        custom_server(&url, &key).ok()??
-    };
-    Some(tutio_core::sync::Cloud {
-        url: url.trim().to_owned(),
-        anon_key: key.trim().to_owned(),
-    })
+        .or_else(|| built.map(str::to_owned))
+        .filter(|t| !t.trim().is_empty())
 }
+
+/// The services this build can reach.
+pub fn tracker_services(client: &AddonClient) -> tutio_core::trackers::Trackers {
+    use tutio_core::trackers::{Simkl, Trackers, Trakt};
+    let trakt = tracker_client_id(
+        "TUTIO_TRAKT_CLIENT_ID",
+        option_env!("TUTIO_TRAKT_CLIENT_ID"),
+    )
+    .map(|id| Trakt::new(client.clone(), &id));
+    let simkl = tracker_client_id(
+        "TUTIO_SIMKL_CLIENT_ID",
+        option_env!("TUTIO_SIMKL_CLIENT_ID"),
+    )
+    .map(|id| Simkl::new(client.clone(), &id));
+    Trackers::new(trakt, simkl)
+}
+
+/// The official sync server this build carries (CI always defines both; empty without one).
+fn built_server() -> Option<(&'static str, &'static str)> {
+    Some((
+        option_env!("TUTIO_SUPABASE_URL")?,
+        option_env!("TUTIO_SUPABASE_KEY")?,
+    ))
+}
+
+/// The official backend is baked in at build time (`TUTIO_SUPABASE_URL` / `_KEY`); a
+/// self-hosted one set in Settings wins over it (`tutio_core::sync::cloud_config`).
+pub fn cloud_config(store: &Store) -> Option<tutio_core::sync::Cloud> {
+    tutio_core::sync::cloud_config(store, built_server())
+}
+
+/// The state, once setup handed it to Tauri: `manage` comes after `init` returns, and a task
+/// `init` started would panic on `state()` before that (with panic=abort, closing the app).
+async fn managed(app: &AppHandle) -> tauri::State<'_, AppState> {
+    loop {
+        if let Some(state) = app.try_state::<AppState>() {
+            return state;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// A little after opening, reads the installed add-ons' manifests again (R-ADD-10): what one
+/// gained since then (a year, a catalog) shows at once.
+fn refresh_manifests(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(tutio_core::manifests::AFTER_START).await;
+        let state = managed(&handle).await;
+        match tutio_core::manifests::refresh(&state.client, &state.store).await {
+            Ok(true) if state.reload_addons().await.is_ok() => {
+                let _ = handle.emit("addons-changed", ());
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "could not read the add-ons' manifests again"),
+        }
+    });
+}
+
+/// The database, in the app's data folder.
+pub(crate) const DATABASE: &str = "tutio.db";
 
 impl AppState {
     pub fn init(app: &AppHandle, new_player: NewPlayer) -> anyhow::Result<Self> {
         let data_dir = app.path().app_data_dir()?;
         std::fs::create_dir_all(&data_dir)?;
-        let store = Store::open(data_dir.join("tutio.db"))?;
+        let store = Store::open(data_dir.join(DATABASE))?;
         // Responses older than a month are never shown again; keep the file small.
         let _ = store.cache_prune(30 * 24 * 3600);
         // Links nobody played for a month say nothing any more.
         let _ = store.prune_source_records(30 * 24 * 3600);
         let addons = store.addons()?;
-        let profiles = store.profiles()?;
-        let profile = store
-            .setting(keys::ACTIVE_PROFILE)?
-            .and_then(|v| v.parse::<i64>().ok())
-            .filter(|id| profiles.iter().any(|p| p.id == *id))
-            .or_else(|| profiles.first().map(|p| p.id))
-            .unwrap_or(SEEDED_PROFILE);
+        let profile = store.starting_profile()?;
 
         let cloud = cloud_config(&store);
-        let session = store
-            .setting(keys::SYNC_SESSION)?
-            .and_then(|v| serde_json::from_str::<tutio_core::sync::Session>(&v).ok());
+        let session = tutio_core::sync::saved_session(&store);
 
         let client = AddonClient::default();
-        let tmdb =
-            tmdb_token().and_then(|t| tutio_core::tmdb::Tmdb::new(client.http().clone(), &t));
+        let trackers = Arc::new(tracker_services(&client));
+        let tmdb = tutio_core::tmdb_service::TmdbService::new(
+            tmdb_token().and_then(|t| tutio_core::tmdb::Tmdb::new(client.http().clone(), &t)),
+        );
         let state = Self {
             store: Mutex::new(store),
             client,
@@ -196,114 +189,153 @@ impl AppState {
             sync_status: Mutex::new(SyncStatus::default()),
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
+            torrent_turn: Default::default(),
             play_gen: Default::default(),
+            sub_picks: Default::default(),
             play_lock: Mutex::new(()),
             tmdb,
-            tmdb_gate: tokio::sync::Semaphore::new(crate::tmdb_gate::PARALLEL),
-            tmdb_breaker: Default::default(),
             player_building: Default::default(),
+            offering_defaults: Default::default(),
+            started_at_volume: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             sources: Default::default(),
+            pin_turn: Default::default(),
+            trackers,
+            tracker_sends: Arc::default(),
+            scrobbler: Default::default(),
             new_player,
         };
-
-        // The same starting set as Stremio: catalog/metadata and subtitles. Each is offered
-        // until it installs once (an offline first launch tries again next time), and never
-        // again after that: removing one sticks, and removing them all doesn't bring them back.
-        let defaults: Vec<&'static str> = {
-            let st = state.store.lock().unwrap();
-            let installed = |url: &str| {
-                state
-                    .addons
-                    .try_read()
-                    .is_ok_and(|a| a.iter().any(|a| a.transport_url == url))
-            };
-            [CINEMETA_URL, OPENSUBTITLES_URL]
-                .into_iter()
-                .filter(|url| {
-                    let key = default_marker(url);
-                    if st.setting(&key).ok().flatten().is_some() {
-                        return false;
-                    }
-                    // Already here, or removed by the person: settled.
-                    if installed(url) || st.addon_was_removed(url).unwrap_or(false) {
-                        let _ = st.set_setting(&key, "1");
-                        return false;
-                    }
-                    true
-                })
-                .collect()
-        };
-        if !defaults.is_empty() {
-            let handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                // This runs before setup hands the state to Tauri (`manage` comes after `init`
-                // returns); `state()` would panic, and with panic=abort close the app.
-                let state = loop {
-                    if let Some(state) = handle.try_state::<AppState>() {
-                        break state;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                };
-                for url in defaults {
-                    match state.install_addon(url).await {
-                        Ok(_) => {
-                            let st = state.store.lock().unwrap();
-                            let _ = st.mark_default_addon(url);
-                            // Marked only once it worked, so an offline first launch tries again.
-                            let _ = st.set_setting(&default_marker(url), "1");
-                            drop(st);
-                            let _ = handle.emit("addons-changed", ());
-                        }
-                        Err(e) => {
-                            tracing::warn!(error = %e, url, "could not install default addon")
-                        }
-                    }
-                }
-            });
+        state.offer_default_addons(app);
+        if state.addons.try_read().is_ok_and(|a| !a.is_empty()) {
+            refresh_manifests(app);
         }
         Ok(state)
     }
 
+    /// The default add-ons this device hasn't settled yet (`Store::pending_default_addons`).
+    fn pending_default_addons(&self) -> Vec<&'static str> {
+        let installed: Vec<String> = self
+            .addons
+            .try_read()
+            .map(|a| a.iter().map(|a| a.transport_url.clone()).collect())
+            .unwrap_or_default();
+        let installed: Vec<&str> = installed.iter().map(String::as_str).collect();
+        self.store
+            .lock()
+            .unwrap()
+            .pending_default_addons(&installed)
+    }
+
+    /// Installs the default add-ons still pending (R-ADD-1), in the background and one try at a
+    /// time. Called by `init`, after signing out, and every minute on screen until they are in:
+    /// a first opening without internet has them once it is back.
+    pub(crate) fn offer_default_addons(&self, app: &AppHandle) {
+        let defaults = self.pending_default_addons();
+        if defaults.is_empty() || self.offering_defaults.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let state = managed(&handle).await;
+            for url in defaults {
+                match state.install_addon(url).await {
+                    Ok(_) => {
+                        // Settled only once it worked: until then it is tried again.
+                        let _ = state.store.lock().unwrap().settle_default_addon(url);
+                        let _ = handle.emit("addons-changed", ());
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, url, "could not install default addon")
+                    }
+                }
+            }
+            state.offering_defaults.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// The profile in use. Whoever holds this lock and the store's takes the store's first.
     pub fn profile(&self) -> i64 {
         *self.profile.lock().unwrap()
     }
 
-    /// After a sync the active profile may be gone (merged into the account's copy, or deleted
-    /// on another device). Falls back to the first profile; returns true when it switched.
-    pub fn ensure_active_profile(&self) -> bool {
-        let st = self.store.lock().unwrap();
-        let profiles = st.profiles().unwrap_or_default();
-        let mut active = self.profile.lock().unwrap();
-        if profiles.iter().any(|p| p.id == *active) {
-            return false;
-        }
-        let Some(first) = profiles.first() else {
-            return false;
-        };
-        *active = first.id;
-        let _ = st.set_setting(keys::ACTIVE_PROFILE, &first.id.to_string());
-        true
+    /// A setting as saved, for the commands that read one and carry on without it: one that
+    /// can't be read counts as unset.
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.store.lock().unwrap().setting(key).ok().flatten()
     }
 
-    /// Whether the active profile is the main profile (the same one on every device). The
-    /// rule is the core's (`Store::is_main_profile`).
-    pub fn is_main_profile(&self) -> bool {
-        let active = *self.profile.lock().unwrap();
+    /// The language of whoever is using Tutio (`Store::language`); empty until one is settled.
+    pub fn language(&self) -> String {
+        let active = self.profile();
+        let store = self.store.lock().unwrap();
+        store.language(active).ok().flatten().unwrap_or_default()
+    }
+
+    /// After a sync the active profile may be gone: the first one takes its place
+    /// (`Store::replace_missing_profile`). Returns true when it switched.
+    pub fn ensure_active_profile(&self) -> bool {
+        // The store before the profile, as in the commands that hold both.
+        let store = self.store.lock().unwrap();
+        let mut active = self.profile.lock().unwrap();
+        match store.replace_missing_profile(*active) {
+            Ok(Some(first)) => {
+                *active = first;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether Discord may hear what the profile in use watches: the device's switch is on and
+    /// it is not a kids profile (`tutio_core::presence::may_show`). Asked at every update, so a
+    /// kids profile never sends anything even with the switch left on by someone else. A
+    /// database that can't say counts as no.
+    pub fn presence_allowed(&self) -> bool {
+        let active = self.profile();
         let st = self.store.lock().unwrap();
-        st.is_main_profile(active).unwrap_or(true)
+        let switch = st.setting(keys::DISCORD_PRESENCE).ok().flatten();
+        let kids = st.is_kids(active).unwrap_or(true);
+        tutio_core::presence::may_show(tutio_core::presence::switched_on(switch.as_deref()), kids)
+    }
+
+    /// Importing, restoring a backup, signing out and pointing sync elsewhere are not for a
+    /// kids profile (`Store::may_manage_device`, R-PROF-10).
+    pub fn check_manage_device(&self) -> Result<(), String> {
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        st.check_manage_device(active).map_err(|e| e.to_string())
     }
 
     /// Add-ons are shared by every profile. With the family lock on, the other profiles use
     /// them as they are (grandparents can't break the setup by accident): `Store::may_change_addons`.
     pub fn check_family_lock(&self) -> Result<(), String> {
-        let active = *self.profile.lock().unwrap();
-        let may = self.store.lock().unwrap().may_change_addons(active);
-        if may.unwrap_or(true) {
-            Ok(())
-        } else {
-            Err("addons_locked".into())
-        }
+        let active = self.profile();
+        let st = self.store.lock().unwrap();
+        st.check_family_lock(active).map_err(|e| e.to_string())
+    }
+
+    /// Whether the profile in use is a kids profile, and why nothing shows when it is.
+    pub fn kids_status(&self) -> tutio_core::tmdb_service::KidsStatus {
+        self.tmdb.kids_status(&self.store, self.profile())
+    }
+
+    /// Refuses a title a kids profile may not see (`kids_blocked`).
+    pub async fn check_kids_title(&self, kind: &str, id: &str) -> Result<(), String> {
+        self.tmdb
+            .check_kids_title(&self.store, self.profile(), kind, id)
+            .await
+            .map_err(str::to_owned)
+    }
+
+    /// Keeps the entries of `list` a kids profile may see (all of them for anyone else).
+    pub async fn kids_keep<T>(
+        &self,
+        list: Vec<T>,
+        title: impl Fn(&T) -> tutio_core::tmdb_service::TitleRef,
+    ) -> Vec<T> {
+        self.tmdb
+            .kids_keep(&self.store, self.profile(), list, title)
+            .await
     }
 
     /// Addons that should be queried (installed and enabled), in user order.
@@ -317,28 +349,18 @@ impl AppState {
             .collect()
     }
 
-    /// Re-read the addon list from the database after bulk changes.
+    /// Re-read the addon list from the database after bulk changes. Read with the list already
+    /// held: one installed while this waited for it would be missing until the next start.
     pub async fn reload_addons(&self) -> anyhow::Result<()> {
-        let fresh = self.store.lock().unwrap().addons()?;
-        *self.addons.write().await = fresh;
+        let mut addons = self.addons.write().await;
+        *addons = self.store.lock().unwrap().addons()?;
         Ok(())
     }
 
-    pub async fn install_addon(&self, url: &str) -> anyhow::Result<Addon> {
-        let addon = self.client.install(url).await?;
-        {
-            let st = self.store.lock().unwrap();
-            st.upsert_addon(&addon)?;
-            // Adding an add-on that is here but switched off switches it back on: the list
-            // shows it on, so the store (and the account) must say so too.
-            if st
-                .addons()?
-                .iter()
-                .any(|a| a.transport_url == addon.transport_url && !a.enabled)
-            {
-                st.set_addon_enabled(&addon.transport_url, true)?;
-            }
-        }
+    /// The add-on installed, and whether its address is new here (`Store::install_addon`).
+    pub async fn install_addon(&self, url: &str) -> anyhow::Result<(Addon, bool)> {
+        let addon = self.client.install_typed(url).await?;
+        let new = self.store.lock().unwrap().install_addon(&addon)?;
         let mut addons = self.addons.write().await;
         match addons
             .iter_mut()
@@ -347,7 +369,7 @@ impl AppState {
             Some(existing) => *existing = addon.clone(),
             None => addons.push(addon.clone()),
         }
-        Ok(addon)
+        Ok((addon, new))
     }
 
     /// The torrent engine, started if none is running.
@@ -361,7 +383,6 @@ impl AppState {
         Ok(engine)
     }
 
-    /// The torrent engine if one is running (nothing to close or report otherwise).
     /// What a crash or a killed app left in the torrent cache: cleared while no engine runs
     /// (holding the start lock, so a first play waits for it).
     pub async fn clear_stale_cache(&self) {
@@ -374,6 +395,7 @@ impl AppState {
         }
     }
 
+    /// The torrent engine if one is running (nothing to close or report otherwise).
     pub fn running_engine(&self) -> Option<Arc<StreamEngine>> {
         self.engine.lock().unwrap().clone()
     }
@@ -411,6 +433,20 @@ impl AppState {
         shared_or_built_now(&self.player, &self.player_building, || {
             (self.new_player)(app)
         })
+    }
+}
+
+impl AppState {
+    /// Whether this is the first title `player` gets: true once for each player. By the player
+    /// and not by the process, which can outlive its window and build another for the next one
+    /// ([`crate::closing`]).
+    pub(crate) fn first_title_on(&self, player: &SharedPlayer) -> bool {
+        let mut last = self.started_at_volume.lock().unwrap();
+        // The Weak keeps the address taken, so a later player can't be mistaken for this one.
+        let this = Arc::downgrade(player);
+        let known = last.as_ref().is_some_and(|p| p.ptr_eq(&this));
+        *last = Some(this);
+        !known
     }
 }
 
@@ -456,23 +492,19 @@ fn fill<T: Clone>(
     building: &AtomicBool,
     build: impl FnOnce() -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
+    struct Reset<'a>(&'a AtomicBool);
+    impl Drop for Reset<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
     if let Some(p) = held.as_ref() {
         return Ok(p.clone());
     }
     building.store(true, Ordering::SeqCst);
-    let built = build();
-    building.store(false, Ordering::SeqCst);
-    Ok(held.insert(built?).clone())
-}
-
-/// Device setting saying a stock add-on was offered here. OpenSubtitles keeps the key copies
-/// from before this marker already have.
-fn default_marker(url: &str) -> String {
-    if url == OPENSUBTITLES_URL {
-        keys::DEFAULTS_OPENSUBTITLES.into()
-    } else {
-        keys::DEFAULTS_CINEMETA.into()
-    }
+    let _reset = Reset(building);
+    let built = build()?;
+    Ok(held.insert(built).clone())
 }
 
 /// Test seam: the state without a Tauri app (no player, no TMDB, nothing on disk but the
@@ -494,14 +526,20 @@ impl AppState {
             sync_status: Mutex::new(SyncStatus::default()),
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
+            torrent_turn: Default::default(),
             play_gen: Default::default(),
+            sub_picks: Default::default(),
             play_lock: Mutex::new(()),
-            tmdb: None,
-            tmdb_gate: tokio::sync::Semaphore::new(crate::tmdb_gate::PARALLEL),
-            tmdb_breaker: Default::default(),
+            tmdb: tutio_core::tmdb_service::TmdbService::new(None),
             player_building: Default::default(),
+            offering_defaults: Default::default(),
+            started_at_volume: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
+            pin_turn: Default::default(),
+            trackers: Arc::new(tutio_core::trackers::Trackers::new(None, None)),
+            tracker_sends: Arc::default(),
+            scrobbler: Default::default(),
             new_player: Box::new(|_| anyhow::bail!("no player in tests")),
         }
     }
@@ -509,11 +547,24 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::custom_server;
-
     use super::AppState;
     use tutio_core::Store;
     use tutio_core::keys::{FAMILY_LOCK, MAIN_PROFILE};
+
+    /// The store first, then the profile in use, everywhere: a sync ending while the page lists
+    /// the profiles used to take them the other way round, and the app froze.
+    #[test]
+    fn the_profile_is_never_held_while_waiting_for_the_store() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let store = state.store.lock().unwrap();
+        std::thread::scope(|s| {
+            let sync = s.spawn(|| state.ensure_active_profile());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(state.profile.try_lock().is_ok());
+            drop(store);
+            assert!(!sync.join().unwrap());
+        });
+    }
 
     /// Stopping the engine forgets the torrent that was playing on it: the next play of the
     /// same hash runs on a new engine, and closing the old one's would delete it there.
@@ -527,6 +578,30 @@ mod tests {
             .unwrap()
             .block_on(state.stop_engine());
         assert!(state.active_torrent.lock().unwrap().is_none());
+    }
+
+    /// The add-on list read again while another add-on is being installed (what the installed
+    /// ones gained, R-ADD-10, and a sync do that by themselves) doesn't lose the new one.
+    #[test]
+    fn the_addons_read_again_include_one_installed_meanwhile() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        runtime.unwrap().block_on(async {
+            let in_use = state.addons.read().await;
+            let installing = async {
+                let addon = tutio_core::Addon {
+                    transport_url: "https://a.example/manifest.json".into(),
+                    manifest: serde_json::from_str(r#"{"id": "a", "name": "A"}"#).unwrap(),
+                    enabled: true,
+                };
+                state.store.lock().unwrap().upsert_addon(&addon).unwrap();
+                drop(in_use);
+            };
+            // Read again first: it waits for the list, still in use, while the other installs.
+            let (read, ()) = tokio::join!(biased; state.reload_addons(), installing);
+            read.unwrap();
+            assert_eq!(state.addons.read().await.len(), 1);
+        });
     }
 
     /// One player, ever: a second caller while the first builds waits for it and gets the
@@ -607,19 +682,15 @@ mod tests {
             let kid = st.create_profile("Kid", "#000000", None).unwrap();
             (st.profiles().unwrap()[0].clone(), kid)
         };
-        assert!(
-            state.is_main_profile(),
-            "no choice recorded: the first profile"
-        );
         *state.profile.lock().unwrap() = kid.id;
-        assert!(!state.is_main_profile());
         assert_eq!(state.check_family_lock(), Ok(()), "unlocked: anyone");
-        state
-            .store
-            .lock()
-            .unwrap()
-            .set_setting(FAMILY_LOCK, "1")
-            .unwrap();
+        {
+            // The account's lock, on a device signed in to it.
+            let st = state.store.lock().unwrap();
+            st.set_setting(FAMILY_LOCK, "1").unwrap();
+            st.set_setting(tutio_core::keys::SYNC_SESSION, "{}")
+                .unwrap();
+        }
         assert_eq!(state.check_family_lock(), Err("addons_locked".into()));
         *state.profile.lock().unwrap() = first.id;
         assert_eq!(state.check_family_lock(), Ok(()));
@@ -630,7 +701,7 @@ mod tests {
             .unwrap()
             .set_setting(MAIN_PROFILE, &kid.uid)
             .unwrap();
-        assert!(!state.is_main_profile());
+        assert_eq!(state.check_family_lock(), Err("addons_locked".into()));
         *state.profile.lock().unwrap() = kid.id;
         assert_eq!(state.check_family_lock(), Ok(()));
         // A main profile this device doesn't have: the first one stands in.
@@ -640,9 +711,9 @@ mod tests {
             .unwrap()
             .set_setting(MAIN_PROFILE, "gone")
             .unwrap();
-        assert!(!state.is_main_profile());
+        assert_eq!(state.check_family_lock(), Err("addons_locked".into()));
         *state.profile.lock().unwrap() = first.id;
-        assert!(state.is_main_profile());
+        assert_eq!(state.check_family_lock(), Ok(()));
     }
 
     use super::SyncStatus;
@@ -672,70 +743,18 @@ mod tests {
         );
     }
 
-    fn url_of(url: &str) -> Result<Option<String>, &'static str> {
-        custom_server(url, "key").map(|s| s.map(|(u, _)| u))
-    }
-
+    /// A setting as the commands read it: unset until saved.
     #[test]
-    fn a_custom_server_needs_both_fields() {
-        assert_eq!(custom_server("", ""), Ok(None));
-        assert_eq!(custom_server("  ", " "), Ok(None));
-        assert_eq!(
-            custom_server("https://x.example", ""),
-            Err("sync_server_incomplete")
-        );
-        assert_eq!(custom_server("", "key"), Err("sync_server_incomplete"));
-        assert_eq!(
-            custom_server(" https://x.example/ ", " key "),
-            Ok(Some(("https://x.example".into(), "key".into())))
-        );
-    }
-
-    #[test]
-    fn https_anywhere_plain_http_only_at_home() {
-        for ok in [
-            "https://sync.example.com",
-            "https://203.0.113.5:8443/base",
-            "http://127.0.0.1:54321",
-            "http://127.8.9.10",
-            "http://10.0.0.2",
-            "http://172.16.0.1",
-            "http://172.31.255.254",
-            "http://192.168.1.20:8000",
-            "http://169.254.10.1",
-            "http://localhost:54321",
-            "http://LOCALHOST",
-            "http://[::1]:54321",
-            "http://[fd00::1]",
-            "http://[fc00::1]",
-        ] {
-            assert!(url_of(ok).is_ok(), "{ok}");
-        }
-        for bad in [
-            "http://172.32.0.1",
-            "http://8.8.8.8",
-            "http://sync.example.com",
-            "http://localhost.example.com",
-            "http://[2001:db8::1]",
-            "ftp://192.168.1.2",
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "sync.example.com",
-            "https://",
-        ] {
-            assert_eq!(url_of(bad), Err("sync_server_insecure"), "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_address_is_stored_without_a_trailing_slash() {
-        assert_eq!(
-            url_of("https://Sync.Example.com/"),
-            Ok(Some("https://sync.example.com".into()))
-        );
-        assert_eq!(
-            url_of("https://x.example/base/"),
-            Ok(Some("https://x.example/base".into()))
-        );
+    fn a_setting_reads_as_saved() {
+        use tutio_core::keys::LANGUAGE;
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        assert_eq!(state.setting(LANGUAGE), None);
+        state
+            .store
+            .lock()
+            .unwrap()
+            .set_setting(LANGUAGE, "pt-BR")
+            .unwrap();
+        assert_eq!(state.setting(LANGUAGE).as_deref(), Some("pt-BR"));
     }
 }

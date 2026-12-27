@@ -4,6 +4,8 @@
 //! Windows runs it with the libmpv the app ships (`scripts/fetch-libmpv.ps1` puts it in
 //! `apps/desktop/src-tauri/lib`, as CI does); other systems skip it.
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -102,6 +104,56 @@ fn pausing_and_seeking_are_reported_as_property_changes() {
     });
 }
 
+/// mpv reports the position on every frame; the UI hears it a few times a second, and the last
+/// one before a pause is where playback stopped (the page saves it on that pause).
+#[test]
+fn positions_come_a_few_times_a_second_and_the_last_one_before_a_pause_is_exact() {
+    let Some((p, rx)) = player() else { return };
+    p.load("av://lavfi:testsrc=duration=30:size=64x48:rate=60", None)
+        .unwrap();
+    wait_for(&rx, 20, "playback-restart", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    let started = Instant::now();
+    let mut positions = 0;
+    let mut last = None;
+    while started.elapsed() < Duration::from_secs(2) {
+        if let Ok(PlayerEvent::Property { name, value }) =
+            rx.recv_timeout(Duration::from_millis(50))
+            && name == "time-pos"
+        {
+            positions += 1;
+            last = value.as_f64();
+        }
+    }
+    // 120 frames in those two seconds; four a second, give or take a boundary.
+    assert!(
+        (4..=12).contains(&positions),
+        "{positions} positions in 2 s"
+    );
+
+    p.set_property("pause", "yes").unwrap();
+    wait_for(&rx, 10, "pause = true", |e| match e {
+        PlayerEvent::Property { name, value } if name == "time-pos" => {
+            last = value.as_f64();
+            false
+        }
+        PlayerEvent::Property { name, value } => name == "pause" && *value == true,
+        _ => false,
+    });
+    let stopped: f64 = p
+        .get_property("time-pos")
+        .unwrap()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let last = last.expect("positions while playing");
+    assert!(
+        (last - stopped).abs() < 0.001,
+        "told {last}, stopped at {stopped}"
+    );
+}
+
 #[test]
 fn a_resume_point_starts_playback_there_and_a_short_one_starts_at_zero() {
     let Some((p, rx)) = player() else { return };
@@ -116,6 +168,36 @@ fn a_resume_point_starts_playback_there_and_a_short_one_starts_at_zero() {
         matches!(e, PlayerEvent::Property { name, value }
             if name == "time-pos" && value.as_f64().is_some_and(|t| t < 0.5))
     });
+}
+
+/// The next episode after one that ended: mpv paused itself on the last frame, and does so again
+/// when it is told to go on there, so going on has to be said about the new file.
+#[test]
+fn a_file_opened_where_the_last_one_ended_plays() {
+    let Some((p, rx)) = player() else { return };
+    let paused = || p.get_property("pause").unwrap().unwrap() == "yes";
+    p.load(CLIP, Some(2.5)).unwrap();
+    wait_for(
+        &rx,
+        30,
+        "eof-reached",
+        |e| matches!(e, PlayerEvent::Property { name, value } if name == "eof-reached" && *value == true),
+    );
+    assert!(paused());
+    p.set_property("pause", "no").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        paused(),
+        "mpv no longer pauses itself again: load needn't undo it"
+    );
+    for start in [None, Some(1.5)] {
+        p.set_property("pause", "yes").unwrap();
+        p.load(CLIP, start).unwrap();
+        wait_for(&rx, 20, "the next file", |e| {
+            *e == PlayerEvent::PlaybackRestart
+        });
+        assert!(!paused(), "opened paused, from {start:?}");
+    }
 }
 
 #[test]
@@ -162,4 +244,372 @@ fn dropping_the_last_handle_shuts_mpv_down() {
     assert!(copy.get_property("idle-active").unwrap().is_some());
     drop(copy);
     wait_for(&rx, 10, "shutdown", |e| *e == PlayerEvent::Shutdown);
+}
+
+/// The app can close its window and open another in the same process, each with a player of its
+/// own: the second shapes the sound as the first did, and neither hangs when let go of mid-film.
+#[test]
+fn a_player_after_the_first_has_the_sound_it_is_told() {
+    let night: tutio_player::Sound = {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../tutio-core/src/sound.json");
+        let all: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        serde_json::from_value(all["night"].clone()).unwrap()
+    };
+    for _ in 0..2 {
+        let Some((p, rx)) = player() else { return };
+        p.set_sound(night);
+        p.load("av://lavfi:sine=duration=20", None).unwrap();
+        wait_for_position(&rx, 0.2);
+        let af = p.get_property("af").unwrap().unwrap_or_default();
+        assert!(af.contains("acompressor"), "{af}");
+        drop(p);
+        wait_for(&rx, 10, "shutdown", |e| *e == PlayerEvent::Shutdown);
+    }
+}
+
+/// Serves `files` (path, contents) over http on this machine for as long as the test runs, and
+/// gives the address they are under.
+fn serve(files: Vec<(&'static str, Vec<u8>)>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            reader.read_line(&mut line).ok();
+            // The rest of the request, or the answer would be cut short by a reset.
+            let mut rest = String::new();
+            while reader.read_line(&mut rest).is_ok_and(|n| n > 2) {
+                rest.clear();
+            }
+            let path = line.split(' ').nth(1).unwrap_or_default();
+            let (status, body) = match files.iter().find(|(p, _)| *p == path) {
+                Some((_, body)) => ("200 OK", body.as_slice()),
+                None => ("404 Not Found", &b""[..]),
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).ok();
+            stream.write_all(body).ok();
+        }
+    });
+    base
+}
+
+/// The app only checks the address it is given; what a playlist there points at is mpv's to
+/// open. A segment on the web plays, the same one as a file on this computer (or a network
+/// share, which is a `file:` too) doesn't.
+#[test]
+fn a_playlist_cannot_open_files_on_this_computer() {
+    let Some((p, rx)) = player() else { return };
+    let segment = include_bytes!("silence.mpegts").to_vec();
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("silence.ts");
+    std::fs::write(&file, &segment).unwrap();
+    let file = file.to_string_lossy().replace('\\', "/");
+    let share = file.replacen(':', "$", 1);
+    let playlist = |segment: &str| {
+        format!(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n{segment}\n#EXT-X-ENDLIST\n"
+        )
+        .into_bytes()
+    };
+    let local = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("silence.m3u8");
+    std::fs::write(&local, playlist(&format!("file:{file}"))).unwrap();
+    let local = local.to_string_lossy().replace('\\', "/");
+    let master = format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nfile:{local}\n").into_bytes();
+    let base = serve(vec![
+        ("/web.m3u8", playlist("/silence.ts")),
+        ("/file.m3u8", playlist(&format!("file:{file}"))),
+        (
+            "/share.m3u8",
+            playlist(&format!("file://127.0.0.1/{share}")),
+        ),
+        ("/master.m3u8", master),
+        ("/silence.ts", segment),
+    ]);
+    // A start asks for more of ffmpeg, and must not undo it.
+    for start in [None, Some(0.0)] {
+        p.load(&format!("{base}/web.m3u8"), start).unwrap();
+        wait_for(&rx, 20, "the web's segment", |e| {
+            *e == PlayerEvent::PlaybackRestart
+        });
+        for refused in ["file", "share", "master"] {
+            p.load(&format!("{base}/{refused}.m3u8"), start).unwrap();
+            let ended = wait_for(&rx, 20, refused, |e| {
+                assert_ne!(*e, PlayerEvent::PlaybackRestart, "{refused} played");
+                matches!(e, PlayerEvent::EndFile { reason, .. } if reason == "error")
+            });
+            let PlayerEvent::EndFile { error, .. } = ended else {
+                unreachable!()
+            };
+            assert!(error.is_some(), "{refused}");
+        }
+    }
+}
+
+/// A server that makes the film as it is watched gives a list with no end yet. ffmpeg opens one
+/// three pieces from its end, which is right for a channel; a film asks for its beginning
+/// (R-PLAY-16).
+#[test]
+fn a_film_still_being_written_opens_at_its_beginning_and_a_channel_at_what_is_on() {
+    let Some((p, rx)) = player() else { return };
+    let segment = include_bytes!("silence.mpegts").to_vec();
+    // Only one piece of each list is there: played, it is where the player opened it.
+    let list = |there: usize| {
+        let pieces: String = (0..20)
+            .map(|n| {
+                let name = if n == there { "silence" } else { "gone" };
+                format!("#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\n/{name}.ts?{n}\n")
+            })
+            .collect();
+        format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n{pieces}").into_bytes()
+    };
+    let base = serve(vec![
+        ("/first.m3u8", list(0)),
+        ("/latest.m3u8", list(17)),
+        ("/silence.ts?0", segment.clone()),
+        ("/silence.ts?17", segment),
+    ]);
+    for (name, start) in [("latest", None), ("first", Some(0.0))] {
+        p.load(&format!("{base}/{name}.m3u8"), start).unwrap();
+        wait_for(&rx, 10, name, |e| *e == PlayerEvent::PlaybackRestart);
+    }
+}
+
+/// A downloaded subtitle reaches mpv as a file on this computer, from which mpv lets anything be
+/// opened: a list of files in its place (mpv's own EDL, a CUE sheet) could name a network share,
+/// and Windows hands that host the person's password hash. Subtitles are only ever read as text.
+#[test]
+fn a_subtitle_cannot_open_other_files() {
+    let Some((p, rx)) = player() else { return };
+    p.load("av://lavfi:testsrc=duration=60:size=64x48:rate=10", None)
+        .unwrap();
+    wait_for(&rx, 20, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("subtitles");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Whether mpv took the file for a subtitle.
+    let adds = |name: &str, body: &[u8]| {
+        let external = || {
+            let tracks = p.get_property("track-list").unwrap().unwrap();
+            let tracks: Vec<serde_json::Value> = serde_json::from_str(&tracks).unwrap();
+            tracks.iter().filter(|t| t["external"] == true).count()
+        };
+        let file = dir.join(name);
+        std::fs::write(&file, body).unwrap();
+        let before = external();
+        let _ = p.command(&["sub-add", file.to_str().unwrap(), "auto"]);
+        external() > before
+    };
+    let srt =
+        "1\n00:00:01,000 --> 00:00:02,000\nCoração\n\n2\n00:00:03,000 --> 00:00:04,000\nTchau\n";
+    let latin: Vec<u8> = srt.chars().map(|c| c as u8).collect();
+    let utf16: Vec<u8> = "\u{feff}"
+        .encode_utf16()
+        .chain(srt.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let ass = "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Oi\n";
+    let ssa = "[Script Info]\nScriptType: v4.00\n\n[V4 Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: Marked=0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Oi\n";
+    for (name, body) in [
+        ("plain.srt", srt.as_bytes()),
+        ("latin.srt", &latin),
+        ("utf16.srt", &utf16),
+        ("styled.ass", ass.as_bytes()),
+        ("styled.ssa", ssa.as_bytes()),
+        ("web.vtt", b"WEBVTT\n\n00:01.000 --> 00:02.000\nOi\n"),
+        ("frames.sub", b"{10}{30}Oi\n{40}{60}Tchau\n{70}{90}Fim\n"),
+    ] {
+        assert!(adds(name, body), "{name} no longer goes on");
+    }
+    let other = dir.join("plain.srt");
+    let other = other.to_str().unwrap();
+    let edl = format!("# mpv EDL v0\n%{}%{other}\n", other.len());
+    let cue = format!(
+        "FILE \"{other}\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"a\"\n    INDEX 01 00:00:00\n"
+    );
+    assert!(!adds("edl.srt", edl.as_bytes()), "an EDL opened its file");
+    assert!(
+        !adds("cue.srt", cue.as_bytes()),
+        "a CUE sheet opened its file"
+    );
+    // ffmpeg's own list of files, which `PLAYLIST_PROTOCOLS` stops.
+    let concat = b"ffconcat version 1.0\nfile plain.srt\n";
+    assert!(!adds("concat.srt", concat), "a concat list opened its file");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What decides whether the file's own subtitle gives its place to one in the person's language.
+#[test]
+fn the_player_says_which_language_the_subtitle_on_is_in() {
+    let Some((p, rx)) = player() else { return };
+    p.load("av://lavfi:testsrc=duration=60:size=64x48:rate=10", None)
+        .unwrap();
+    wait_for(&rx, 20, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
+    let on = || p.get_property("current-tracks/sub/lang").unwrap();
+    assert_eq!(on(), None);
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("language.srt");
+    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nHi\n").unwrap();
+    let file = file.to_str().unwrap();
+    p.command(&["sub-add", file, "select", "Subs", "eng"])
+        .unwrap();
+    assert_eq!(on().as_deref(), Some("eng"));
+    p.command(&["sub-add", file, "select", "Subs", ""]).unwrap();
+    assert_eq!(on(), None);
+}
+
+/// 20 s of silence as Dolby Digital 5.1: one encoded frame (`silence.ac3`), over and over.
+fn dolby() -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("silence-{:?}.ac3", std::thread::current().id()));
+    let frame = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/silence.ac3")).unwrap();
+    std::fs::write(&path, frame.repeat(625)).unwrap();
+    path
+}
+
+/// Waits for the output to take this kind of sound: `spdif-ac3` undecoded, `float` decoded.
+fn wait_for_output(p: &Player, undecoded: bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let out = p.get_property("audio-out-params").unwrap();
+        if out
+            .as_ref()
+            .is_some_and(|o| o.contains("spdif") == undecoded)
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < until,
+            "undecoded: {undecoded}, got {out:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn wait_for_position(rx: &Receiver<PlayerEvent>, past: f64) {
+    wait_for(rx, 10, "the film to go on", |e| {
+        matches!(e, PlayerEvent::Property { name, value }
+            if name == "time-pos" && value.as_f64().is_some_and(|t| t > past))
+    });
+}
+
+/// The null output takes any stream, as a receiver would.
+#[test]
+fn dolby_goes_out_undecoded_only_while_nothing_touches_the_sound() {
+    let Some((p, rx)) = player() else { return };
+    let file = dolby();
+    p.set_passthrough(true);
+    p.load(file.to_str().unwrap(), None).unwrap();
+    wait_for_output(&p, true);
+    // Turning it down has to work: from here on Tutio decodes.
+    p.set_property("volume", "60").unwrap();
+    wait_for_output(&p, false);
+    wait_for_position(&rx, 0.5);
+    p.set_property("volume", "100").unwrap();
+    wait_for_output(&p, true);
+    p.set_property("speed", "1.5").unwrap();
+    wait_for_output(&p, false);
+    p.set_property("speed", "1").unwrap();
+    wait_for_output(&p, true);
+    p.set_passthrough(false);
+    wait_for_output(&p, false);
+    wait_for_position(&rx, 1.0);
+    assert!(p.get_property("af").unwrap().unwrap_or_default().is_empty());
+    let _ = std::fs::remove_file(file);
+}
+
+/// The same silence in a Matroska file, which says "six channels" and not which ones, as the
+/// episodes of a series come.
+fn episode(name: &str) -> PathBuf {
+    /// One EBML element: its id, its size in eight bytes, its content.
+    fn element(id: u32, content: &[u8]) -> Vec<u8> {
+        let mut out: Vec<u8> = id
+            .to_be_bytes()
+            .into_iter()
+            .skip_while(|b| *b == 0)
+            .collect();
+        out.extend(((1u64 << 56) | content.len() as u64).to_be_bytes());
+        out.extend(content);
+        out
+    }
+    let frame = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/silence.ac3")).unwrap();
+    let head = [
+        element(0x4282, b"matroska"),
+        element(0x4287, &[4]),
+        element(0x4285, &[2]),
+    ];
+    let audio = [element(0xB5, &48000f32.to_be_bytes()), element(0x9F, &[6])];
+    let track = [
+        element(0xD7, &[1]),
+        element(0x73C5, &[1]),
+        element(0x83, &[2]),
+        element(0x86, b"A_AC3"),
+        element(0xE1, &audio.concat()),
+    ];
+    // A frame is 32 ms; 20 s of them.
+    let blocks: Vec<u8> = (0..625u16)
+        .flat_map(|i| {
+            let [hi, lo] = (i * 32).to_be_bytes();
+            element(0xA3, &[&[0x81, hi, lo, 0x80], frame.as_slice()].concat())
+        })
+        .collect();
+    let segment = [
+        element(
+            0x1549_A966,
+            &element(0x2A_D7B1, &1_000_000u32.to_be_bytes()),
+        ),
+        element(0x1654_AE6B, &element(0xAE, &track.concat())),
+        element(0x1F43_B675, &[element(0xE7, &[0]), blocks].concat()),
+    ];
+    let file = [
+        element(0x1A45_DFA3, &head.concat()),
+        element(0x1853_8067, &segment.concat()),
+    ];
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.mkv"));
+    std::fs::write(&path, file.concat()).unwrap();
+    path
+}
+
+/// The second episode decodes to the same 5.1 as the first, so mpv has nothing new to say of it:
+/// its voices still have to be found and lifted.
+#[test]
+fn every_surround_episode_has_its_voices_apart() {
+    let Some((p, rx)) = player() else { return };
+    p.set_property("ao-null-channel-layouts", "stereo").unwrap();
+    for name in ["episode-1", "episode-2", "episode-3"] {
+        let file = episode(name);
+        p.load(file.to_str().unwrap(), None).unwrap();
+        wait_for(&rx, 10, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
+        wait_for_position(&rx, 1.0);
+        let af = p.get_property("af").unwrap().unwrap_or_default();
+        assert!(af.contains("volume@voice"), "{name}: {af}");
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// Speakers that take no Dolby: the film must go on, decoded. mpv alone would stand still at its
+/// first frame. Needs a sound card (it hears only silence) that refuses the stream, as the ones
+/// built into a PC do: `cargo test -p tutio-player --test real_mpv -- --ignored`.
+#[test]
+#[ignore = "opens the real sound card, with silence"]
+fn a_device_that_refuses_dolby_gets_it_decoded_and_the_film_goes_on() {
+    let Some((p, rx)) = player() else { return };
+    let file = dolby();
+    p.set_property("ao", "wasapi").unwrap();
+    p.set_passthrough(true);
+    p.load(file.to_str().unwrap(), None).unwrap();
+    wait_for(
+        &rx,
+        5,
+        "passthrough-refused",
+        |e| matches!(e, PlayerEvent::Property { name, value } if name == "passthrough-refused" && *value == true),
+    );
+    wait_for_position(&rx, 1.0);
+    wait_for_output(&p, false);
+    // The next film doesn't ask again.
+    p.load(file.to_str().unwrap(), None).unwrap();
+    wait_for(&rx, 5, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
+    wait_for_position(&rx, 1.0);
+    let _ = std::fs::remove_file(file);
 }

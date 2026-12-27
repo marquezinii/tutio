@@ -2,5 +2,4 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
   <!-- Only the app's own Pictures folder (the WebView's file picker), not all of external storage. -->
   <external-files-path name="my_images" path="Pictures/" />
-  <cache-path name="my_cache_images" path="." />
 </paths>

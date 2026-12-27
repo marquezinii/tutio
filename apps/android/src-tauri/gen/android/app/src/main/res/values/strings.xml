@@ -1,4 +1,10 @@
 <resources>
     <string name="app_name">"Tutio"</string>
     <string name="main_activity_title">"Tutio"</string>
+    <!-- Only when the interface can't start (explainOldWebView in PlayerPlugin.kt): every other
+         text is the page's own. %1$s is the app that draws it: "Android System WebView" or "Chrome". -->
+    <string name="old_webview_title">"Tutio can’t open"</string>
+    <string name="old_webview_text">"This phone’s %1$s is too old for Tutio (version %2$s). Update it, then open Tutio again."</string>
+    <string name="old_webview_update">"Update"</string>
+    <string name="old_webview_close">"Close"</string>
 </resources>

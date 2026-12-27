@@ -120,3 +120,89 @@ describe("localize", () => {
     }
   });
 });
+
+it("a language change while gathering keeps each batch in its original language", async () => {
+  const item = { type: "movie", id: "tt500" };
+  localize.mockReset().mockImplementation(async (_, lang) => [{ name: lang }]);
+  current = "pt-BR";
+  request(item);
+  current = "es";
+  request(item);
+  await vi.waitFor(() => expect(localize).toHaveBeenCalledTimes(2));
+  expect(localized(item)?.name).toBe("es");
+  current = "pt-BR";
+  expect(localized(item)?.name).toBe("pt-BR");
+});
+
+it("a title asked for again outlives newer ones nobody asked about since", async () => {
+  localize.mockReset().mockImplementation(async (items: unknown[]) => items.map(() => ({ name: "x" })));
+  const title = (n: number) => ({ type: "movie", id: `tt9${n}` });
+  const flushed = (n: number) => vi.waitFor(() => expect(localized(title(n))?.name).toBe("x"));
+  request(...Array.from({ length: 2000 }, (_, i) => title(i)));
+  await flushed(1999);
+  request(title(0));
+  request(title(2000));
+  await flushed(2000);
+  expect(localized(title(0))?.name).toBe("x");
+  expect(localized(title(1))).toBeUndefined();
+});
+
+it("the first cards don't wait for the last ones", async () => {
+  // The backend answers a call when all of its titles are done, six at a time for the whole app.
+  const calls: { items: LocalizeItem[]; answer: () => void }[] = [];
+  localize.mockReset().mockImplementation(
+    (items) => new Promise((r) => calls.push({ items, answer: () => r(items.map((i) => ({ name: `Título ${i.id}` }))) })),
+  );
+  const row = Array.from({ length: 14 }, (_, i) => ({ type: "movie", id: `tt77${i}` }));
+  request(...row);
+  await tick();
+  expect(calls.map((c) => c.items.length)).toEqual([6, 6, 2]);
+  calls[0].answer();
+  await tick(0);
+  expect(row.map((t) => localized(t)?.name !== undefined)).toEqual(row.map((_, i) => i < 6));
+  for (const c of calls) c.answer();
+  await tick(0);
+  expect(row.every((t) => localized(t)?.name)).toBe(true);
+});
+
+it("a title opened meanwhile doesn't wait for a wall of cards", async () => {
+  const calls: { ids: string[]; answer: () => void }[] = [];
+  localize.mockReset().mockImplementation(
+    (items) =>
+      new Promise((r) => calls.push({ ids: items.map((i) => i.id), answer: () => r(items.map((i) => ({ name: i.id }))) })),
+  );
+  const wall = Array.from({ length: 60 }, (_, i) => ({ type: "movie", id: `tt66${i}` }));
+  request(...wall);
+  await tick();
+  // The rest waits here: in the backend's line, whatever else a page asks TMDB would come after it.
+  expect(calls).toHaveLength(3);
+  const opened = { type: "movie", id: "tt6700" };
+  request(opened);
+  request(wall[59]);
+  await tick();
+  expect(calls).toHaveLength(3);
+  calls[1].answer();
+  await tick(0);
+  expect(calls[3].ids).toEqual([opened.id]);
+  for (let i = 0; i < calls.length; i++) {
+    calls[i].answer();
+    await tick(0);
+  }
+  // All of them in the end, each once.
+  expect(calls.flatMap((c) => c.ids).sort()).toEqual([...wall, opened].map((t) => t.id).sort());
+  expect([...wall, opened].every((t) => localized(t)?.name === t.id)).toBe(true);
+});
+
+it("requests in flight are shared until the answer arrives", async () => {
+  const item = { type: "movie", id: "tt501" };
+  let finish!: () => void;
+  localize.mockReset().mockReturnValueOnce(new Promise((r) => (finish = () => r([{ name: "One" }]))));
+  request(item);
+  await tick();
+  request(item);
+  await tick();
+  finish();
+  await tick();
+  expect(localize).toHaveBeenCalledTimes(1);
+  expect(localized(item)?.name).toBe("One");
+});

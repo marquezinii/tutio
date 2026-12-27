@@ -39,18 +39,22 @@ jobs:
     permissions:
       pull-requests: read
     # On main every push may become a release, which only checks that this run succeeded:
-    # there every job runs, so no app ships code a skipped job never checked.
+    # there every job an app depends on runs, so none ships code a skipped job never checked.
     outputs:
       core: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       ui: ${{ steps.filter.outputs.ui == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       desktop: ${{ steps.filter.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       android: ${{ steps.filter.outputs.android == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      signer: ${{ steps.filter.outputs.signer == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       tooling: ${{ steps.filter.outputs.tooling == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      web: ${{ steps.filter.outputs.web == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      # Not on main: sync-server says why.
+      sync: ${{ steps.filter.outputs.sync }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
@@ -59,13 +63,39 @@ jobs:
               - .node-version
               - .github/**
               - site/**
+              # The web version's build script and its page, checked by web-build.test.mjs.
+              - apps/web/build.mjs
+              - apps/web/sw.js
+              - apps/web/public/**
+              - packages/ui/src/app.html
+              # The account page shows the portraits these rules pick, and offers what the apps'
+              # Settings do (account-page.test.mjs).
+              - packages/ui/src/lib/avatars.ts
+              - packages/ui/src/lib/hash.ts
+              - packages/ui/src/lib/langChoices.ts
+              - packages/ui/src/lib/mock.ts
+              - packages/ui/src/lib/i18n/index.svelte.ts
+              - packages/ui/src/routes/settings/+page.svelte
               # The sign-up function, run under Node by signup-function.test.mjs.
               - supabase/functions/**
+              # The account emails, checked against their generator by email-templates.test.mjs.
+              - supabase/templates/**
+              - supabase/config.jsonc
+              # The PIN's documented test vector, which account-page.test.mjs hashes like the page.
+              - docs/domain-model.md
               # Command lists and the capabilities that allow them (commands.test.mjs).
-              - crates/tutio-shell/src/lib.rs
-              - apps/*/src-tauri/src/lib.rs
               - apps/*/src-tauri/capabilities/**
               - packages/ui/src/lib/commands.ts
+              # The commands' types, read from every crate that has a part in one
+              # (command-types.test.mjs), and Android's reasons for holding an update.
+              - packages/ui/src/lib/commands.rust.ts
+              - packages/ui/src/lib/types.ts
+              - crates/tutio-core/src/**
+              - crates/tutio-stream/src/**
+              - crates/tutio-shell/src/**
+              - crates/tutio-web/src/**
+              - apps/*/src-tauri/src/**
+              - apps/android/src-tauri/gen/android/app/src/main/java/app/tutio/android/*.kt
               # The updater key, checked against its pin by verify-minisign.test.mjs, and what
               # keeps Windows updates silent (desktop-updater-config.test.mjs).
               - apps/desktop/src-tauri/tauri.conf.json
@@ -80,20 +110,22 @@ jobs:
               - crates/*/Cargo.toml
               - apps/*/src-tauri/Cargo.toml
               - apps/*/src-tauri/tauri.conf.json
-              - crates/tutio-core/src/store/**
-              - crates/tutio-core/src/keys.rs
-              - crates/tutio-core/src/clock.rs
-              - crates/tutio-core/src/autopick/mod.rs
-              - crates/tutio-core/src/autopick/traits.rs
-              - crates/tutio-shell/src/state.rs
-              - crates/tutio-shell/src/player.rs
-              - crates/tutio-shell/src/tmdb_gate.rs
-              - crates/tutio-shell/src/sources_cache.rs
               - packages/ui/src/lib/commands.test.ts
+              - packages/ui/src/lib/web.test.ts
+              - packages/ui/src/lib/player/soundDsp.test.ts
               # Numbers the interface, the core and the server each keep (model.test.mjs).
               - packages/ui/src/lib/episodes.ts
+              - packages/ui/src/lib/localize.svelte.ts
               - packages/ui/src/lib/playback.svelte.ts
+              - packages/ui/src/lib/watchlist.ts
               - supabase/migrations/**
+            # What the updater's signer is and reads: the job with the real key runs for no more.
+            signer:
+              - scripts/sign-minisign.mjs
+              - scripts/verify-minisign.mjs
+              - apps/desktop/src-tauri/tauri.conf.json
+              - .node-version
+              - .github/workflows/**
             shared: &shared
               - Cargo.toml
               - rust-toolchain.toml
@@ -105,8 +137,35 @@ jobs:
               - crates/tutio-core/**
               - crates/tutio-stream/**
               - crates/tutio-player/**
+              - crates/tutio-web/**
+            # Tutio in the browser: the core for wasm32, its commands and the interface.
+            web:
+              - *shared
+              - .node-version
+              - crates/tutio-core/**
+              - crates/tutio-web/**
+              - packages/ui/**
+              - apps/web/**
+              - site/app/**
+              - package.json
+              - pnpm-lock.yaml
+              - pnpm-workspace.yaml
+            # The sync server and what speaks to it in the live tests (sync-server).
+            sync:
+              - supabase/migrations/**
+              - supabase/functions/**
+              - supabase/config.jsonc
+              - crates/tutio-core/src/sync/**
+              - crates/tutio-core/tests/live_*.rs
+              - site/app/src/account.mjs
+              - site/app/src/view.mjs
+              - scripts/account-page-live.mjs
+              # The job itself, and the Supabase CLI's version.
+              - .github/workflows/ci.yml
+              - package.json
             # The Rust lib.rs files below hold the command lists packages/ui/src/lib/commands.test.ts
-            # compares (scripts/architecture.test.mjs checks they stay here).
+            # and web.test.ts compare, and the core's sound files what its sound modes are checked
+            # against (scripts/architecture.test.mjs checks they stay here).
             ui:
               - .github/workflows/ci.yml
               - .node-version
@@ -115,8 +174,16 @@ jobs:
               - pnpm-workspace.yaml
               - packages/ui/**
               - crates/tutio-shell/src/lib.rs
+              - crates/tutio-web/src/lib.rs
               - apps/desktop/src-tauri/src/lib.rs
               - apps/android/src-tauri/src/lib.rs
+              - crates/tutio-core/src/sound.json
+              - crates/tutio-core/tests/sound-cases.json
+              # What the browser flows serve as it is (packages/ui/e2e/web.ts, pwa.spec.ts,
+              # account-page.spec.ts).
+              - apps/web/*.js
+              - apps/web/*.mjs
+              - site/app/src/**
             desktop:
               - *shared
               - .node-version
@@ -148,12 +215,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Every node step runs on the pinned Node (.node-version), not the runner image's own.
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -185,7 +252,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -203,18 +270,18 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git --no-banner --redact --log-opts="--all" .
 
   # The updater's signer (scripts/sign-minisign.mjs, used by release.yml's windows-sign) with
-  # the real key, on pushes that touch the release tooling: a signer that can't open the key or
+  # the real key, on pushes that touch either: a signer that can't open the key or
   # makes a signature installed apps would refuse is found here, not halfway through a release.
   # Signs a throwaway file; nothing is uploaded. Like the sign jobs, it runs no build code and
   # installs nothing (scripts/workflow-secrets.test.mjs).
   updater-signer:
     name: Updater signer (real key)
     needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.tooling == 'true'
+    if: github.event_name == 'push' && needs.changes.outputs.signer == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -223,7 +290,7 @@ jobs:
             /scripts/sign-minisign.mjs
             /scripts/verify-minisign.mjs
             /apps/desktop/src-tauri/tauri.conf.json
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
@@ -246,7 +313,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Rust (the version in rust-toolchain.toml)
@@ -256,8 +323,8 @@ jobs:
           # Only pushes to the repository's branches save (see "Caches" at the top).
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo fmt --all --check
-      - run: cargo clippy -p tutio-core -p tutio-stream -p tutio-player --all-targets -- -D warnings
-      - run: cargo test -p tutio-core -p tutio-stream -p tutio-player
+      - run: cargo clippy -p tutio-core -p tutio-stream -p tutio-player -p tutio-web --all-targets -- -D warnings
+      - run: cargo test -p tutio-core -p tutio-stream -p tutio-player -p tutio-web
       # The one test against the real TMDB, with the token the app builds use. Skipped where the
       # secret is empty (pull requests from forks).
       # A release ships only when CI on main succeeded, and this step depends on a third party
@@ -270,9 +337,235 @@ jobs:
           TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
         run: |
           if [ -z "$TUTIO_TMDB_TOKEN" ]; then echo "no TMDB token: skipped"; exit 0; fi
-          # Must run exactly these two tests: a filter that matches nothing would pass silently.
+          # Must run exactly these five tests: a filter that matches nothing would pass silently.
           cargo test -p tutio-core --lib tmdb::tests::live_ -- --ignored --nocapture | tee tmdb.log
-          grep -q "test result: ok. 2 passed" tmdb.log
+          grep -q "test result: ok. 5 passed" tmdb.log
+
+  # The core also builds for browsers, for the web version
+  # (docs/superpowers/specs/2026-12-20-tutio-no-navegador-design.md): it must build and lint for
+  # wasm32, and tests/wasm.rs runs the clock, the timers and the database in a JavaScript engine
+  # (Node), where std's clocks trap and tokio has no reactor. SQLite is C, built here with the
+  # runner's clang.
+  core-wasm:
+    name: Core crate (wasm32)
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust (the version in rust-toolchain.toml) for wasm32
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only pushes to the repository's branches save (see "Caches" at the top).
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      # The image names its LLVM tools by version (llvm-ar-18): take whichever it has.
+      - name: C compiler for wasm32
+        run: |
+          ar="$(command -v llvm-ar || find /usr/bin -name 'llvm-ar-*' | sort -V | tail -1)"
+          clang --version
+          echo "archiver: $ar"
+          test -x "$ar"
+          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
+          echo "AR_wasm32_unknown_unknown=$ar" >> "$GITHUB_ENV"
+      # The library only: its tests need a tokio runtime and a mock server, native-only.
+      - run: cargo clippy -p tutio-core --target wasm32-unknown-unknown -- -D warnings
+      # The test runner must be the wasm-bindgen version Cargo.lock has; built once per version.
+      - id: wbg
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: wbg-cache
+        with:
+          path: ~/.wasm-bindgen-cli
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wbg.outputs.version }}
+      - if: steps.wbg-cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.wbg.outputs.version }}
+        run: cargo install wasm-bindgen-cli --version "$VERSION" --locked --root ~/.wasm-bindgen-cli
+      - if: steps.wbg-cache.outputs.cache-hit != 'true' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.wasm-bindgen-cli
+          key: ${{ steps.wbg-cache.outputs.cache-primary-key }}
+      - name: tests/wasm.rs in Node
+        run: |
+          export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="$HOME/.wasm-bindgen-cli/bin/wasm-bindgen-test-runner"
+          cargo test -p tutio-core --target wasm32-unknown-unknown --test wasm
+
+  # Tutio in the browser (crates/tutio-web + apps/web): the commands lint for wasm32, and the
+  # whole thing builds the way it ships (the core through wasm-bindgen, the worker, the interface
+  # in web mode), under N-11's limit on what a browser downloads to start (build.mjs fails over
+  # it), and then opens in a browser. The account is still checked by hand, against the local
+  # stack (docs/releasing.md).
+  web:
+    name: Web version (wasm32)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust (the version in rust-toolchain.toml) for wasm32
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only pushes to the repository's branches save (see "Caches" at the top).
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The image names its LLVM tools by version (llvm-ar-18): take whichever it has.
+      - name: C compiler for wasm32
+        run: |
+          ar="$(command -v llvm-ar || find /usr/bin -name 'llvm-ar-*' | sort -V | tail -1)"
+          test -x "$ar"
+          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
+          echo "AR_wasm32_unknown_unknown=$ar" >> "$GITHUB_ENV"
+      - run: cargo clippy -p tutio-web --target wasm32-unknown-unknown -- -D warnings
+      # The wasm-bindgen CLI must be the version Cargo.lock has (the same cache as core-wasm's).
+      - id: wbg
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: wbg-cache
+        with:
+          path: ~/.wasm-bindgen-cli
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ steps.wbg.outputs.version }}
+      - if: steps.wbg-cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.wbg.outputs.version }}
+        run: cargo install wasm-bindgen-cli --version "$VERSION" --locked --root ~/.wasm-bindgen-cli
+      # With the release builds' server and keys on pushes here (a pull request has no secrets
+      # and builds without them): the same bundle then goes live by hand (docs/releasing.md).
+      - name: Build, within N-11's limit
+        env:
+          TUTIO_SUPABASE_URL: ${{ secrets.TUTIO_SUPABASE_URL }}
+          TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
+          TUTIO_TMDB_TOKEN: ${{ secrets.TUTIO_TMDB_TOKEN }}
+          TUTIO_TRAKT_CLIENT_ID: ${{ secrets.TUTIO_TRAKT_CLIENT_ID }}
+          TUTIO_SIMKL_CLIENT_ID: ${{ secrets.TUTIO_SIMKL_CLIENT_ID }}
+        run: WASM_BINDGEN="$HOME/.wasm-bindgen-cli/bin/wasm-bindgen" node apps/web/build.mjs
+      # The one place the released wasm runs before a visitor's browser: it opens, answers, and
+      # finds its database again after a reload (packages/ui/e2e-web), cut off from the internet.
+      # The browser is the one the ui job keeps.
+      - id: playwright
+        run: echo "version=$(pnpm --filter @tutio/ui exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: browsers
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm --filter @tutio/ui exec playwright install --only-shell chromium
+      - name: The build opens in a browser
+        run: pnpm --filter @tutio/ui e2e:web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: e2e-web-traces
+          path: packages/ui/test-results
+          retention-days: 7
+      # app.tutio.online as it would go live: the account page and the web app, each under its
+      # own CSP. Only with the server's address (none on pull requests or Dependabot's pushes).
+      - name: The app host's files
+        id: app
+        env:
+          TUTIO_SUPABASE_URL: ${{ secrets.TUTIO_SUPABASE_URL }}
+          TUTIO_SUPABASE_KEY: ${{ secrets.TUTIO_SUPABASE_KEY }}
+        run: |
+          if [ -z "$TUTIO_SUPABASE_URL" ]; then echo "no server address: skipped"; exit 0; fi
+          node site/app/build.mjs --web
+          echo "built=true" >> "$GITHUB_OUTPUT"
+      # What the bundle carries is public once deployed (the publishable key, the TMDB token).
+      - if: steps.app.outputs.built == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-tutio-online
+          path: site/app/dist
+          retention-days: 7
+          if-no-files-found: error
+
+  # The sync server on a real database: the migrations and the sign-up function in the Supabase
+  # CLI's local stack (the runner's Docker), and the live tests of the core and the account page
+  # against it (tests/live_sync.rs, tests/live_limits.rs). It knows no production project and no
+  # secret: the keys are the ones every local stack makes for itself.
+  # Not for main, neither pushes nor pull requests into it: every change came through dev, where
+  # this ran, and a registry that doesn't answer must not hold a release back.
+  sync-server:
+    name: Sync server (local stack)
+    needs: changes
+    if: needs.changes.outputs.sync == 'true' && github.ref != 'refs/heads/main' && github.base_ref != 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust (the version in rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Reads the core job's and keeps none of its own (see "Caches" at the top).
+          shared-key: core
+          save-if: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # The live tests also run the account page's own module, in Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The stack listens on ports Linux also hands out to outgoing connections, which the image
+      # pulls make plenty of: one of them had the database's.
+      - name: Keep the stack's ports free
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+      # Without the services the tests don't use. A start that works ends by printing the stack's
+      # keys, so what it says is shown only when it fails.
+      - name: Start the local stack
+        run: |
+          if ! pnpm supabase start -x realtime,storage-api,imgproxy,postgres-meta,studio,logflare,vector,supavisor > "$RUNNER_TEMP/start.log" 2>&1; then
+            tail -n 100 "$RUNNER_TEMP/start.log"
+            exit 1
+          fi
+      # One test stays out: a_push_near_the_cap_lands_quickly compares two timings, which a
+      # shared runner can't promise.
+      - name: Live tests
+        env:
+          TUTIO_LIVE_URL: http://127.0.0.1:54321
+        run: |
+          pnpm --silent supabase status -o env > "$RUNNER_TEMP/stack.env"
+          stack() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$RUNNER_TEMP/stack.env"; }
+          TUTIO_LIVE_KEY="$(stack PUBLISHABLE_KEY)"
+          TUTIO_LIVE_SECRET_KEY="$(stack SECRET_KEY)"
+          export TUTIO_LIVE_KEY TUTIO_LIVE_SECRET_KEY
+          # Without them every test would say "skipping" and pass.
+          if [ -z "$TUTIO_LIVE_KEY" ] || [ -z "$TUTIO_LIVE_SECRET_KEY" ]; then
+            echo "::error::supabase status gave no PUBLISHABLE_KEY or no SECRET_KEY"
+            exit 1
+          fi
+          cargo test -p tutio-core --no-fail-fast --test live_sync --test live_limits -- \
+            --ignored --nocapture --skip a_push_near_the_cap_lands_quickly | tee live.log
+          # What passed must be all of them but that one: the pipe hides cargo's own failure, and
+          # a filter that matches nothing would pass silently.
+          passed="$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' live.log | awk '{ n += $1 } END { print n + 0 }')"
+          all="$(cat crates/tutio-core/tests/live_sync.rs crates/tutio-core/tests/live_limits.rs | grep -c '^#\[ignore')"
+          echo "$passed of $all live tests passed, one left out"
+          test "$passed" -eq "$((all - 1))"
 
   ui:
     name: Interface (packages/ui)
@@ -281,11 +574,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -312,7 +605,7 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ steps.browsers.outputs.cache-primary-key }}
       - run: pnpm --filter @tutio/ui e2e
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: e2e-traces
@@ -326,7 +619,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Rust (the version in rust-toolchain.toml)
@@ -335,8 +628,8 @@ jobs:
         with:
           # Only pushes to the repository's branches save (see "Caches" at the top).
           save-if: ${{ github.event_name == 'push' }}
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -356,10 +649,10 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           # Only node scripts here, before pnpm is set up: no package cache to look for.
@@ -376,6 +669,8 @@ jobs:
           supabase-url: ${{ secrets.TUTIO_SUPABASE_URL }}
           supabase-key: ${{ secrets.TUTIO_SUPABASE_KEY }}
           tmdb-token: ${{ secrets.TUTIO_TMDB_TOKEN }}
+          trakt-client-id: ${{ secrets.TUTIO_TRAKT_CLIENT_ID }}
+          simkl-client-id: ${{ secrets.TUTIO_SIMKL_CLIENT_ID }}
       # The mpv-to-Media3 translation is plain Rust, tested on the runner itself.
       - run: cargo test -p tutio-android
       # The Kotlin plugins' Android-free rules (Rules.kt), on the plain JVM (no device).
@@ -395,7 +690,7 @@ jobs:
           cargo clippy --target aarch64-linux-android -p tutio-android -p tutio-shell --all-targets -- -D warnings
       # Pull requests keep this one (unsigned: phones won't install it). On pushes it is only the
       # hand-off to android-sign, which leaves the signed tutio-android-<version>.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tutio-android-${{ steps.version.outputs.version }}-unsigned
           path: ${{ steps.build.outputs.apk }}
@@ -413,7 +708,7 @@ jobs:
     timeout-minutes: 10
     steps:
       # Only what the signing action and its size check read; nothing here builds or installs.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -421,11 +716,11 @@ jobs:
             /.node-version
             /.github/actions/android-sign/
             /scripts/size-gate.mjs
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tutio-android-${{ needs.android.outputs.version }}-unsigned
           path: ${{ runner.temp }}/unsigned
@@ -436,7 +731,7 @@ jobs:
           keystore-b64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tutio-android-${{ needs.android.outputs.version }}
           path: Tutio_${{ needs.android.outputs.version }}_arm64.apk
@@ -447,7 +742,7 @@ jobs:
   # parts nothing touched, are fine).
   result:
     name: CI result
-    needs: [changes, secrets, updater-signer, tooling, core, ui, desktop, android, android-sign]
+    needs: [changes, secrets, updater-signer, tooling, core, core-wasm, web, sync-server, ui, desktop, android, android-sign]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

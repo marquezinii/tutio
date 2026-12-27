@@ -14,6 +14,9 @@ const script = fileURLToPath(new URL("./tidy-target.ps1", import.meta.url));
 const windows = process.platform === "win32";
 const hasPwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"], { stdio: "ignore" }).status === 0;
 const VERSION = "rustc 1.99.0 (fake 2026-12-19)\nhost: x86_64-fake";
+/** A rustc that answers with VERSION. */
+const WORKING_RUSTC = { out: VERSION.split("\n") };
+const needsPwsh = { skip: !hasPwsh && "pwsh not on PATH" };
 
 /** A command in `bin` that prints `out` (lines) and exits with `code`; `log` records each call. */
 function fake(bin, name, { out = [], code = 0, log } = {}) {
@@ -32,14 +35,18 @@ function fake(bin, name, { out = [], code = 0, log } = {}) {
   }
 }
 
-/** A repo-shaped temp tree (scripts/tidy-target.ps1, empty target/), fakes on PATH, one run. */
-function runTidy({ rustc, stamp }) {
+/**
+ * A repo-shaped temp tree (scripts/tidy-target.ps1, empty target/), fakes on PATH, one run with
+ * the script's own `args`.
+ */
+function runTidy({ rustc, stamp, args = [] }) {
   const root = mkdtempSync(join(tmpdir(), "tidy-target-"));
   try {
     mkdirSync(join(root, "scripts"));
     copyFileSync(script, join(root, "scripts", "tidy-target.ps1"));
     mkdirSync(join(root, "target"));
-    if (stamp !== undefined) writeFileSync(join(root, "target", ".tidy-toolchain"), stamp);
+    const stampFile = join(root, "target", ".tidy-toolchain");
+    if (stamp !== undefined) writeFileSync(stampFile, stamp);
     const bin = join(root, "bin");
     mkdirSync(bin);
     const cargoLog = join(root, "cargo-calls.log");
@@ -48,11 +55,10 @@ function runTidy({ rustc, stamp }) {
     // Windows env keys are case-insensitive but a spread copy isn't: override the existing key.
     const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
     const env = { ...process.env, [pathKey]: bin + delimiter + (process.env[pathKey] ?? "") };
-    const r = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", join(root, "scripts", "tidy-target.ps1")], {
+    const r = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", join(root, "scripts", "tidy-target.ps1"), ...args], {
       env,
       encoding: "utf8",
     });
-    const stampFile = join(root, "target", ".tidy-toolchain");
     return {
       status: r.status,
       output: `${r.stdout}\n${r.stderr}`,
@@ -64,7 +70,7 @@ function runTidy({ rustc, stamp }) {
   }
 }
 
-test("a_failing_rustc_stops_the_run_without_writing_an_empty_stamp", { skip: !hasPwsh && "pwsh not on PATH" }, () => {
+test("a_failing_rustc_stops_the_run_without_writing_an_empty_stamp", needsPwsh, () => {
   const r = runTidy({ rustc: { out: [], code: 1 } });
   assert.notEqual(r.status, 0, `expected a failure, got exit 0:\n${r.output}`);
   assert.match(r.output, /rustc/);
@@ -72,15 +78,15 @@ test("a_failing_rustc_stops_the_run_without_writing_an_empty_stamp", { skip: !ha
   assert.equal(r.cargoCalls, null, "cargo must not run");
 });
 
-test("a_silent_rustc_is_a_failure_too", { skip: !hasPwsh && "pwsh not on PATH" }, () => {
+test("a_silent_rustc_is_a_failure_too", needsPwsh, () => {
   const r = runTidy({ rustc: { out: [], code: 0 } });
   assert.notEqual(r.status, 0, `expected a failure, got exit 0:\n${r.output}`);
   assert.equal(r.stamp, null);
   assert.equal(r.cargoCalls, null);
 });
 
-test("an_empty_stamp_counts_as_missing_and_is_rewritten", { skip: !hasPwsh && "pwsh not on PATH" }, () => {
-  const r = runTidy({ rustc: { out: VERSION.split("\n") }, stamp: "" });
+test("an_empty_stamp_counts_as_missing_and_is_rewritten", needsPwsh, () => {
+  const r = runTidy({ rustc: WORKING_RUSTC, stamp: "" });
   assert.equal(r.status, 0, r.output);
   assert.match(r.output, /nothing to do/);
   assert.match(r.stamp ?? "", /rustc 1\.99\.0 \(fake 2026-12-19\)/);
@@ -88,10 +94,26 @@ test("an_empty_stamp_counts_as_missing_and_is_rewritten", { skip: !hasPwsh && "p
   assert.equal(r.cargoCalls, null);
 });
 
-test("a_changed_toolchain_still_cleans", { skip: !hasPwsh && "pwsh not on PATH" }, () => {
-  const r = runTidy({ rustc: { out: VERSION.split("\n") }, stamp: "rustc 1.98.0 (older)" });
+test("a_changed_toolchain_still_cleans", needsPwsh, () => {
+  const r = runTidy({ rustc: WORKING_RUSTC, stamp: "rustc 1.98.0 (older)" });
   assert.equal(r.status, 0, r.output);
   assert.match(r.output, /toolchain changed/);
   assert.match(r.cargoCalls ?? "", /^clean\s*$/m);
   assert.match(r.stamp ?? "", /rustc 1\.99\.0/);
+});
+
+test("force_cleans_whatever_the_toolchain_and_the_size", needsPwsh, () => {
+  const r = runTidy({ rustc: WORKING_RUSTC, stamp: VERSION, args: ["-Force"] });
+  assert.equal(r.status, 0, r.output);
+  assert.match(r.output, /tidy-target: cleaning, asked to \(0 GB\)/);
+  assert.match(r.cargoCalls ?? "", /^clean\s*$/m);
+  assert.equal(r.stamp, VERSION);
+});
+
+// A real 40 GB can't be made here: a cap below the empty folder's 0 GB stands in for it.
+test("a_target_over_the_cap_is_cleaned_and_the_message_says_both_sizes", needsPwsh, () => {
+  const r = runTidy({ rustc: WORKING_RUSTC, stamp: VERSION, args: ["-MaxGB", "-1"] });
+  assert.equal(r.status, 0, r.output);
+  assert.match(r.output, /tidy-target: cleaning, target\/ is 0 GB \(cap -1 GB\) \(0 GB\)/);
+  assert.match(r.cargoCalls ?? "", /^clean\s*$/m);
 });

@@ -1,147 +1,61 @@
 //! The player preferences saved by the settings screen, and applying them to the player.
 
-use serde::Deserialize;
+use super::subtitles::subs_choice;
+use crate::state::AppState;
+use tutio_core::player_prefs::PlayerPrefs;
+use tutio_core::sound::SoundMode;
+use tutio_core::subtitles::{self, default_langs};
 
-use super::subtitles::{SubsChoice, base_lang, dubbed_hint, sub_langs_for, subs_choice};
-use crate::state::Shared;
-use tutio_core::keys;
-/// Player preferences saved by the settings screen (JSON under the `player` key).
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-pub(crate) struct PlayerPrefs {
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) audio_langs: Option<String>,
-    #[serde(deserialize_with = "lenient")]
-    pub(super) sub_langs: Option<String>,
-    /// Start every title with subtitles off (the person can still turn them on).
-    #[serde(deserialize_with = "lenient")]
-    pub(super) subs_off: Option<bool>,
-    #[serde(deserialize_with = "lenient")]
-    sub_scale: Option<f64>,
-    /// `#RRGGBB`.
-    #[serde(deserialize_with = "lenient")]
-    sub_color: Option<String>,
-    /// `outline` (default), `shadow` or `box`.
-    #[serde(deserialize_with = "lenient")]
-    sub_style: Option<String>,
-    /// Vertical position, 100 = bottom edge.
-    #[serde(deserialize_with = "lenient")]
-    sub_pos: Option<u32>,
-    #[serde(deserialize_with = "lenient")]
-    sub_bold: Option<bool>,
-    #[serde(deserialize_with = "lenient")]
-    hwdec: Option<bool>,
-    /// Volume each title starts at (0-130).
-    #[serde(deserialize_with = "lenient")]
-    volume: Option<u32>,
-    /// Even out loud explosions and quiet dialogue.
-    #[serde(deserialize_with = "lenient")]
-    normalize: Option<bool>,
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) quality: Option<tutio_core::autopick::Quality>,
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) torrents: Option<tutio_core::autopick::TorrentPolicy>,
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) max_size_gb: Option<f64>,
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) hide_cam: Option<bool>,
-    /// Comma-separated words that rule a link out.
-    #[serde(deserialize_with = "lenient")]
-    pub(crate) exclude_words: Option<String>,
+pub(crate) fn player_prefs(state: &AppState) -> PlayerPrefs {
+    let active = state.profile();
+    PlayerPrefs::read(&state.store.lock().unwrap(), active)
 }
 
-/// A field saved with another type (an older or newer app wrote it) reads as unset, so one bad
-/// value doesn't reset every other preference.
-fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::de::DeserializeOwned,
-{
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(value).ok())
+/// Puts a sound mode in force, for what plays now and everything after it. The players get its
+/// numbers, not its name: what a mode is stays in `tutio_core::sound`.
+pub(super) fn set_sound(
+    player: &crate::player::SharedPlayer,
+    mode: SoundMode,
+) -> anyhow::Result<()> {
+    player.set_property("sound", &serde_json::to_string(&mode.shape())?)
 }
-
-/// Never fails: unreadable fields fall back one by one, broken JSON gives the defaults (logged).
-fn parse_player_prefs(json: &str) -> PlayerPrefs {
-    serde_json::from_str(json).unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "player preferences unreadable, using defaults");
-        PlayerPrefs::default()
-    })
-}
-
-pub(crate) fn player_prefs(state: &Shared<'_>) -> PlayerPrefs {
-    state
-        .store
-        .lock()
-        .unwrap()
-        .setting(keys::PLAYER)
-        .ok()
-        .flatten()
-        .map(|v| parse_player_prefs(&v))
-        .unwrap_or_default()
-}
-
-/// Audio/subtitle preference list that follows the app language when the person set none.
-pub(super) fn default_langs(language: &str) -> &'static str {
-    match language {
-        // Brazilian before European Portuguese ("pob" is OpenSubtitles' code for pt-BR).
-        "pt-BR" => "pt-BR,pob,pt,por,en,eng",
-        "es" => "es,spa,en,eng",
-        "fr" => "fr,fre,fra,en,eng",
-        "de" => "de,ger,deu,en,eng",
-        _ => "en,eng",
-    }
-}
-
-/// Whether this session already started a title at the volume chosen in Settings.
-static STARTING_VOLUME_SET: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 /// `file_name`: the file (or the add-on's name for the link), used to tell a local dub apart.
 pub(super) fn apply_player_prefs(
-    state: &Shared<'_>,
+    state: &AppState,
     player: &crate::player::SharedPlayer,
     file_name: Option<&str>,
 ) {
     let prefs = player_prefs(state);
-    let language = state
-        .store
-        .lock()
-        .unwrap()
-        .setting(keys::LANGUAGE)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let sound = prefs.sound();
+    let language = state.language();
     let set = |k: &str, v: &str| {
         if let Err(e) = player.set_property(k, v) {
             tracing::warn!(property = k, error = %e, "could not apply player preference");
         }
     };
-    let default_langs = default_langs(&language);
-    let audio = prefs.audio_langs.clone().filter(|s| !s.trim().is_empty());
-    set(
-        "alang",
-        audio.as_deref().map(str::trim).unwrap_or(default_langs),
-    );
+    let audio = prefs
+        .audio_langs
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_langs(&language));
+    set("alang", audio);
     let choice = subs_choice(state);
-    set("slang", &sub_langs_for(&prefs, &choice, &language));
-    // Explicit "auto" undoes a previous title's "subtitles off". The profile's own last choice
-    // wins over the setting; the setting decides until the profile picks something.
-    // A dub in the subtitle language (untagged audio, so mpv can't tell) needs no subtitles:
-    // otherwise mpv switches on the file's own subtitles in that language.
-    let dub = dubbed_hint(file_name, &language);
-    let off = match &choice {
-        SubsChoice::Off => true,
-        SubsChoice::On(l) => {
-            let wanted = if l.is_empty() {
-                base_lang(&language)
-            } else {
-                base_lang(l)
-            };
-            dub.as_deref() == Some(wanted.as_str())
-        }
-        SubsChoice::Unset => prefs.subs_off == Some(true) || dub.is_some(),
-    };
+    set(
+        "slang",
+        &subtitles::sub_langs_for(prefs.sub_langs.as_deref(), &choice, &language),
+    );
+    // Explicit "auto" undoes a previous title's "subtitles off" (`subtitles::starts_off`). A
+    // dub in the subtitle language must start off: otherwise mpv switches on the file's own
+    // subtitles in that language.
+    let dub = subtitles::dubbed_hint(file_name, &language);
+    let off = subtitles::starts_off(
+        &choice,
+        prefs.subs_off == Some(true),
+        dub.as_deref(),
+        &language,
+    );
     set("sid", if off { "no" } else { "auto" });
     // mpv's default turns on subtitles even when they match the audio (English subtitles on
     // an English film, Portuguese ones on a dub). Like Netflix, only forced ones (signs,
@@ -205,20 +119,24 @@ pub(super) fn apply_player_prefs(
             "auto-safe"
         },
     );
-    // The starting volume applies once per session; after that the volume the person set in
-    // the player carries on to the next episode and to source switches. Counted per session,
-    // not per player: the page creates the player (subtitle margin) before the first play.
+    // The starting volume is for the first title a player gets; after that the volume the person
+    // set in the player carries on to the next episode and to source switches. Counted here and
+    // not where players are built: the page builds one (subtitle margin) before the first play.
     if let Some(v) = prefs.volume
-        && !STARTING_VOLUME_SET.swap(true, std::sync::atomic::Ordering::SeqCst)
+        && state.first_title_on(player)
     {
         set("volume", &v.min(130).to_string());
     }
+    if let Err(e) = set_sound(player, sound) {
+        tracing::warn!(error = %e, "could not apply the sound mode");
+    }
+    // Windows only: the Android player and the browser have no such property.
     set(
-        "af",
-        if prefs.normalize == Some(true) {
-            "lavfi=[dynaudnorm=f=150:g=15:p=0.6]"
+        "passthrough",
+        if prefs.passthrough == Some(true) {
+            "yes"
         } else {
-            ""
+            "no"
         },
     );
 }
@@ -226,27 +144,86 @@ pub(super) fn apply_player_prefs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::{BoxFuture, Player, SharedPlayer};
+    use std::sync::{Arc, Mutex};
+    use tutio_core::{Store, keys};
+
+    /// A player that only remembers what it was told, in order.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<(String, String)>>);
+
+    impl Told {
+        fn last(&self, name: &str) -> Option<String> {
+            let told = self.0.lock().unwrap();
+            told.iter()
+                .rev()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+        }
+    }
+
+    impl Player for Told {
+        fn set_property(&self, name: &str, value: &str) -> anyhow::Result<()> {
+            self.0.lock().unwrap().push((name.into(), value.into()));
+            Ok(())
+        }
+        fn command(&self, _: &[&str]) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn load(&self, _: &str, _: Option<f64>) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn get<'a>(&'a self, _: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    fn state(prefs: &str) -> AppState {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting(keys::PLAYER, prefs).unwrap();
+        AppState::for_tests(store)
+    }
+
+    /// A title starts on a player: what that player was told in all its life.
+    fn play(state: &AppState, player: &Arc<Told>) {
+        let shared: SharedPlayer = player.clone();
+        apply_player_prefs(state, &shared, None);
+    }
+
+    /// Closing the window lets go of the player, and Tutio opened again before the process ends
+    /// builds another (`crate::closing`): that one knows nothing yet.
     #[test]
-    fn a_wrong_field_keeps_the_other_player_prefs() {
-        let p =
-            parse_player_prefs(r#"{"volume":"loud","subScale":1.5,"quality":"8k","subsOff":true}"#);
-        assert_eq!(p.volume, None);
-        assert_eq!(p.sub_scale, Some(1.5));
-        assert!(p.quality.is_none());
-        assert_eq!(p.subs_off, Some(true));
+    fn a_player_built_later_in_the_same_process_starts_with_every_sound_preference() {
+        let state = state(r#"{"volume":40,"soundMode":"night","passthrough":true}"#);
+        for player in [Arc::new(Told::default()), Arc::new(Told::default())] {
+            play(&state, &player);
+            assert_eq!(player.last("volume").as_deref(), Some("40"));
+            assert_eq!(player.last("passthrough").as_deref(), Some("yes"));
+            let night = serde_json::to_string(&SoundMode::Night.shape()).unwrap();
+            assert_eq!(player.last("sound"), Some(night));
+        }
     }
 
     #[test]
-    fn unknown_fields_are_ignored() {
-        let p = parse_player_prefs(r#"{"newThing":1,"hwdec":false}"#);
-        assert_eq!(p.hwdec, Some(false));
+    fn the_starting_volume_is_for_a_players_first_title_only() {
+        let state = state(r#"{"volume":40}"#);
+        let player = Arc::new(Told::default());
+        play(&state, &player);
+        // Turned up while watching: the next episode keeps it.
+        player.set_property("volume", "90").unwrap();
+        play(&state, &player);
+        assert_eq!(player.last("volume").as_deref(), Some("90"));
     }
 
+    /// `normalize` is what the settings held before the sound modes, on every player alike.
     #[test]
-    fn broken_json_gives_defaults() {
-        let p = parse_player_prefs("{");
-        assert_eq!(p.volume, None);
-        assert_eq!(p.hwdec, None);
-        assert!(p.quality.is_none());
+    fn the_old_switch_still_shapes_the_sound() {
+        let state = state(r#"{"normalize":true}"#);
+        let player = Arc::new(Told::default());
+        play(&state, &player);
+        let night = serde_json::to_string(&SoundMode::Night.shape()).unwrap();
+        assert_eq!(player.last("sound"), Some(night));
+        assert_eq!(player.last("passthrough").as_deref(), Some("no"));
+        assert_eq!(player.last("af"), None, "the filters are the player's own");
     }
 }

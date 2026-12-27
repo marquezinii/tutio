@@ -3,10 +3,18 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+use crate::taste::Opinion;
+use crate::viewing::ViewingData;
+
+/// One person's space in a household: their own library, progress and seen marks.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
+    /// This device's id for the profile. It differs between devices, so it may key only what
+    /// never leaves this one.
     pub id: i64,
+    /// The id the profile travels by (sync, the main profile setting).
     pub uid: String,
     pub name: String,
     pub color: String,
@@ -15,8 +23,17 @@ pub struct Profile {
     #[serde(default)]
     pub avatar: Option<String>,
     pub position: i64,
+    /// Choosing this profile asks its PIN (set on the account's web page). The hash itself
+    /// never leaves the core.
+    #[serde(default)]
+    pub locked: bool,
+    /// A kids profile (set on the account's web page): sees only titles rated for children,
+    /// and can't manage add-ons, other profiles or the account. Never true for the main profile.
+    #[serde(default)]
+    pub kids: bool,
 }
 
+/// A title a profile keeps for later.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryItem {
@@ -27,10 +44,32 @@ pub struct LibraryItem {
     pub added_at: i64,
 }
 
+/// One of a profile's own lists (`store/lists.rs`), with how many titles it holds.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomList {
+    pub uid: String,
+    pub name: String,
+    pub position: i64,
+    pub items: i64,
+}
+
+/// A list as a backup carries it: by name, with its titles.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListData {
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<LibraryItem>,
+}
+
+/// The position a profile reached in one video.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
+    /// The video itself: an episode's id for a series, the title's id for a movie.
     pub video_id: String,
+    /// The title the video belongs to ("continue watching" shows one card per title).
     pub meta_id: String,
     pub meta_type: String,
     pub name: String,
@@ -74,6 +113,22 @@ pub struct SeenMark {
     pub marked_at: i64,
 }
 
+/// What a profile said about a title on the Discover page: one it likes, or "not interested".
+/// Kept on this device (no sync) and in backups.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TasteMark {
+    pub meta_id: String,
+    pub meta_type: String,
+    pub name: String,
+    #[serde(default)]
+    pub poster: Option<String>,
+    pub opinion: Opinion,
+    /// Unix seconds. `0` means "now" when saving.
+    #[serde(default)]
+    pub marked_at: i64,
+}
+
 /// One profile's personal data, as moved by import, export and backups.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -93,8 +148,25 @@ pub struct ProfileData {
     pub progress: Vec<Progress>,
     #[serde(default)]
     pub watched: Vec<SeenMark>,
+    /// The profile's own lists. Absent in backups from before they existed.
+    #[serde(default)]
+    pub lists: Vec<ListData>,
+    /// What the profile said about titles on the Discover page. Absent in backups from before
+    /// it existed, and when it said nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taste: Vec<TasteMark>,
+    /// What the profile chose for itself: its language, audio, subtitles and the next episode
+    /// (`store::prefs`). Absent in backups from before it was the profile's, and when it chose
+    /// nothing.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub prefs: serde_json::Map<String, serde_json::Value>,
+    /// How long the profile watched each title, by day (`store::viewing`). Absent in backups
+    /// from before it was kept, and when there is none.
+    #[serde(default, skip_serializing_if = "ViewingData::is_empty")]
+    pub viewing: ViewingData,
 }
 
+/// An add-on as a backup lists it: its address and whether it was switched on.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AddonEntry {
@@ -120,6 +192,7 @@ pub struct Backup {
     pub settings: BTreeMap<String, String>,
 }
 
+/// What [`Backup::format`] says in every backup file Tutio writes.
 pub const BACKUP_FORMAT: &str = "tutio-backup";
 
 /// What an import changed, for the confirmation shown to the person.
@@ -129,6 +202,10 @@ pub struct MergeCounts {
     pub library: usize,
     pub progress: usize,
     pub watched: usize,
+    /// Titles put in lists.
+    pub lists: usize,
+    /// Lists there was no room for, or not for all their titles (R-LIB-8).
+    pub lists_left_out: usize,
 }
 
 #[cfg(test)]

@@ -1,82 +1,21 @@
 //! Automatic mode: every addon's links for a title, ranked best-first for this person and
 //! device, and the reports that teach the ranking what plays here.
 
-use std::sync::Arc;
-
-use tutio_core::autopick::{self, Binge, Found, History, Prefs, Timing};
-use tutio_core::keys;
-use tutio_core::types::Stream;
+use tutio_core::autopick::{self, Binge, Prefs, Timing};
+use tutio_core::sources::{self, Ask};
 
 use super::playback::prefs::player_prefs;
 use super::{CmdResult, err};
 use crate::state::Shared;
 
-/// At most this many links go to the player at once; it asks again (without the ones it
-/// tried) when they all failed.
-const BATCH: usize = 12;
-
 /// The person's preferences for automatic mode, for the title `id` on this device.
 fn prefs_for(state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
-    let pp = player_prefs(state);
-    let app_language = state
-        .store
-        .lock()
-        .unwrap()
-        .setting(keys::LANGUAGE)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    let language = autopick::listening_language(&app_language, pp.audio_langs.as_deref());
-    let mut prefs = Prefs::for_language(pp.quality.unwrap_or_default(), language);
-    prefs.torrents = pp.torrents.unwrap_or_default();
-    prefs.max_size_gb = pp.max_size_gb.filter(|g| *g > 0.0);
-    prefs.hide_low_quality = pp.hide_cam.unwrap_or(false);
-    prefs.exclude_words = pp
-        .exclude_words
-        .unwrap_or_default()
-        .split(',')
-        .map(|w| w.trim().to_lowercase())
-        .filter(|w| !w.is_empty())
-        .collect();
-    prefs.episode = autopick::episode_of(id);
-    prefs.binge = binge.filter(|b| !b.addon_url.is_empty() || b.info_hash.is_some());
-    prefs.mobile = cfg!(target_os = "android");
-    prefs
+    player_prefs(state).source_prefs(&state.language(), id, binge, cfg!(target_os = "android"))
 }
 
-/// Every enabled addon's links for `id`: from the cache when gathered lately, else asked now
-/// (waiting as `timing` says). The addons still asking when the wait ends add their links to
-/// the cache as they come, for the next batch or the next try.
-async fn found_for(
-    state: &Shared<'_>,
-    kind: &str,
-    id: &str,
-    prefs: &Prefs,
-    timing: Timing,
-) -> Arc<Vec<Found>> {
-    let addons = state.enabled_addons().await;
-    let order: Vec<&str> = addons.iter().map(|a| a.transport_url.as_str()).collect();
-    // The addon list is part of the key: one turned off must not keep serving links.
-    let key = format!("{kind}|{id}|{}", order.join(","));
-    let cache = &state.sources;
-    let lock = cache.lock_for(&key);
-    let _gathering = lock.lock().await;
-    if let Some(found) = cache.get(&key) {
-        return found;
-    }
-    let gathered = autopick::gather(&state.client, &addons, kind, id, timing, |s| {
-        autopick::good_enough(s, prefs)
-    })
-    .await;
-    let found = Arc::new(gathered.found);
-    let at = cache.put(key.clone(), found.clone());
-    if let Some(late) = gathered.late {
-        let cache = state.sources.clone();
-        tauri::async_runtime::spawn(async move {
-            cache.merge(&key, at, late.await);
-        });
-    }
-    found
+/// The add-ons are asked in the background: whoever waits may stop before the last answers.
+fn in_background(work: tutio_core::rt::BoxFuture<()>) {
+    tauri::async_runtime::spawn(work);
 }
 
 /// Automatic mode: every addon's streams for `id`, ranked best-first for this person and
@@ -90,45 +29,60 @@ pub async fn auto_sources(
     exclude: Option<Vec<String>>,
     binge: Option<Binge>,
 ) -> CmdResult<Vec<autopick::Candidate>> {
+    state.check_kids_title(&kind, &id).await?;
     let prefs = prefs_for(&state, &id, binge);
-    let found = found_for(&state, &kind, &id, &prefs, Timing::default()).await;
-    let history = {
-        let st = state.store.lock().unwrap();
-        st.source_history().unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "source history unreadable, ranking without it");
-            History::default()
-        })
+    let addons = state.enabled_addons().await;
+    let ask = Ask {
+        client: &state.client,
+        addons: &addons,
+        kind: &kind,
+        id: &id,
+        prefs: &prefs,
+        browser: None,
+        timing: Timing::default(),
     };
+    let history = sources::history(&state.store.lock().unwrap());
     let exclude = exclude.unwrap_or_default();
-    Ok(autopick::rank(&found, &history, &prefs)
-        .into_iter()
-        .filter(|c| !tried(&c.stream, &exclude))
-        .take(BATCH)
-        .collect())
+    state
+        .sources
+        .auto_batch(ask, &exclude, &history, in_background)
+        .await
+        .map_err(err)
 }
 
-/// Gather `id`'s links ahead of time (the next episode, during this one's credits), so it
-/// starts as soon as it is asked for. Returns how many addons answered with links.
+/// Whether anything answers out there: asked when a source fails, before it is blamed.
+#[tauri::command]
+pub async fn addons_answer(state: Shared<'_>) -> CmdResult<bool> {
+    let addons = state.enabled_addons().await;
+    Ok(state.client.any_answers(&addons).await)
+}
+
+/// Gather `id`'s links ahead of time (the title whose page is open, or the next episode during
+/// this one's credits), so it starts as soon as it is asked for: a play meanwhile joins it.
+/// Returns how many addons answered with links.
 #[tauri::command]
 pub async fn prefetch_sources(state: Shared<'_>, kind: String, id: String) -> CmdResult<usize> {
+    state.check_kids_title(&kind, &id).await?;
     let prefs = prefs_for(&state, &id, None);
-    // Nobody waits on it: every addon gets until the limit.
-    let found = found_for(&state, &kind, &id, &prefs, Timing::patient()).await;
-    Ok(found.iter().filter(|f| !f.streams.is_empty()).count())
-}
-
-/// Whether the player already tried this source, named as the player names it (`streamKey`,
-/// the same as [`autopick::source_key`]). A debrid source that also carries its torrent's hash
-/// is its address: the same torrent failing over peers says nothing about the debrid copy.
-fn tried(s: &Stream, exclude: &[String]) -> bool {
-    let key = autopick::source_key(s);
-    !key.is_empty() && exclude.contains(&key)
+    let addons = state.enabled_addons().await;
+    let ask = Ask {
+        client: &state.client,
+        addons: &addons,
+        kind: &kind,
+        id: &id,
+        prefs: &prefs,
+        browser: None,
+        timing: Timing::default(),
+    };
+    let gathering = state.sources.gathering(&ask, in_background);
+    Ok(gathering.wait_for_all().await.len())
 }
 
 /// The player reports how each attempt went; this is what makes automatic mode learn.
 /// `torrent`: which kind of source it was, so an add-on's torrents and direct sources are
 /// judged apart. `source_key`: the source's key (`streamKey`), so one that failed is tried after
-/// the others next time.
+/// the others next time. `servers`: the candidate's, so one server behind the add-on is judged
+/// apart from the others.
 #[tauri::command]
 pub fn source_report(
     state: Shared<'_>,
@@ -137,19 +91,17 @@ pub fn source_report(
     ms: u64,
     torrent: Option<bool>,
     source_key: Option<String>,
+    servers: Option<Vec<String>>,
 ) -> CmdResult<()> {
-    let st = state.store.lock().unwrap();
-    if let Some(key) = source_key.as_deref().filter(|k| !k.is_empty()) {
-        st.record_source_attempt(key, ok).map_err(err)?;
-    }
-    if addon_url.is_empty() {
-        return Ok(());
-    }
-    let key = match torrent {
-        Some(torrent) => autopick::addon_key(&addon_url, torrent),
-        None => addon_url,
+    let report = sources::Report {
+        addon_url: &addon_url,
+        ok,
+        ms,
+        torrent,
+        source_key: source_key.as_deref(),
+        servers: servers.as_deref().unwrap_or_default(),
     };
-    st.record_addon_attempt(&key, ok, ms).map_err(err)
+    sources::report(&state.store.lock().unwrap(), report).map_err(err)
 }
 
 #[tauri::command]
@@ -161,28 +113,4 @@ pub fn source_stats_clear(state: Shared<'_>) -> CmdResult<()> {
         .unwrap()
         .clear_source_history()
         .map_err(err)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tried_link_is_known_by_the_key_the_player_uses() {
-        let debrid: Stream = serde_json::from_value(serde_json::json!({
-            "url": "https://debrid.example/f.mkv", "infoHash": "ABC", "fileIdx": 2
-        }))
-        .unwrap();
-        assert!(tried(&debrid, &["https://debrid.example/f.mkv".into()]));
-        // Its torrent failing over peers leaves the debrid copy to try.
-        assert!(!tried(&debrid, &["abc:2".into()]));
-        let p2p: Stream = serde_json::from_value(serde_json::json!({
-            "infoHash": "ABC", "fileIdx": 2
-        }))
-        .unwrap();
-        assert!(tried(&p2p, &["abc:2".into()]));
-        assert!(!tried(&p2p, &["abc:3".into(), String::new()]));
-        let none: Stream = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert!(!tried(&none, &[String::new()]));
-    }
 }

@@ -5,26 +5,29 @@ use std::collections::HashMap;
 
 use rusqlite::params;
 
-use super::{AddonRow, LibraryRow, Outbox, ProfileRow, ProgressRow, SettingRow, WatchedRow};
+use super::{
+    AddonRow, LibraryRow, ListItemRow, ListRow, Outbox, ProfileRow, ProgressRow, SettingRow,
+    WatchedRow,
+};
 use crate::error::Result;
 use crate::store::{MAX_PROFILES, Store};
-// ---- store side ------------------------------------------------------------------
 
-/// Cut `s` to at most `max` characters (the server counts characters, not bytes).
+/// Cut `s` to at most `max` characters (the server counts characters, not bytes), without the
+/// NULs Postgres takes in no text.
 fn clip(s: &mut String, max: usize) {
+    s.retain(|c| c != '\0');
     if let Some((i, _)) = s.char_indices().nth(max) {
         s.truncate(i);
     }
 }
 
 fn fits(s: &str, max: usize) -> bool {
-    s.chars().count() <= max
+    s.chars().count() <= max && !s.contains('\0')
 }
 
-/// Keep every row within the server's column limits (supabase/migrations). One row the
-/// server rejects fails its whole batch, so the table would never sync again. Texts are
-/// shortened, links too long to be useful are dropped, and rows whose key itself is too long
-/// stay on this device only.
+/// Keep every row within the server's column limits (supabase/migrations): one it refuses stays
+/// here, and costs its batch a few more requests at every sync. Texts are shortened, links too
+/// long to be useful are dropped, and rows whose key itself doesn't fit stay on this device only.
 fn fit_for_cloud(out: &mut Outbox) {
     let link = |l: &mut Option<String>| {
         if l.as_deref().is_some_and(|v| !fits(v, 1000)) {
@@ -70,6 +73,20 @@ fn fit_for_cloud(out: &mut Outbox) {
         clip(&mut r.meta_type, 32);
         clip(&mut r.name, 300);
     }
+    // Lists: 20261220020000. A list's name is at most 60 there (the app keeps 40).
+    out.lists
+        .retain(|r| fits(&r.profile_uid, 64) && crate::store::is_list_uid(&r.uid));
+    for r in &mut out.lists {
+        clip(&mut r.name, 60);
+    }
+    out.list_items.retain(|r| {
+        fits(&r.profile_uid, 64) && crate::store::is_list_uid(&r.list_uid) && fits(&r.meta_id, 200)
+    });
+    for r in &mut out.list_items {
+        clip(&mut r.meta_type, 32);
+        clip(&mut r.name, 300);
+        link(&mut r.poster);
+    }
     out.addons.retain(|a| fits(&a.transport_url, 2000));
     out.settings
         .retain(|s| fits(&s.key, 64) && fits(&s.value, 8000));
@@ -78,6 +95,8 @@ fn fit_for_cloud(out: &mut Outbox) {
 impl Store {
     /// Tombstones whose item exists again (re-added here, or a newer copy pulled) must never
     /// be pushed next to the live row: Postgres rejects an upsert touching one key twice.
+    /// A list title's key is taken apart (no list uid holds a `|`): the two columns joined
+    /// instead would compare each deleted title with every one the profile has in lists.
     fn prune_shadowed_tombstones(&self) -> Result<()> {
         self.conn.execute_batch(
             "DELETE FROM tombstones WHERE kind = 'addon'
@@ -89,7 +108,13 @@ impl Store {
              DELETE FROM tombstones WHERE kind = 'progress' AND EXISTS (SELECT 1 FROM progress p
                WHERE p.profile_id = tombstones.profile_id AND p.video_id = tombstones.item_key);
              DELETE FROM tombstones WHERE kind = 'watched' AND EXISTS (SELECT 1 FROM watched w
-               WHERE w.profile_id = tombstones.profile_id AND w.item_id = tombstones.item_key);",
+               WHERE w.profile_id = tombstones.profile_id AND w.item_id = tombstones.item_key);
+             DELETE FROM tombstones WHERE kind = 'list' AND EXISTS (SELECT 1 FROM lists l
+               WHERE l.profile_id = tombstones.profile_id AND l.uid = tombstones.item_key);
+             DELETE FROM tombstones WHERE kind = 'list_item' AND EXISTS (SELECT 1 FROM list_items i
+               WHERE i.profile_id = tombstones.profile_id
+                 AND i.list_uid = substr(item_key, 1, instr(item_key, '|') - 1)
+                 AND i.meta_id = substr(item_key, instr(item_key, '|') + 1));",
         )?;
         Ok(())
     }
@@ -128,6 +153,8 @@ impl Store {
                         position: r.get(4)?,
                         updated_at: r.get(5)?,
                         deleted: false,
+                        pin: None,
+                        kids: false,
                     },
                     r.get(6)?,
                 ))
@@ -141,6 +168,8 @@ impl Store {
                 held_back.push(row.uid);
             }
         }
+
+        self.pack_viewing(&held_back)?;
 
         let mut stmt = self.conn.prepare(
             "SELECT profile_id, meta_id, meta_type, name, poster, added_at, updated_at
@@ -240,6 +269,66 @@ impl Store {
             .collect();
 
         let mut stmt = self.conn.prepare(
+            "SELECT profile_id, uid, name, position, updated_at FROM lists WHERE dirty = 1",
+        )?;
+        let rows: Vec<(i64, ListRow)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    ListRow {
+                        profile_uid: String::new(),
+                        uid: r.get(1)?,
+                        name: r.get(2)?,
+                        position: r.get(3)?,
+                        updated_at: r.get(4)?,
+                        deleted: false,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        out.lists = rows
+            .into_iter()
+            .filter_map(|(pid, mut row)| {
+                uids.get(&pid).map(|u| {
+                    row.profile_uid = u.clone();
+                    row
+                })
+            })
+            .collect();
+
+        let mut stmt = self.conn.prepare(
+            "SELECT profile_id, list_uid, meta_id, meta_type, name, poster, added_at, updated_at
+             FROM list_items WHERE dirty = 1",
+        )?;
+        let rows: Vec<(i64, ListItemRow)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    ListItemRow {
+                        profile_uid: String::new(),
+                        list_uid: r.get(1)?,
+                        meta_id: r.get(2)?,
+                        meta_type: r.get(3)?,
+                        name: r.get(4)?,
+                        poster: r.get(5)?,
+                        added_at: r.get(6)?,
+                        updated_at: r.get(7)?,
+                        deleted: false,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        out.list_items = rows
+            .into_iter()
+            .filter_map(|(pid, mut row)| {
+                uids.get(&pid).map(|u| {
+                    row.profile_uid = u.clone();
+                    row
+                })
+            })
+            .collect();
+
+        let mut stmt = self.conn.prepare(
             "SELECT transport_url, position, enabled, updated_at FROM addons WHERE dirty = 1",
         )?;
         out.addons = stmt
@@ -272,6 +361,8 @@ impl Store {
                     position: 0,
                     updated_at: at,
                     deleted: true,
+                    pin: None,
+                    kids: false,
                 }),
                 ("addon", _) => out.addons.push(AddonRow {
                     transport_url: key,
@@ -303,6 +394,29 @@ impl Store {
                     updated_at: at,
                     deleted: true,
                 }),
+                ("list", Some(u)) => out.lists.push(ListRow {
+                    profile_uid: u,
+                    uid: key,
+                    name: String::new(),
+                    position: 0,
+                    updated_at: at,
+                    deleted: true,
+                }),
+                ("list_item", Some(u)) => {
+                    if let Some((list_uid, meta_id)) = key.split_once('|') {
+                        out.list_items.push(ListItemRow {
+                            profile_uid: u,
+                            list_uid: list_uid.into(),
+                            meta_id: meta_id.into(),
+                            meta_type: String::new(),
+                            name: String::new(),
+                            poster: None,
+                            added_at: 0,
+                            updated_at: at,
+                            deleted: true,
+                        });
+                    }
+                }
                 ("watched", Some(u)) => out.watched.push(WatchedRow {
                     profile_uid: u,
                     item_id: key,
@@ -327,100 +441,136 @@ impl Store {
                     updated_at: r.get(2)?,
                 })
             })?
-            .collect::<rusqlite::Result<_>>()?;
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            // The family lock is the account page's: read on every pull, never sent (as a
+            // profile's PIN), so no device's copy can undo the page's choice.
+            .filter(|r: &SettingRow| !crate::keys::set_on_account_page(&r.key))
+            // A profile's preferences wait here with the profile.
+            .filter(|r| {
+                let of = r.key.strip_prefix(crate::keys::PROFILE_PREFS_PREFIX);
+                !of.is_some_and(|uid| held_back.iter().any(|h| h == uid))
+            })
+            .collect();
         out.library.retain(|r| !held_back.contains(&r.profile_uid));
         out.progress.retain(|r| !held_back.contains(&r.profile_uid));
         out.watched.retain(|r| !held_back.contains(&r.profile_uid));
+        out.lists.retain(|r| !held_back.contains(&r.profile_uid));
+        out.list_items
+            .retain(|r| !held_back.contains(&r.profile_uid));
         fit_for_cloud(&mut out);
         Ok(out)
     }
 
     /// Clear `dirty` on pushed rows that still hold the pushed version.
     pub fn mark_pushed(&self, out: &Outbox) -> Result<()> {
-        let c = &self.conn;
-        for st in &out.settings {
-            c.execute(
-                "UPDATE settings SET dirty = 0 WHERE key = ?1 AND updated_at = ?2",
-                params![st.key, st.updated_at],
-            )?;
-        }
-        for p in &out.profiles {
-            if p.deleted {
+        self.atomically(|| {
+            let c = &self.conn;
+            // Settled only if the deletion wasn't dated again while the push was in flight.
+            let deletion_sent = |pid: i64, kind: &str, key: &str, at: i64| -> Result<()> {
                 c.execute(
-                    "UPDATE tombstones SET dirty = 0 WHERE profile_id = 0 AND kind = 'profile'
-                     AND item_key = ?1 AND deleted_at = ?2",
-                    params![p.uid, p.updated_at],
+                    "UPDATE tombstones SET dirty = 0 WHERE profile_id = ?1 AND kind = ?2
+                     AND item_key = ?3 AND deleted_at = ?4",
+                    params![pid, kind, key, at],
                 )?;
-            } else {
-                c.execute("UPDATE profiles SET in_cloud = 1 WHERE uid = ?1", [&p.uid])?;
+                Ok(())
+            };
+            for st in &out.settings {
                 c.execute(
-                    "UPDATE profiles SET dirty = 0 WHERE uid = ?1 AND updated_at = ?2",
-                    params![p.uid, p.updated_at],
+                    "UPDATE settings SET dirty = 0 WHERE key = ?1 AND updated_at = ?2",
+                    params![st.key, st.updated_at],
                 )?;
             }
-        }
-        for a in &out.addons {
-            if a.deleted {
-                c.execute(
-                    "UPDATE tombstones SET dirty = 0 WHERE profile_id = 0 AND kind = 'addon'
-                     AND item_key = ?1 AND deleted_at = ?2",
-                    params![a.transport_url, a.updated_at],
-                )?;
-            } else {
-                c.execute(
-                    "UPDATE addons SET dirty = 0 WHERE transport_url = ?1 AND updated_at = ?2",
-                    params![a.transport_url, a.updated_at],
-                )?;
+            for p in &out.profiles {
+                if p.deleted {
+                    deletion_sent(0, "profile", &p.uid, p.updated_at)?;
+                } else {
+                    c.execute("UPDATE profiles SET in_cloud = 1 WHERE uid = ?1", [&p.uid])?;
+                    c.execute(
+                        "UPDATE profiles SET dirty = 0 WHERE uid = ?1 AND updated_at = ?2",
+                        params![p.uid, p.updated_at],
+                    )?;
+                }
             }
-        }
-        let clear_stone = |pid: i64, kind: &str, key: &str, at: i64| -> Result<()> {
-            c.execute(
-                "UPDATE tombstones SET dirty = 0 WHERE profile_id = ?1 AND kind = ?2
-                 AND item_key = ?3 AND deleted_at = ?4",
-                params![pid, kind, key, at],
-            )?;
+            for a in &out.addons {
+                if a.deleted {
+                    deletion_sent(0, "addon", &a.transport_url, a.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE addons SET dirty = 0 WHERE transport_url = ?1 AND updated_at = ?2",
+                        params![a.transport_url, a.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.library {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    deletion_sent(pid, "library", &r.meta_id, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE library SET dirty = 0 WHERE profile_id = ?1 AND meta_id = ?2 AND updated_at = ?3",
+                        params![pid, r.meta_id, r.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.progress {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    deletion_sent(pid, "progress", &r.video_id, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE progress SET dirty = 0 WHERE profile_id = ?1 AND video_id = ?2 AND updated_at = ?3",
+                        params![pid, r.video_id, r.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.lists {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    deletion_sent(pid, "list", &r.uid, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE lists SET dirty = 0 WHERE profile_id = ?1 AND uid = ?2 AND updated_at = ?3",
+                        params![pid, r.uid, r.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.list_items {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    let key = crate::store::item_key(&r.list_uid, &r.meta_id);
+                    deletion_sent(pid, "list_item", &key, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE list_items SET dirty = 0 WHERE profile_id = ?1 AND list_uid = ?2
+                           AND meta_id = ?3 AND updated_at = ?4",
+                        params![pid, r.list_uid, r.meta_id, r.updated_at],
+                    )?;
+                }
+            }
+            for r in &out.watched {
+                let Some(pid) = self.id_of(&r.profile_uid)? else {
+                    continue;
+                };
+                if r.deleted {
+                    deletion_sent(pid, "watched", &r.item_id, r.updated_at)?;
+                } else {
+                    c.execute(
+                        "UPDATE watched SET dirty = 0 WHERE profile_id = ?1 AND item_id = ?2 AND marked_at = ?3",
+                        params![pid, r.item_id, r.marked_at],
+                    )?;
+                }
+            }
             Ok(())
-        };
-        for r in &out.library {
-            let Some(pid) = self.id_of(&r.profile_uid)? else {
-                continue;
-            };
-            if r.deleted {
-                clear_stone(pid, "library", &r.meta_id, r.updated_at)?;
-            } else {
-                c.execute(
-                    "UPDATE library SET dirty = 0 WHERE profile_id = ?1 AND meta_id = ?2 AND updated_at = ?3",
-                    params![pid, r.meta_id, r.updated_at],
-                )?;
-            }
-        }
-        for r in &out.progress {
-            let Some(pid) = self.id_of(&r.profile_uid)? else {
-                continue;
-            };
-            if r.deleted {
-                clear_stone(pid, "progress", &r.video_id, r.updated_at)?;
-            } else {
-                c.execute(
-                    "UPDATE progress SET dirty = 0 WHERE profile_id = ?1 AND video_id = ?2 AND updated_at = ?3",
-                    params![pid, r.video_id, r.updated_at],
-                )?;
-            }
-        }
-        for r in &out.watched {
-            let Some(pid) = self.id_of(&r.profile_uid)? else {
-                continue;
-            };
-            if r.deleted {
-                clear_stone(pid, "watched", &r.item_id, r.updated_at)?;
-            } else {
-                c.execute(
-                    "UPDATE watched SET dirty = 0 WHERE profile_id = ?1 AND item_id = ?2 AND marked_at = ?3",
-                    params![pid, r.item_id, r.marked_at],
-                )?;
-            }
-        }
-        Ok(())
+        })
     }
 }
 
@@ -430,6 +580,27 @@ mod tests {
     use crate::store::SEEDED_PROFILE;
     use crate::sync::now;
     use crate::sync::tests::progress;
+
+    /// Postgres has no NUL in a text: one in a name kept the row (and its batch) here for good.
+    #[test]
+    fn a_nul_never_goes_up() {
+        let s = Store::open_in_memory().unwrap();
+        s.add_to_library(1, "tt1", "movie", "A\0lien", Some("https://x/\0.jpg"))
+            .unwrap();
+        // In a key, cutting it out would name another title: that one stays here.
+        s.add_to_library(1, "tt\0two", "movie", "Two", None)
+            .unwrap();
+        let out = s.outbox().unwrap();
+        assert_eq!(out.library.len(), 1);
+        assert_eq!(out.library[0].name, "Alien");
+        assert_eq!(out.library[0].poster, None);
+        assert!(
+            !serde_json::to_string(&out.library)
+                .unwrap()
+                .contains("\\u0000")
+        );
+    }
+
     #[test]
     fn outbox_holds_changes_until_pushed_and_never_streams() {
         let s = Store::open_in_memory().unwrap();
@@ -445,6 +616,52 @@ mod tests {
         s.save_progress(SEEDED_PROFILE, &progress("tt1:1:1", 40.0, 200))
             .unwrap();
         assert_eq!(s.outbox().unwrap().progress.len(), 1);
+    }
+
+    /// A deletion of any kind is sent once: marked as sent, it leaves the outbox. One that
+    /// was dated again while the push was in flight stays for the next sync.
+    #[test]
+    fn sent_deletions_of_every_kind_leave_the_outbox() {
+        let s = Store::open_in_memory().unwrap();
+        let kid = s.create_profile("Kid", "#000000", None).unwrap();
+        let addon: crate::Addon = serde_json::from_value(serde_json::json!({
+            "transportUrl": "https://a.example/manifest.json",
+            "manifest": { "id": "a", "version": "1.0.0", "name": "A", "resources": [], "types": [] }
+        }))
+        .unwrap();
+        s.upsert_addon(&addon).unwrap();
+        s.add_to_library(SEEDED_PROFILE, "tt9", "movie", "Nine", None)
+            .unwrap();
+        // Finished: it gets a seen mark too.
+        s.save_progress(SEEDED_PROFILE, &progress("tt1:1:1", 95.0, 100))
+            .unwrap();
+        s.mark_pushed(&s.outbox().unwrap()).unwrap();
+
+        s.delete_profile(kid.id).unwrap();
+        s.remove_addon(&addon.transport_url).unwrap();
+        s.remove_from_library(SEEDED_PROFILE, "tt9").unwrap();
+        s.remove_from_continue_watching(SEEDED_PROFILE, "tt1")
+            .unwrap();
+        s.unmark_seen(SEEDED_PROFILE, "tt1:1:1").unwrap();
+        let out = s.outbox().unwrap();
+        let deleted = [
+            out.profiles.iter().filter(|r| r.deleted).count(),
+            out.addons.iter().filter(|r| r.deleted).count(),
+            out.library.iter().filter(|r| r.deleted).count(),
+            out.progress.iter().filter(|r| r.deleted).count(),
+            out.watched.iter().filter(|r| r.deleted).count(),
+        ];
+        assert_eq!(deleted, [1, 1, 1, 1, 1]);
+        assert_eq!(out.len(), 5);
+
+        // The add-on's deletion is dated again before the push is marked as sent.
+        s.tombstone(0, "addon", &addon.transport_url).unwrap();
+        s.mark_pushed(&out).unwrap();
+        let left = s.outbox().unwrap();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left.addons[0].deleted);
+        s.mark_pushed(&left).unwrap();
+        assert!(s.outbox().unwrap().is_empty());
     }
 
     #[test]

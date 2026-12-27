@@ -30,6 +30,11 @@ The optional sign-in that carries a household's **Profiles**, **Add-ons**, **Acc
 **Library**, **Progress** and **Seen marks** across **Devices**. Tutio works fully without one.
 _Avoid_: user, login, cloud profile
 
+**Sign-in code** (código de entrada):
+A one-time code emailed to the **Account**'s address that signs a **Device** in without the
+password ("Get a code by email instead"); how a family member's device joins.
+_Avoid_: magic link, invite code, token, OTP (in the interface)
+
 **Device** (aparelho):
 One installed copy of Tutio, on a computer or phone, with its own **Device settings** and
 **Source history**.
@@ -55,6 +60,19 @@ The switch that lets only the **Main profile** change the **Add-ons**, so nobody
 setup by accident.
 _Avoid_: parental control, PIN
 
+**PIN** (PIN):
+A 4 to 6 digit code that a **Profile** may have, asked whenever someone chooses that profile;
+set on the **Account**'s web page, never in the app. A convenience lock for a shared screen,
+not security.
+_Avoid_: password, passcode, lock code
+
+**Kids profile** (perfil infantil):
+A **Profile** marked on the **Account**'s web page that sees only titles rated for children (by
+TMDB's age ratings for the app language's country) and can't change **Add-ons**, other
+profiles, the account or the device's data. Leaving it asks the **Main profile**'s **PIN** when
+it has one. Never the main profile. Not security either.
+_Avoid_: child profile, kid mode, parental control
+
 **Avatar** (avatar):
 The portrait that stands for a **Profile**: one of the project's own illustrations, or the first
 letter of the name on the profile's colour.
@@ -66,8 +84,9 @@ The household's choices that belong to the **Account** and reach every **Device*
 _Avoid_: global settings, shared settings
 
 **Device settings** (ajustes do aparelho):
-The choices that stay on one **Device**: language, player, appearance, which **Rows** show,
-**Subtitles**, **Automatic mode** or **Manual mode**.
+The choices that stay on one **Device**: video quality, sound, appearance, which **Rows** show,
+**Automatic mode** or **Manual mode**. What a **Profile** chose for itself (language, audio,
+**Subtitles**, next episode, skipping intros) goes with it to every **Device** of the **Account**.
 _Avoid_: preferences (when the device is meant), synced settings
 
 ## Add-ons and what they give
@@ -122,10 +141,31 @@ One video of a series, as its **Add-on** numbers it, usually by season and numbe
 holds the specials.
 _Avoid_: chapter, video (when a series is meant)
 
+**Season** (temporada):
+A numbered run of a series' **Episodes**. Season 0 comes last and is shown as Extras; when the
+**Add-on** numbers no seasons, the series is one plain list of episodes.
+_Avoid_: series (for one season), specials, part
+
+**Cast** (elenco):
+The people who act in a **Title** or in one **Season**, each with the character they play. The
+**Guests** (convidados) are the ones in a single **Episode**, listed apart from its season's cast.
+_Avoid_: credits, actors, crew, X-Ray
+
+**Saga** (saga):
+The movies that tell one story, in the order they came out, as TMDB groups them. A movie is part
+of one saga at most; series and movies only announced are not in it.
+_Avoid_: collection, franchise, universe
+
 **Source** (fonte):
 One way to play a **Title** or **Episode** that a **Source add-on** offers: a web address or a
 torrent, with its picture quality and language.
 _Avoid_: link, stream, server, mirror
+
+**Server** (servidor):
+Where a **Source add-on** keeps the files behind some of its **Sources**, by the name its labels
+give it. Many web add-ons offer the same **Title** from a dozen; automatic mode judges each apart.
+Never shown to people as a word of ours.
+_Avoid_: mirror, host
 
 **Subtitles** (legendas):
 Text tracks for a video, coming from the file itself or from a subtitles **Add-on**.
@@ -143,13 +183,61 @@ One horizontal strip on **Home**, made from a **Catalog** (or from **Continue wa
 **Library**); a person can hide rows.
 _Avoid_: shelf, carousel, lane, line
 
+**Top result** (melhor resultado):
+The one **Title** a search shows above its **Rows** because it is most likely what the person
+wants: two when a movie and a series answer equally well, none when nothing convinces.
+_Avoid_: best match, featured, hero
+
 **Highlight** (destaque):
 The large artwork at the top of **Home**, which moves through **Titles** from the **Rows**.
 _Avoid_: hero, banner
 
+**Discover** (Descobrir):
+The menu's entry to finding something new, with two halves: **For you** and **Explore**.
+_Avoid_: recommendations, browse
+
+**For you** (Para você):
+The half of **Discover** that suggests **Titles** by the **Profile**'s **Taste**, each group with
+its **Reason**.
+_Avoid_: recommended, personalized feed
+
+**Tonight** (Para hoje):
+The screen that answers "what do I watch now?": how long there is and a **Mood**, and three
+**Titles** that fit, each with its **Reason**. In the other languages: Para hoy, Pour ce soir, Für
+heute.
+_Avoid_: picker, wizard, roulette
+
+**Mood** (vontade):
+What somebody feels like watching in **Tonight** (a laugh, suspense, another world). A rule over
+genres, not a genre.
+_Avoid_: vibe, category, filter
+
 **Explore** (Explorar):
-The page for browsing each **Catalog** by genre, beyond what **Home** shows.
-_Avoid_: discover, browse
+The half of **Discover** for browsing each **Catalog** by genre, beyond what **Home** shows.
+_Avoid_: discover (the whole), browse
+
+**Taste** (gosto):
+What a **Profile** tends to like (genres, people, period, kind, language), worked out on the
+device from what it watched, saved, picked and refused. Never stored as such, never sent.
+_Avoid_: preferences (those are settings), profile, algorithm
+
+**Reason** (motivo):
+The true fact of a **Profile**'s history that a suggestion is there for: "Because you finished
+Dark".
+_Avoid_: explanation, label
+
+**Safe bet** (aposta certa):
+The first answer of **Tonight**: of what fits, what is closest to the **Taste** and well rated.
+_Avoid_: best match (that opens **For you**), top pick
+
+**Best match** (melhor opção):
+The one **Title** that opens **For you**. A search's first answer is its **Top result**.
+_Avoid_: hero, featured, highlight
+
+**Opinion** (opinião):
+What a **Profile** said about a **Title** in **Discover**, by hand: **Not interested** (não tenho
+interesse) or that it likes it (one of its **Picks**, escolhas).
+_Avoid_: rating, vote, dislike
 
 ## Playing
 
@@ -186,9 +274,20 @@ _Avoid_: completed, done
 A **Profile**'s record that a **Title** or **Episode** was watched, set by finishing it or by hand.
 _Avoid_: watched flag, history, marcação
 
+**Time watched** (tempo assistido):
+How long each **Title** really played for a **Profile**, per day and part of the day: pauses,
+stalls and skipped parts don't count, watching again does. In code, the viewing log.
+_Avoid_: watch time, stats, retrospective (planned for December 2027; nothing in the app says so)
+
 **Continue watching** (Continuar assistindo):
 The **Row** of unfinished things, one card per **Title**: the **Episode** or movie touched last.
 _Avoid_: recently watched, history, resume (that is the action that plays from the **Progress**)
+
+**Watch history** (histórico):
+What a **Profile** has watched, one line per **Title** by the last time it was played or marked as
+seen: the **Progress** and the **Seen marks** seen together, not a record of its own. Taking a
+title out erases both, and its **Time watched**. In the Library page and in the account page.
+_Avoid_: activity, log. Not the **Source history**, which is about add-ons
 
 **Next episode** (próximo episódio):
 The **Episode** after the one just **Finished**, queued into **Continue watching** and offered
@@ -197,7 +296,22 @@ _Avoid_: up next, autoplay
 
 **Library** (biblioteca):
 The **Titles** a **Profile** chose to keep for later; **Home** shows it as "Your library".
-_Avoid_: my list, list, watchlist, favorites, saved
+_Avoid_: my list, watchlist, favorites, saved
+
+**List** (lista):
+A named set of **Titles** a **Profile** makes itself ("Weekend films"), besides the
+**Library**; synced like it. Found in the Library page and filled from a title's page.
+_Avoid_: collection, playlist, folder, custom list (in the interface)
+
+**Followed series** (série acompanhada):
+A series in a **Profile**'s **Library** or with **Progress** saved: the ones the **Calendar**
+lists.
+_Avoid_: subscription, favorite, tracked show
+
+**Calendar** (calendário):
+The page of the **Library** that lists the **Followed series**' **Episodes** of the last week and
+the next month, day by day.
+_Avoid_: schedule, agenda, upcoming
 
 ## Moving data
 
@@ -209,13 +323,20 @@ _Avoid_: backup, cloud save
 
 **Import** (importar):
 Bringing a person's **Profiles**, **Add-ons**, **Library**, **Progress** and **Seen marks** over
-from Stremio or Nuvio, added to what is there.
+from Stremio or Nuvio, added to what is there. A list of titles (IMDb's CSV, or one shared from
+another Tutio) brings **Library** titles only.
 _Avoid_: migration, sync
 
 **Backup** (backup):
 A file with a **Device**'s **Profiles**, **Add-ons**, **Library**, **Progress**, **Seen marks**
 and **Device settings**, restored by adding to what is there.
 _Avoid_: export (alone), snapshot
+
+**Connected service** (serviço conectado):
+Trakt or SIMKL, connected by one **Profile** on one **Device** with a short code typed on the
+service's site. What the profile watches goes there, and its history and **Progress** there come
+back. Never part of **Sync** or a **Backup**.
+_Avoid_: tracker (in the app's texts; the code says `trackers`), integration, scrobbler
 
 **Update** (atualização):
 A newer, signed build of Tutio that downloads quietly and installs when nobody is using the app.

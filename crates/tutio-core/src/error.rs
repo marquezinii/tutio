@@ -1,22 +1,30 @@
+//! The core's one error type. A variant that carries an address shows only its scheme and host
+//! (see [`redact`]): add-on addresses often hold personal keys.
+//!
+//! The text of an error the person may see starts with a code: the interface has a sentence for
+//! it in every language (`err.<code>`, `errorText`), and the rest is for logs and reports.
+
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("invalid addon URL: {0}")]
+    #[error("invalid_addon_url: {0}")]
     InvalidUrl(String),
-    #[error("request to {} failed: {}", redact(.0), .1)]
+    #[error("request_failed: {}: {}", redact(.0), .1)]
     Http(String, #[source] reqwest::Error),
-    #[error("{} answered with HTTP {}", redact(.0), .1)]
+    #[error("bad_answer: HTTP {} from {}", .1, redact(.0))]
     Status(String, u16),
-    #[error("{} returned invalid data: {}", redact(.0), .1)]
+    #[error("bad_answer: invalid data from {}: {}", redact(.0), .1)]
     Parse(String, #[source] serde_json::Error),
-    #[error("{} answered with more than 16 MB", redact(.0))]
+    #[error("bad_answer: more than 16 MB from {}", redact(.0))]
     TooLarge(String),
-    #[error("database error: {0}")]
+    #[error("{}: {}", storage_code(.0), .0)]
     Db(#[from] rusqlite::Error),
     #[error("{0}")]
     Invalid(String),
-    #[error("serialization error: {0}")]
+    /// Something of Tutio's own that couldn't be written as JSON to be kept. An answer from
+    /// outside that can't be read is [`Self::Parse`], which says whose it was.
+    #[error("storage_failed: {0}")]
     Json(#[from] serde_json::Error),
 }
 
@@ -25,6 +33,15 @@ impl Error {
     /// personal keys (debrid tokens), so it is dropped there and shortened here.
     pub fn http(url: impl Into<String>, e: reqwest::Error) -> Self {
         Self::Http(url.into(), e.without_url())
+    }
+
+    /// Nobody asked has the details of title `id`.
+    pub(crate) fn no_details(id: &str) -> Self {
+        Self::Invalid(format!("no_details: {id}"))
+    }
+
+    pub(crate) fn is_no_details(&self) -> bool {
+        matches!(self, Self::Invalid(code) if code.starts_with("no_details"))
     }
 
     /// The sync server no longer accepts this device's sign-in (the refresh token was used up
@@ -50,6 +67,16 @@ impl Error {
             }
             _ => false,
         }
+    }
+}
+
+/// `storage_damaged` when the database file itself can't be read any more. Anything else (a full
+/// disk, a file in use) leaves what is in it whole, and nobody may be told to erase it.
+fn storage_code(e: &rusqlite::Error) -> &'static str {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match e.sqlite_error_code() {
+        Some(DatabaseCorrupt | NotADatabase) => "storage_damaged",
+        _ => "storage_failed",
     }
 }
 
@@ -79,6 +106,30 @@ mod tests {
         let e = Error::Status(url.into(), 401).to_string();
         assert!(!e.contains("SECRET") && !e.contains("pw"), "{e}");
         assert_eq!(redact("not a url"), "an add-on");
+    }
+
+    /// The interface looks for the first `word_word` in the text (`errorText`).
+    #[test]
+    fn errors_a_person_may_see_start_with_their_code() {
+        let url = "https://my_host.example/my_key/manifest.json";
+        let parse = || serde_json::from_str::<u8>("x").unwrap_err();
+        let request = reqwest::Client::new().get("nowhere").build().unwrap_err();
+        let sqlite = |code| rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+        for (error, code) in [
+            (Error::InvalidUrl("my_host".into()), "invalid_addon_url: "),
+            (Error::http(url, request), "request_failed: "),
+            (rusqlite::Error::InvalidQuery.into(), "storage_failed: "),
+            // SQLITE_FULL, SQLITE_CORRUPT and SQLITE_NOTADB.
+            (sqlite(13).into(), "storage_failed: "),
+            (sqlite(11).into(), "storage_damaged: "),
+            (sqlite(26).into(), "storage_damaged: "),
+            (Error::Status(url.into(), 500), "bad_answer: HTTP 500 from "),
+            (Error::Parse(url.into(), parse()), "bad_answer: "),
+            (parse().into(), "storage_failed: "),
+            (Error::TooLarge(url.into()), "bad_answer: "),
+        ] {
+            assert!(error.to_string().starts_with(code), "{error}");
+        }
     }
 
     #[test]
@@ -133,7 +184,7 @@ mod tests {
         // `InvalidUrl` shows what the person typed, as typed.
         assert_eq!(
             Error::InvalidUrl("ftp://x".into()).to_string(),
-            "invalid addon URL: ftp://x"
+            "invalid_addon_url: ftp://x"
         );
     }
 

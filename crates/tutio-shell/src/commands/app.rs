@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, State};
 
 use super::{CmdResult, err};
-/// Called by the UI once the home screen has painted: logs time since process start.
+
 /// The project's public contact address: the only one a `mailto:` link may write to.
 const CONTACT: &str = "contact@tutio.online";
 
@@ -52,6 +52,7 @@ pub fn start_error(failure: State<'_, StartFailure>) -> Option<String> {
     failure.0.lock().unwrap().clone()
 }
 
+/// Called by the UI once the home screen has painted: logs time since process start.
 #[tauri::command]
 pub fn app_ready(stage: String) {
     let ms = crate::STARTED

@@ -4,7 +4,7 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Controls inside `root` that Tab can reach, in order. */
-export function focusables(root: ParentNode): HTMLElement[] {
+function focusables(root: ParentNode): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest("[inert]"));
 }
 
@@ -42,10 +42,13 @@ export function modal(node: HTMLElement, opts: { onEscape?: () => void; focusSel
   const chain: HTMLElement[] = [];
   for (let el: HTMLElement | null = node; el && el !== document.body; el = el.parentElement) chain.push(el);
   // `data-modal-keep` opts out: the window's own controls (close, minimise, drag) must keep
-  // working over Welcome and "who's watching?", and an inert element takes no clicks at all.
-  const cover = (sibling: Element, keep: HTMLElement) => {
-    if (sibling.hasAttribute("data-modal-keep")) return;
-    if (sibling !== keep && sibling instanceof HTMLElement && !made.has(sibling)) {
+  // working under any dialog, and an inert element takes no clicks at all, nor does what is in
+  // it: around a kept part, only the rest is covered.
+  const cover = (sibling: Element, keep?: HTMLElement) => {
+    if (sibling === keep || sibling.hasAttribute("data-modal-keep")) return;
+    if (sibling.querySelector("[data-modal-keep]")) {
+      for (const part of sibling.children) cover(part);
+    } else if (sibling instanceof HTMLElement && !made.has(sibling)) {
       made.add(sibling);
       makeInert(sibling);
     }
@@ -80,7 +83,8 @@ export function modal(node: HTMLElement, opts: { onEscape?: () => void; focusSel
       observer?.disconnect();
       node.removeEventListener("keydown", onKey);
       for (const el of made) release(el);
-      if (opener?.isConnected) opener.focus();
+      // The page is where the person left it, also when what had the focus is out of sight there.
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     },
   };
 }

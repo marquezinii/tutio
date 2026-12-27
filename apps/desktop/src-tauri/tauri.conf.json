@@ -13,6 +13,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "label": "main",
         "title": "Tutio",
         "width": 1360,
@@ -20,11 +21,13 @@
         "minWidth": 960,
         "minHeight": 600,
         "center": true,
+        "preventOverflow": { "width": 48, "height": 48 },
         "decorations": false,
         "transparent": false,
         "shadow": true,
         "backgroundColor": "#0D1019",
-        "visible": true
+        "visible": true,
+        "browserAcceleratorKeys": false
       }
     ],
     "security": {
@@ -33,7 +36,7 @@
         "img-src": "'self' https: http: data: blob:",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:",
-        "connect-src": "ipc: http://ipc.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost",
         "media-src": "'self' https: blob:",
         "frame-src": "https://www.youtube-nocookie.com"
       }
@@ -53,7 +56,6 @@
       "../../../assets/app-icons/32x32.png",
       "../../../assets/app-icons/128x128.png",
       "../../../assets/app-icons/128x128@2x.png",
-      "../../../assets/app-icons/icon.icns",
       "../../../assets/app-icons/icon.ico"
     ],
     "resources": {

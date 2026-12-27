@@ -15,6 +15,9 @@ use tutio_core::sync::{Cloud, Session};
 /// These tests change what every account shares (the ceiling, the sign-up log): one at a time.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The database ceiling the server starts with (400 MiB), put back after a test lowers it.
+const DEFAULT_DB_BYTES: i64 = 419_430_400;
+
 struct Local {
     cloud: Cloud,
     secret: String,
@@ -151,7 +154,7 @@ impl Drop for Ceiling<'_> {
                     .header("apikey", &secret)
                     .bearer_auth(&secret)
                     .header("Prefer", "resolution=merge-duplicates,return=minimal")
-                    .json(&json!([{ "key": "db_bytes", "value": 419_430_400i64 }]))
+                    .json(&json!([{ "key": "db_bytes", "value": DEFAULT_DB_BYTES }]))
                     .send()
                     .await
                     .ok();
@@ -211,7 +214,7 @@ async fn a_full_database_takes_no_new_rows_but_takes_deletions() {
         vec![json!({ "meta_id": "tt1", "deleted": true })],
         "only the deletion of a stored row is kept"
     );
-    local.set_db_ceiling(419_430_400).await;
+    local.set_db_ceiling(DEFAULT_DB_BYTES).await;
     local
         .push(&s, "library", &json!([library("tt2", false)]))
         .await

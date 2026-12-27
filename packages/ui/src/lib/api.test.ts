@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CatalogRef } from "./types";
 
 // Outside the desktop app (tests, a plain browser in dev) every call goes to `./mock`: that is
 // the seam where the arguments each backend command receives can be read.
@@ -6,7 +7,7 @@ const mockInvoke = vi.fn(async (..._args: unknown[]): Promise<unknown> => null);
 vi.mock("./mock", () => ({ mockInvoke, seedPreview: vi.fn() }));
 
 const { api, inTauri, AWAY_MS } = await import("./api");
-const { cacheSize, cached } = await import("./cache");
+const { cacheClear, cacheSize, cached, listsForKids } = await import("./cache");
 
 const calls = () => mockInvoke.mock.calls.map(([cmd, args]) => [cmd, args]);
 
@@ -19,15 +20,36 @@ it("tests_run_outside_the_app", () => {
   expect(inTauri).toBe(false);
 });
 
+// A backup restores settings as they are in the file.
+describe("saved preferences", () => {
+  it("a_home_setting_that_is_no_list_of_rows_hides_none", async () => {
+    for (const [saved, read] of [
+      ["null", {}],
+      ["[1]", {}],
+      ['{"hidden":5}', {}],
+      ['{"hidden":["a",null,3,"b"],"later":1}', { hidden: ["a", "b"], later: 1 }],
+      [null, {}],
+    ]) {
+      mockInvoke.mockResolvedValueOnce(saved);
+      expect(await api.homePrefs()).toEqual(read);
+    }
+  });
+
+  it("a_player_preference_of_the_wrong_type_reads_as_unset", async () => {
+    mockInvoke.mockResolvedValueOnce({ audioLangs: ["en"], subLangs: 5, quality: "8k", volume: 80, later: true });
+    expect(await api.playerPrefs()).toEqual({ volume: 80, later: true });
+  });
+});
+
 describe("arguments sent to the backend", () => {
   it("player_switches_are_sent_as_mpv_yes_and_no", async () => {
     await api.playerSet("pause", true);
-    await api.playerSet("mute", false);
+    await api.playerSet("fullscreen", false);
     await api.playerSet("volume", 55);
     await api.playerSet("sid", "no");
     expect(calls()).toEqual([
       ["player_set", { name: "pause", value: "yes" }],
-      ["player_set", { name: "mute", value: "no" }],
+      ["player_set", { name: "fullscreen", value: "no" }],
       ["player_set", { name: "volume", value: "55" }],
       ["player_set", { name: "sid", value: "no" }],
     ]);
@@ -42,12 +64,12 @@ describe("arguments sent to the backend", () => {
     await api.sourceReport("https://a/manifest.json", true, 1234.6);
     await api.sourceReport("https://a/manifest.json", false, -50);
     await api.sourceReport("https://a/manifest.json", false);
-    await api.sourceReport("https://a/manifest.json", false, 0, true, "abc:1");
-    const report = (ok: boolean, ms: number, torrent: boolean | null = null, sourceKey: string | null = null) => [
+    await api.sourceReport("https://a/manifest.json", false, 0, true, "abc:1", ["nyx"]);
+    const report = (ok: boolean, ms: number, torrent: boolean | null = null, sourceKey: string | null = null, servers: string[] | null = null) => [
       "source_report",
-      { addonUrl: "https://a/manifest.json", ok, ms, torrent, sourceKey },
+      { addonUrl: "https://a/manifest.json", ok, ms, torrent, sourceKey, servers },
     ];
-    expect(calls()).toEqual([report(true, 1235), report(false, 0), report(false, 0), report(false, 0, true, "abc:1")]);
+    expect(calls()).toEqual([report(true, 1235), report(false, 0), report(false, 0), report(false, 0, true, "abc:1", ["nyx"])]);
     mockInvoke.mockRejectedValueOnce(new Error("store busy"));
     await expect(api.sourceReport("x", true, 1)).resolves.toBeUndefined();
   });
@@ -71,37 +93,42 @@ describe("arguments sent to the backend", () => {
     await api.syncConfirmSignUp("a@b.c", "123456", "pw");
     await api.syncResetPassword("a@b.c", "123456", "pw");
     await api.syncSignOut("Me");
+    await api.syncSignOut("Me", { keep: true });
     expect(calls()).toEqual([
       ["sync_sign_in", { email: "a@b.c", password: "pw", locale: "en" }],
       ["sync_sign_up", { email: "a@b.c", password: "pw", locale: "en" }],
       ["sync_confirm_sign_up", { email: "a@b.c", code: "123456", password: "pw", locale: "en" }],
       ["sync_reset_password", { email: "a@b.c", code: "123456", password: "pw", locale: "en" }],
-      ["sync_sign_out", { defaultName: "Me", force: false }],
+      ["sync_sign_out", { defaultName: "Me", force: false, keep: false }],
+      ["sync_sign_out", { defaultName: "Me", force: false, keep: true }],
     ]);
   });
 
-  it("opening_a_link_holds_quiet_updates_for_ten_minutes_first", async () => {
+  it("opening_a_link_or_choosing_where_a_backup_goes_holds_quiet_updates_for_ten_minutes_first", async () => {
     await api.openLink("https://tutio.online");
+    await api.exportBackup();
     expect(AWAY_MS).toBe(600_000);
     expect(calls()).toEqual([
       ["update_hold", { ms: 600_000 }],
       ["open_link", { url: "https://tutio.online" }],
+      ["update_hold", { ms: 600_000 }],
+      ["backup_export", undefined],
     ]);
   });
 });
 
 describe("saved preferences", () => {
-  it("unset_preferences_read_as_empty_and_are_saved_as_json", async () => {
-    mockInvoke.mockResolvedValueOnce(null).mockResolvedValueOnce('{"rows":["a"]}');
-    expect(await api.playerPrefs()).toEqual({});
-    expect(await api.homePrefs()).toEqual({ rows: ["a"] });
-    await api.savePlayerPrefs({ volume: 50 } as never);
-    expect(mockInvoke).toHaveBeenLastCalledWith("setting_set", { key: "player", value: '{"volume":50}' });
+  it("the_players_come_as_one_object_and_go_out_as_what_changed", async () => {
+    mockInvoke.mockResolvedValueOnce({ volume: 40 });
+    expect(await api.playerPrefs()).toEqual({ volume: 40 });
+    await api.savePlayerPrefs({ volume: 50, subLangs: null });
+    expect(mockInvoke).toHaveBeenLastCalledWith("player_prefs_set", { changes: { volume: 50, subLangs: null } });
   });
 
-  it("unreadable_saved_preferences_throw_a_syntax_error", async () => {
-    mockInvoke.mockResolvedValueOnce("{bad");
-    await expect(api.playerPrefs()).rejects.toBeInstanceOf(SyntaxError);
+  it("the_homes_are_saved_as_json", async () => {
+    mockInvoke.mockResolvedValueOnce('{"rows":["a"]}').mockResolvedValueOnce("{bad");
+    expect(await api.homePrefs()).toEqual({ rows: ["a"] });
+    await expect(api.homePrefs()).rejects.toBeInstanceOf(SyntaxError);
   });
 });
 
@@ -111,6 +138,22 @@ describe("cached reads", () => {
     await api.meta("movie", "tt9");
     await api.meta("movie", "tt9");
     expect(mockInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  // The database keeps the lists, and its copy is renewed behind the first answer: holding on to
+  // that first answer would show last week's rows for the whole visit.
+  it("a_list_is_asked_again_a_couple_of_minutes_later", async () => {
+    vi.useFakeTimers();
+    try {
+      const c = { transportUrl: "https://lists/manifest.json", type: "movie", id: "top" } as never;
+      mockInvoke.mockResolvedValueOnce([{ id: "old" }]).mockResolvedValueOnce([{ id: "new" }]);
+      await Promise.all([api.catalog(c), api.catalog(c)]);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(121_000);
+      expect(await api.catalog(c)).toEqual([{ id: "new" }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("changing_addons_or_importing_forgets_cached_pages", async () => {
@@ -135,4 +178,72 @@ describe("cached reads", () => {
     expect(await api.streams("movie", "tt1", () => {})).toBe(0);
     expect(mockInvoke).not.toHaveBeenCalled();
   });
+});
+
+it("a colon in an add-on type or title id does not alias another cached page", async () => {
+  await api.meta("a:b", "c");
+  await api.meta("a", "b:c");
+  expect(mockInvoke).toHaveBeenCalledTimes(2);
+});
+
+it("an add-on change drops reads that began before it completed", async () => {
+  let finish!: () => void;
+  mockInvoke.mockReturnValueOnce(new Promise((r) => (finish = () => r(null))));
+  const change = api.reorderAddons([]);
+  await api.meta("movie", "tt999");
+  finish();
+  await change;
+  await api.meta("movie", "tt999");
+  expect(mockInvoke).toHaveBeenCalledTimes(3);
+});
+
+it("a kids profile's rows are asked for again within a minute", async () => {
+  const row = { transportUrl: "https://a/manifest.json", type: "movie", id: "top" } as CatalogRef;
+  vi.useFakeTimers();
+  try {
+    for (const [kids, asked] of [[false, 1], [true, 2]] as const) {
+      cacheClear();
+      mockInvoke.mockClear();
+      listsForKids(kids);
+      await api.catalog(row);
+      await api.catalog(row);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(60_000);
+      await api.catalog(row);
+      expect(mockInvoke, String(kids)).toHaveBeenCalledTimes(asked);
+    }
+  } finally {
+    listsForKids(false);
+    vi.useRealTimers();
+  }
+});
+
+it("only a completed sign-out that removes account data drops stored searches and filters", async () => {
+  const data = new Map([
+    ["tutio.recentSearches.1", "old"],
+    ['tutio.recentSearches.["abc",false]', "recent"],
+    ["tutio.librarySort", "name"],
+    ["another.app", "unrelated"],
+  ]);
+  const tab = new Map([["tutio.discover", "old"], ['tutio.discover.["abc",true]', "new"]]);
+  const storage = (values: Map<string, string>) => ({
+    get length() { return values.size; },
+    key: (i: number) => [...values.keys()][i],
+    removeItem: (key: string) => values.delete(key),
+  });
+  vi.stubGlobal("localStorage", storage(data));
+  vi.stubGlobal("sessionStorage", storage(tab));
+  try {
+    mockInvoke.mockRejectedValueOnce("sync_unsent").mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(api.syncSignOut("Me")).rejects.toBe("sync_unsent");
+    expect(data.size).toBe(4);
+    await api.syncSignOut("Me", { keep: true });
+    expect(tab.size).toBe(2);
+    expect(data.size).toBe(4);
+    await api.syncSignOut("Me");
+    expect([...data.keys()]).toEqual(["tutio.librarySort", "another.app"]);
+    expect(tab.size).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -9,29 +9,99 @@
 
 ## Pending
 
+- **Everything is out since 2026-12-27**: the release of that day (Tutio's first in beta) brought the
+  apps up to what the server, the site and the web app have. Live with it:
+  - Supabase: migration `20261223000000`, the `tutio-signup` function of 2026-12-23 (version 6;
+    deploy it with `--no-verify-jwt`) and the settings and emails of `supabase/config.jsonc`
+    (`pnpm supabase config diff --remote` finds none different). `enable_confirmations` **stays on**:
+    without it one code, the new address's, is enough to move an account (R-SYNC-17).
+  - The web app with the account page: `4ae85a15`, CI's artifact of `f1e6b6d8` (before: `59ec5933`).
+  - The site: `7ebd651a` (before: `7a348878`).
+
+  Checked live: every file of both against what was deployed, one CSP per address, 404 with
+  `no-store` for missing files, the redirects to the account page, and in Chromium the site, the web
+  app (opened again without internet too) and the account page's sign-in at 360 px. Before the
+  release: the Windows app over the new libmpv, a film played after a broken source, and Android's
+  signed build installed over the public one, with its library and profile kept.
+- **Still to try, with a real account**: a password changed with an emailed code, a closed tab that
+  leaves the list of devices, and the account page's other screens over the live server (they pass
+  over the local stack). Also an update of the installed web app from one deploy to the next.
+- **Never tried on real hardware**: an Android phone (performance, sound, picture-in-picture on
+  Android 8), an iPhone or Safari, installing the web app on either and its film on the lock screen,
+  a sound card with more than two channels, and Trakt, SIMKL and Discord live. Known and left: on
+  Android, seeking into the last subtitle line doesn't show it, and 4.0 audio may use the wrong
+  speakers (Media3 gives only the channel count).
+- **When an app and the web part change together** (a privacy policy that names something new, the
+  account page clearing something new): the site first, then the web app, then the release, the same
+  day. The site's pictures show the app as it is: `node site/shots.mjs` takes them again (look at
+  them before committing).
+- **Pushing to Supabase from here**: the CLI works on the local stack unless told `--remote`
+  (`pnpm supabase db push --remote --dry-run`, then without it), and `config push` needs
+  `RESEND_API_KEY` in its shell.
+- **Going back from a web app deploy**: every visitor keeps the program now, so an earlier deploy
+  only works if it has `/sw.js` too (`84e74bcb` is the first). To undo the service worker itself,
+  deploy a `sw.js` that clears the caches and unregisters itself; a missing file would leave the
+  old one in charge for as long as the page opens from what it kept.
+- **Putting a new build of the web app live** (`app.tutio.online`: the web app at the root, the
+  account page at `/account`, each with its own CSP). The files come from CI: on pushes to `dev`
+  the "Web version (wasm32)" job builds them with the release builds' server and keys and keeps
+  them as the `app-tutio-online` artifact for 7 days. `gh run download <run id> -n
+  app-tutio-online -D site/app/dist` (an empty folder), then from `site/`, `pnpm wrangler deploy
+  --config app/wrangler.jsonc`, and check with `curl -I` that `/_app/immutable/none.js` is a 404 with
+  `no-store` (`site/app/worker.js`; a page open since before the deploy asks for files that are
+  gone) and that `/`, `/library` and `/account` each carry
+  one `Content-Security-Policy` (the app's on the first two, the account page's on the last).
+  Whoever has Tutio open gets the new version once they leave it for a minute or open it again.
+  To build it locally instead: `node apps/web/build.mjs`, then `node site/app/build.mjs --web`,
+  with the same variables as the app builds plus `CC_`/`AR_wasm32_unknown_unknown` and
+  `WASM_BINDGEN` (see `apps/web/build.mjs`). To try a build against the local stack:
+  `node apps/web/serve.mjs` (http://localhost:4174). Building the account page alone (`node
+  app/build.mjs` without `--web`) and deploying it would take the web app off the root.
+  Cloudflare's Web Analytics injects its beacon into pages; the CSP blocks it (no analytics, by
+  design), which leaves one console error. `/` asks for no changes (`no-transform`), so it only
+  happens on a first visit to another address. Excluding the host in the dashboard's Web Analytics
+  rules would silence it there too.
 - **Phase 4 site deployed 2026-12-19** (version `1eee79df`): the daily feed count is live
   (Analytics Engine dataset `tutio_feeds`), invocation logs are off, and the site shows
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
   AS checks FROM tutio_feeds WHERE timestamp > NOW() - INTERVAL '1' DAY GROUP BY platform` in the
   Analytics Engine SQL API. Delete this item once the baseline is in the phase 4 results doc.
-- **GitHub repository description**: still says "for Windows"; the product spec's promise covers
-  Windows and Android (spec requirement P-1).
-
+- **Trakt and SIMKL: what is left.** Done 2026-12-21: both apps exist (Trakt as Development),
+  their client ids are the repository secrets `TUTIO_TRAKT_CLIENT_ID` and
+  `TUTIO_SIMKL_CLIENT_ID`, and both were checked against the real APIs (each hands out a device
+  code; Trakt's token route takes the code without a secret). Neither app has a client secret:
+  the apps talk to `auth.trakt.tv` and `api.simkl.com` directly, nothing goes through the site.
+  **Trakt's Production app is asked for and not approved yet (2026-12-22), so public releases
+  go out without Trakt**: `release.yml` passes an empty id to both builds, while the test builds
+  of `dev` keep the Development one. Once approved: put the Production id in the secret, give
+  `release.yml` its two `secrets.TUTIO_TRAKT_CLIENT_ID` back, and say in the README (the
+  features' table and "Connected services") and the changelog that Trakt is in. Trakt starts every
+  app as Development (only its owner and up to 16 added people can connect) and approves
+  Production as a separate app with its own client id: ask for it on the app's page
+  (app.trakt.tv › Settings › Your API Apps › Tutio › Production access), then replace
+  `TUTIO_TRAKT_CLIENT_ID` with the Production id. Released builds keep the id they were built
+  with. Mind Trakt's clean-up: an app registration with no use for 30 days in a row, or used only
+  for testing in its first 30 days, is deleted. The notice Trakt's policy requires ("Tutio uses
+  Trakt but is not endorsed or certified by Trakt") is in Settings › Connected services, the
+  README's Connected services section and the privacy pages; it also goes in any store
+  description that names Trakt. For a new app or a rotation:
+  1. Trakt: create an API app at app.trakt.tv › Settings › Your API Apps, named "Tutio",
+     redirect URI `urn:ietf:wg:oauth:2.0:oob` (unused by the device flow), allowed origin
+     `https://app.tutio.online` (the browser version). Its **Client ID** is the repository
+     secret `TUTIO_TRAKT_CLIENT_ID`.
+  2. SIMKL: create an **AUTH V2** app at simkl.com/settings/developer, type "Mobile, desktop &
+     browser apps" (fixed at creation; it allows the device flow the apps use and the browser
+     redirect the web version will), named "Tutio", homepage `https://tutio.online`, redirect
+     URL `https://app.tutio.online/simkl/callback` (reserved for the web version). Its
+     **Client ID** is the repository secret `TUTIO_SIMKL_CLIENT_ID`.
+  3. To try locally: `TUTIO_TRAKT_CLIENT_ID=<id> TUTIO_SIMKL_CLIENT_ID=<id> pnpm dev`.
 - **Optional: an Environment for the signing secrets.** The keys only reach the `*-sign` jobs
-  now; a GitHub Environment limited to `main` holding `TAURI_SIGNING_*` and `ANDROID_KEY*`
-  would also keep them from a workflow edited on another branch. GitHub settings: yours.
+  and CI's `updater-signer` now; a GitHub Environment limited to `main` holding
+  `TAURI_SIGNING_*` and `ANDROID_KEY*` would also keep them from a workflow edited on another
+  branch (and from CI's own two jobs on `dev`). GitHub settings: yours.
 - **Dependabot now opens Gradle PRs** (Media3, the FFmpeg decoder): each one needs
   `node scripts/third-party-notices.mjs` run on it before CI passes.
 
-The desktop updater signer (`scripts/sign-minisign.mjs`, used by `windows-sign`) was checked
-with the real key on 2026-12-19: CI's `updater-signer` job signs a throwaway file with it on
-every push that touches the release tooling and only passes when the signature verifies
-against the pinned key. The first real release through `windows-sign` is still the first run of
-that job; a dry run beforehand (`gh workflow run release.yml --ref main -f desktop=true -f
-android=true -f dry-run=true`) costs nothing.
-
-Supabase production is at migration `20261219040000` with the current `tutio-signup` function
-(deployed 2026-12-19): nothing waiting there.
 - **Decide on Android developer verification before its 2027 global rollout.** Since
   2026-09-30 Google enforces it only for installs from a few partner stores; sideloaded APKs
   like Tutio's aren't affected yet. Once it reaches all sources, installing *or updating* an
@@ -50,7 +120,7 @@ Delete each item once it's done.
 
 | Branch | What it is | What GitHub does on every push |
 |---|---|---|
-| `dev` | Work in progress: every round of changes lands here | CI (tests, lint, builds). The Android jobs leave a **signed APK** under the run's *Artifacts* (`tutio-android-<version>`), installable over the public app. Pull requests get only `tutio-android-<version>-unsigned`, which phones won't install |
+| `dev` | Work in progress: every round of changes lands here | CI (tests, lint, builds). The Android jobs leave a **signed APK** under the run's *Artifacts* (`tutio-android-<version>`), installable over the public app: it is signed with the production key, so any `dev` artifact is a valid update over it (accepted risk; the Play Store would need an AAB, a build without the updater and another signature). Pull requests get only `tutio-android-<version>-unsigned`, which phones won't install |
 | `main` | What people have | CI, then **Release** (below) |
 
 Day to day:
@@ -60,6 +130,10 @@ git switch dev
 # …work, commit, push as often as you like…
 git push
 ```
+
+What people will notice goes in `CHANGELOG.md`, under the release being prepared, in the same commit.
+It keeps that release and the one before it, in few words: older ones leave the file (they stay on
+GitHub's releases page and in git history).
 
 When `dev` is ready, open a pull request from `dev` into `main`
 (`gh pr create --base main --head dev --fill`) and merge it. That merge is the release.
@@ -104,8 +178,9 @@ The rules are tested in `scripts/release-plan.test.mjs` (`node --test scripts/re
 `.github/workflows/release.yml`, on every push to `main` (manual runs too, and only from `main`):
 
 1. **plan**: waits for CI on the same commit (a red or cancelled CI ships nothing; on `main` CI
-   runs every job, not only those for what changed; there the live TMDB check alone may fail
-   without failing the run, so a TMDB outage can't hold back a release), checks the
+   runs every job, not only those for what changed, except the live sync tests, which run on
+   `dev`; there the live TMDB check alone may fail without failing the run, so a TMDB outage
+   can't hold back a release), checks the
    commit is still the tip of `main` (re-running an old run publishes nothing), runs the rules above, picks the version (`scripts/set-version.mjs`:
    `1.<minutes since 2025-01-01 UTC>.<year>`, always growing, so updaters can tell which is
    newer) and opens a **draft** release `v<version>` with notes for what ships.
@@ -154,8 +229,9 @@ check only move forward. So a broken release is fixed by releasing again:
    changed, and every installed copy updates to it.
 3. If the broken build can't update itself any more, say so in the release notes and on the
    site: people reinstall from tutio.online/download. Updates are silent, so this is the case
-   when it crashes or hangs in its first 45 s (the first check), or, on Windows, when it never
-   closes cleanly (the update installs as Tutio closes).
+   when it crashes or hangs before its first check (2 s after it opens on Windows, 45 s on
+   Android). A Windows build that looks but never closes cleanly still updates: a package left
+   waiting installs as Tutio opens, the second time it is found (`docs/atualizacao-windows.md`).
 
 Marking an older release as **Latest** on GitHub only changes what new downloads get (the site's
 download links and new installs). Apps already on the broken version stay there until a newer
@@ -173,17 +249,20 @@ no job that holds one runs code the project doesn't own. The builds (pnpm, vite 
 cargo with every crate's `build.rs` and proc-macros, Gradle and its plugins) run without the
 keys and upload what they made; the `*-sign` jobs check out only the few files they read, run
 Node and the Android SDK's signer, and nothing else. CI's `android-sign` (pushes only) does the
-same for the phone test builds. `scripts/workflow-secrets.test.mjs` fails if a job that sees
-`TAURI_SIGNING_*` or `ANDROID_KEY*` also installs packages, runs cargo, Gradle or `tauri build`,
-directly or through one of `.github/actions`.
+same for the phone test builds, and its `updater-signer` tries the Windows key on a throwaway
+file. `scripts/workflow-secrets.test.mjs` fails if a job that sees `TAURI_SIGNING_*` or
+`ANDROID_KEY*` also installs packages, runs cargo, Gradle or `tauri build`, directly or through
+one of `.github/actions`.
 
 ## Secrets the workflows use
 
 | Secret | For |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`). Only `release.yml`'s `windows-sign` job sees them |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Windows updater signature (public key in `apps/desktop/src-tauri/tauri.conf.json`). Only two jobs see them: `release.yml`'s `windows-sign` and CI's `updater-signer`, which signs a throwaway file on pushes that touch the signer |
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key. Only the `android-sign` jobs (CI and Release) see them |
 | `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
+| `TUTIO_TRAKT_CLIENT_ID`, `TUTIO_SIMKL_CLIENT_ID` | The Trakt and SIMKL apps' public client ids, baked into both apps (Settings › Connected services). Without one, that service isn't offered. Neither app has a client secret |
+| `TUTIO_DISCORD_APP_ID` | The Discord application's public id, baked into the Windows app (Settings › Video and sound, "Show what I'm watching on Discord"). Without it the switch isn't offered |
 | `TUTIO_TMDB_TOKEN` | TMDB "API Read Access Token" (themoviedb.org › Settings › API) baked into the apps: official titles, synopses, posters and logos in the app's language. Without it the apps show the add-ons' data. Locally, set the same variable before `pnpm dev` / a build, or at run time, to try it |
 
 The keys themselves live outside the repository (the maintainer keeps them backed up). Losing

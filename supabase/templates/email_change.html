@@ -1,0 +1,59 @@
+{{ $l := or .Data.locale "en" }}<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
+<body style="margin:0;padding:0;background:#eef0f4">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef0f4">
+    <tr><td align="center" style="padding:40px 16px">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px">
+        <tr><td style="padding:0 4px 18px;font:700 24px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019;letter-spacing:-0.5px">Tutio</td></tr>
+        <tr><td style="padding:34px 32px;border-radius:18px;background:#ffffff">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        {{ if eq $l "pt-BR" }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Seu código para trocar o e-mail do Tutio</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Alguém (esperamos que você) quer que a conta do Tutio <b>{{ .Email }}</b> passe a usar <b>{{ .NewEmail }}</b>. Cada endereço recebeu o seu código. Digite este na página da conta:</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">O código vale uma vez, por 15 minutos.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Não foi você? Ignore este e-mail: nada muda sem os dois códigos. Se a conta é sua, troque a senha.</td></tr>
+        {{ else if eq $l "es" }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Tu código para cambiar el correo de Tutio</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Alguien (esperamos que tú) quiere que la cuenta de Tutio <b>{{ .Email }}</b> pase a usar <b>{{ .NewEmail }}</b>. Cada dirección recibió su código. Escribe este en la página de la cuenta:</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">El código sirve una vez, durante 15 minutos.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">¿No lo pediste? Ignora este correo: nada cambia sin los dos códigos. Si la cuenta es tuya, cambia la contraseña.</td></tr>
+        {{ else if eq $l "fr" }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Votre code pour changer l'e-mail de votre compte Tutio</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Quelqu'un (vous, espérons-le) veut que le compte Tutio <b>{{ .Email }}</b> utilise désormais <b>{{ .NewEmail }}</b>. Chaque adresse a reçu son code. Saisissez celui-ci sur la page du compte :</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Le code ne sert qu'une fois, pendant 15 minutes.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Ce n'était pas vous ? Ignorez cet e-mail : rien ne change sans les deux codes. Si le compte est le vôtre, changez son mot de passe.</td></tr>
+        {{ else if eq $l "de" }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Dein Code, um die E-Mail-Adresse bei Tutio zu ändern</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Jemand (hoffentlich du) möchte, dass das Tutio-Konto <b>{{ .Email }}</b> künftig <b>{{ .NewEmail }}</b> verwendet. Jede Adresse hat ihren eigenen Code bekommen. Gib diesen auf der Kontoseite ein:</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Der Code gilt einmal, 15 Minuten lang.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Das warst nicht du? Ignoriere diese E-Mail: Ohne beide Codes ändert sich nichts. Wenn das Konto dir gehört, ändere das Passwort.</td></tr>
+        {{ else }}
+        <tr><td style="padding:0 0 12px;font:650 22px/1.3 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0d1019">Your code to change your Tutio email</td></tr>
+        <tr><td style="padding:0 0 18px;font:400 15px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">Someone (hopefully you) wants the Tutio account <b>{{ .Email }}</b> to use <b>{{ .NewEmail }}</b> from now on. Each address got its own code. Type this one on the account page:</td></tr>
+        <tr><td style="padding:8px 0 6px">
+          <div style="display:inline-block;padding:16px 26px;border-radius:14px;background:#0d1019;color:#f5f5f5;font:700 32px/1 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;letter-spacing:8px">{{ .Token }}</div>
+        </td></tr>
+        <tr><td style="padding:12px 0 0;font:400 14px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#3a4152">The code works once, for 15 minutes.</td></tr>
+        <tr><td style="padding:18px 0 0;font:400 13px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Didn't ask for it? Ignore this email: nothing changes without both codes. If the account is yours, change its password.</td></tr>
+        {{ end }}
+          </table>
+        </td></tr>
+        <tr><td style="padding:18px 4px 0;font:400 12px/1.6 'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#848b9d">Tutio &mdash; <a href="https://tutio.online" style="color:#848b9d">tutio.online</a></td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>
