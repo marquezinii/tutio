@@ -9,6 +9,9 @@
     compass: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm3.5 5.5-2 5-5 2 2-5z",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm9 16-4.2-4.2",
     library: "M5 4h4v16H5zM13 4l4 1 3 15-4 1z",
+    // A title put in a list; the shelf above is the library.
+    lists: "M4 6h14M4 12h9M4 18h7M17.5 13.5v7M14 17h7",
+    import: "M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14",
     addons: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM16.5 13v7M13 16.5h7",
     settings:
       "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm8 3-2-1 .3-2.2-1.6-1.6L14.5 7.5 13.5 5.5h-3L9.5 7.5 7.3 7.2 5.7 8.8 6 11l-2 1 2 1-.3 2.2 1.6 1.6 2.2-.3 1 2h3l1-2 2.2.3 1.6-1.6L18 13z",
@@ -38,6 +41,7 @@
     copy: "M9 9h10v11H9zM5 15V4h10",
     sort: "M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3",
     history: "M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4M12 8v4l3 2",
+    sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
     star: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z",
     sources: "M12 4 3 8.5l9 4.5 9-4.5zM3 13l9 4.5 9-4.5M3 17l9 4.5 9-4.5",
     // A series' episodes: a card with the season's others stacked behind it.

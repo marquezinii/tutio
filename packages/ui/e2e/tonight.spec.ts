@@ -144,12 +144,12 @@ test("turning one down changes that card only, and undo brings it back", async (
   const [first, ...others] = await idsOf(page);
 
   // From the keyboard: the focus stays on the same button, now the next title's.
-  await card(page, first).getByRole("button", { name: /^Not this one/ }).focus();
+  await card(page, first).getByRole("button", { name: /^Show another/ }).focus();
   await page.keyboard.press("Enter");
   await expect(card(page, first)).toHaveCount(0);
   const [second, ...same] = await idsOf(page);
   expect(same).toEqual(others);
-  await expect(card(page, second).getByRole("button", { name: /^Not this one/ })).toBeFocused();
+  await expect(card(page, second).getByRole("button", { name: /^Show another/ })).toBeFocused();
 
   await card(page, second).getByRole("button", { name: /^Not interested in / }).click();
   await expect(card(page, second)).toHaveCount(0);
@@ -234,7 +234,7 @@ test("turning everything down ends, and starts over", async ({ page }) => {
   await tonight(page);
   await time(page).getByRole("button", { name: /^45 min/ }).click();
   await mood(page).getByRole("button", { name: "A laugh" }).click();
-  const no = page.getByRole("button", { name: /^Not this one/ });
+  const no = page.getByRole("button", { name: /^Show another/ });
   await expect(no.first()).toBeVisible();
   const end = page.getByRole("heading", { name: "That was the last one" });
   for (let i = 0; i < 20 && !(await end.isVisible()); i++) await no.first().click();

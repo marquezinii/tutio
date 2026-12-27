@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { genreLabel } from "./genres";
-import { baseLang, languageName, trackLabel } from "./langs";
+import { baseLang, languageName, numbered, trackLabel } from "./langs";
 
 describe("baseLang", () => {
   it("is one for every spelling and region of a language", () => {
@@ -38,6 +38,10 @@ describe("languageName", () => {
     expect(languageName("xyz", "en")).toBe("xyz");
     expect(languageName("Klingon text", "en")).toBe("Klingon text");
   });
+});
+
+it("numbers tracks that go by the same words", () => {
+  expect(numbered(["English", "Português", "English", "English"])).toEqual(["English", "Português", "English (2)", "English (3)"]);
 });
 
 describe("trackLabel", () => {

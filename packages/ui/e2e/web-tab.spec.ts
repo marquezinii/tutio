@@ -328,7 +328,7 @@ test("on a phone an account whose sign-in expired says so in lines that can be r
   await page.setViewportSize({ width: 360, height: 740 });
   const core = await webVersion(context);
   core.answers.sync_status = { available: true, email: "ana@example.com", lastSync: 1, error: null, needsSignIn: true };
-  await page.goto("/settings");
+  await page.goto("/settings#conta");
   const account = page.locator("#sync .account");
   await expect(account.getByText("This device's sign-in has expired")).toBeVisible();
   const said = (await account.locator(".who").boundingBox())!;

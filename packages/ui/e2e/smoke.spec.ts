@@ -682,12 +682,11 @@ test("the audio picked by hand is kept, in this file and in the next source's", 
   const menu = page.getByRole("button", { name: "Audio & subtitles" });
   const audio = page.getByRole("group", { name: "Audio", exact: true });
   await menu.click();
+  // An audio is checked by ear: the list stays, for another one or for the subtitles beside it.
   await audio.getByRole("menuitemradio", { name: /^Brazilian Portuguese/ }).click();
-  await menu.click();
   await audio.getByRole("menuitemradio", { name: /^English/ }).click();
   // The list coming again (subtitles arriving) puts nothing back.
   await tracksAgain(page);
-  await menu.click();
   await expect(audio.getByRole("menuitemradio", { name: /^English/ })).toBeChecked();
   await page.keyboard.press("Escape");
   await filmWaits(page);
@@ -696,6 +695,32 @@ test("the audio picked by hand is kept, in this file and in the next source's", 
   // That file starts in Portuguese, and calls its English track something else.
   await menu.click();
   await expect(audio.getByRole("menuitemradio", { name: "English · Original" })).toBeChecked();
+});
+
+test("the volume bar stops at 100% in one drag, and goes louder with another or with the keys", async ({ page }) => {
+  await playMock(page);
+  await page.mouse.move(300, 300);
+  const slider = page.getByRole("slider", { name: "Volume" });
+  await page.getByRole("button", { name: "Mute" }).hover();
+  await expect(slider).toBeVisible();
+  const drag = async () => {
+    const box = (await slider.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * ((Number(await slider.inputValue()) / 130) * 0.9 + 0.05), y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.3, y, { steps: 3 });
+    await page.mouse.move(box.x + box.width + 20, y, { steps: 5 });
+    await page.mouse.up();
+  };
+  await slider.fill("60");
+  await drag();
+  await expect(slider).toHaveValue("100");
+  await drag();
+  await expect(slider).toHaveValue("130");
+  // The number is said on the picture, as it is for the keys.
+  await expect(page.getByText("130%")).toBeVisible();
+  await slider.press("ArrowLeft");
+  expect(Number(await slider.inputValue())).toBeGreaterThan(100);
 });
 
 test("the subtitle delay is the one shown, however often it changes or the tracks come", async ({ page }) => {
@@ -1255,7 +1280,7 @@ test("search shows one kind of title when asked, also while the words change", a
   await expect(page.locator(".results h2")).toHaveText([/Movies/]);
   await search(page, "film 2");
   await expect(kinds.getByRole("button", { name: "Movies" })).toHaveAttribute("aria-pressed", "true");
-  await expect(topResult(page).getByRole("link", { name: /Film 2/ })).toBeVisible();
+  await expect(topResult(page).getByRole("link", { name: /^Film 2/ })).toBeVisible();
   // An emptied box starts over.
   await page.getByRole("button", { name: "Clear" }).first().click();
   await expect(page.getByRole("textbox", { name: "Search" })).toBeFocused();
@@ -1547,7 +1572,7 @@ test("a catalog that fails in a search is said, with a way to try again", async 
   await page.route(offline, (route) => route.abort());
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.locator(".box.busy")).toHaveCount(0);
-  await expect(topResult(page).getByRole("link", { name: /Film 2/ })).toBeVisible();
+  await expect(topResult(page).getByRole("link", { name: /^Film 2/ })).toBeVisible();
   await expect(failed).toHaveCount(1);
   await page.unroute(offline);
   const box = page.getByRole("textbox", { name: "Search" });
@@ -1679,7 +1704,7 @@ test("the first-launch guide keeps the keyboard inside and can be skipped to Add
 test("settings open the guide again, with what is done as confirmations", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
-  await page.getByRole("button", { name: "Set up again" }).click();
+  await page.getByRole("button", { name: "Open the setup guide" }).click();
   const guide = page.getByRole("dialog", { name: "Set up Tutio" });
   await expect(guide.getByText("Your add-ons are in, and titles can play.")).toBeVisible();
   await guide.getByRole("button", { name: "Next" }).click();
@@ -1710,6 +1735,7 @@ test.describe("first launch on a phone", () => {
   test("importing is from Stremio or a list, and the keyboard's Go starts it", async ({ page }) => {
     await openHome(page);
     await page.getByRole("link", { name: "Settings", exact: true }).last().tap();
+    await page.getByRole("link", { name: "Your data", exact: true }).tap();
     await page.getByRole("link", { name: "Import from Stremio", exact: true }).tap();
     await expect(page.getByRole("heading", { name: "Sign in with your Stremio account" })).toBeVisible();
     await expect(page.getByText("Nuvio")).toHaveCount(0);
@@ -1719,7 +1745,11 @@ test.describe("first launch on a phone", () => {
     await page.getByLabel("Email").fill("ana@example.com");
     await page.getByLabel("Password").fill("a long password");
     await page.getByLabel("Password").press("Enter");
-    await expect(page.getByRole("heading", { name: "Import complete" })).toBeVisible();
+    // In the form's place, where whoever filled it is looking.
+    const done = page.getByRole("heading", { name: "Import complete" });
+    await expect(done).toBeFocused();
+    await expect(done).toBeInViewport();
+    await expect(page.getByLabel("Password")).toHaveCount(0);
   });
 });
 
@@ -1786,8 +1816,13 @@ test("on a phone the settings' names sit above their choices, none squeezed into
   await page.getByRole("link", { name: "Settings" }).first().click();
   await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  const columns = () => page.locator(".grid").evaluateAll((all) => all.map((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length));
-  await expect.poll(async () => new Set(await columns())).toEqual(new Set([1]));
+  const columns = () =>
+    page.locator(".grid").evaluateAll((all) => (all as HTMLElement[]).filter((grid) => grid.offsetWidth).map((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length));
+  for (const id of ["reproducao", "legendas", "fontes", "video", "aparencia"]) {
+    await page.evaluate((to) => void (location.hash = to), id);
+    await expect(page.locator(`#${id}`)).toBeVisible();
+    expect(new Set(await columns()), id).toEqual(new Set([1]));
+  }
 });
 
 // "Manage profiles" and "Add profile" open Settings as the profile last used: its PIN first.
@@ -1924,8 +1959,8 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   // Nor a list of titles in or out of the library.
   await page.getByRole("link", { name: "Library", exact: true }).first().click();
   await expect(page.getByRole("button", { name: "Watch history" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Import list" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Share list" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Import titles" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
 });
 
 // Names in the app's language are asked for as a card comes near the screen (mock.ts knows one).
@@ -2048,7 +2083,7 @@ test("Settings follows the account: the family lock, and signing in and out", as
   // Switched on the account's page, and it just synced.
   await page.evaluate(() => dispatchEvent(new CustomEvent("mock:family-lock", { detail: true })));
   await expect(open).toHaveCount(0);
-  await expect(page.locator("#perfis .lockinfo")).toHaveText("Add-ons are managed by Felipe.");
+  await expect(page.locator("#complementos .lockinfo")).toHaveText("Add-ons are managed by Felipe.");
   await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
   await page.locator("#sync").getByRole("button", { name: "Sign out" }).click();
   await expect(manage).toHaveCount(0);
@@ -2074,8 +2109,17 @@ for (const locale of ["en-US", "pt-BR", "es-ES", "fr-FR", "de-DE"]) {
       await page.goto("/?seed");
       await page.getByRole("button", { name: /Felipe/ }).first().tap();
       await page.locator('a[href="/settings"]').last().tap();
-      await expect(page.locator("#sync-pass")).toBeVisible();
-      expect(await cutOff(page, "main .sections *")).toEqual([]);
+      const lines = page.locator("main nav.side a");
+      await expect(lines.first()).toBeVisible();
+      expect(await cutOff(page, "main nav.side *")).toEqual([]);
+      // Each section opens on its own there; the add-ons' line leads to their page.
+      const sections = (await lines.evaluateAll((all) => all.map((a) => a.getAttribute("href")!))).filter((href) => href.startsWith("#"));
+      expect(sections.length).toBeGreaterThan(10);
+      for (const href of sections) {
+        await page.goto(`/settings?seed${href}`);
+        await expect(page.locator(href)).toBeVisible();
+        expect(await cutOff(page, "main .sections *"), href).toEqual([]);
+      }
 
       await page.locator('a[href="/"]').last().tap();
       await page.locator('a.card[href="/detail/series/tt2001"]').first().tap();
@@ -2156,7 +2200,7 @@ test("a list of titles goes in through the library, is reviewed first and can be
   await fixedCinemeta(page);
   await page.addInitScript(() => sessionStorage.setItem("tutio.profileChosen", "a"));
   await page.goto("/library?seed");
-  await page.getByRole("link", { name: "Import list" }).click();
+  await page.getByRole("link", { name: "Import titles" }).click();
   await expect(page.getByRole("button", { name: /IMDb CSV/ })).toHaveAttribute("aria-pressed", "true");
   const box = page.getByLabel("Or paste a list here");
   const review = page.getByRole("button", { name: "Review titles" });
@@ -2180,9 +2224,9 @@ test("a list of titles goes in through the library, is reviewed first and can be
   await expect(told).toHaveText("1 title added to the library.");
   await page.locator("main").getByRole("link", { name: "Library", exact: true }).click();
   await expect(page.getByRole("link", { name: /Noite/ })).toBeVisible();
-  await page.getByRole("button", { name: "Share list" }).click();
-  await expect(page.getByRole("textbox", { name: "Share list" })).toHaveValue('Const,Title,Title Type\ntt1234567,"Noite",Movie');
-  await expect(page.getByText("it goes in under Library › Import list")).toBeVisible();
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Share", exact: true })).toHaveValue('Const,Title,Title Type\ntt1234567,"Noite",Movie');
+  await expect(page.getByText("it goes in under Library › Import titles")).toBeVisible();
 });
 
 test("a long library is drawn as it is scrolled, and is as it was going back", async ({ page }) => {
@@ -2363,7 +2407,7 @@ test.describe("after a while without use", () => {
   test("a list being imported isn't thrown away", async ({ page }) => {
     await open(page);
     await page.getByRole("link", { name: "Library", exact: true }).first().click();
-    await page.getByRole("link", { name: "Import list" }).click();
+    await page.getByRole("link", { name: "Import titles" }).click();
     const box = page.getByLabel("Or paste a list here");
     await box.fill("Const,Title,Title Type");
     await page.clock.runFor("20:00");

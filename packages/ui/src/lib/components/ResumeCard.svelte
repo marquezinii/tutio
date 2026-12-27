@@ -92,8 +92,10 @@
     {#if !upNext}<div class="bar"><div style:transform={`scaleX(${pct / 100})`}></div></div>{/if}
   </div>
 </a>
+<!-- The card plays at once: with a mouse, this is the way to the title's page. -->
+<a class="corner about" {href} aria-label={t("resume.aboutNamed", { name })} title={t("resume.about")}><Icon name="info" size={16} /></a>
 {#if onremove}
-  <button class="remove" onclick={onremove} aria-label={t("resume.remove", { name })} title={t("resume.removeShort")}>
+  <button class="corner remove" onclick={onremove} aria-label={t("resume.remove", { name })} title={t("resume.removeShort")}>
     <Icon name="close" size={14} />
   </button>
 {/if}
@@ -123,7 +125,7 @@
     position: relative;
     flex: 0 0 auto;
   }
-  .remove {
+  .corner {
     position: absolute;
     top: 8px;
     right: 8px;
@@ -140,8 +142,14 @@
       opacity var(--t-fast),
       background var(--t-fast);
   }
-  .wrap:hover .remove,
-  .remove:focus-visible {
+  .about {
+    right: 44px;
+  }
+  .about:last-child {
+    right: 8px;
+  }
+  .wrap:hover .corner,
+  .corner:focus-visible {
     opacity: 1;
   }
   /* No hover on touch screens: shown, so it isn't removed by an unseen tap near the corner. */
@@ -149,8 +157,11 @@
     .remove {
       opacity: 0.85;
     }
+    .about {
+      display: none;
+    }
   }
-  .remove:hover {
+  .corner:hover {
     background: var(--snow);
     color: var(--ink);
   }

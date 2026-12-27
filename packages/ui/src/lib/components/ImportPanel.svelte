@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import WatchlistImport from "./WatchlistImport.svelte";
   import { api } from "#lib/api.ts";
   import { errorTextOr, t, tn } from "#lib/i18n/index.svelte.ts";
@@ -26,7 +27,9 @@
   let useKey = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  // What came, in the form's place: under it, nobody saw that it was over.
   let report = $state<ImportReport | null>(null);
+  let done = $state<HTMLElement>();
 
   $effect(() => {
     if (!nuvioHere) return;
@@ -47,6 +50,12 @@
   );
   const addonCount = $derived(Math.max(0, ...(nuvio ?? []).map((p) => p.addons)));
 
+  function from(origin: typeof source) {
+    source = origin;
+    report = null;
+    error = null;
+  }
+
   async function run(e: SubmitEvent) {
     e.preventDefault();
     if (!canRun) return;
@@ -59,6 +68,8 @@
           ? await api.importNuvio(separate)
           : await api.importStremio(useKey ? { authKey } : { email, password });
       password = "";
+      await tick();
+      done?.focus();
       await loadProfiles();
     } catch (e) {
       error = errorTextOr(e, "err.unexpected");
@@ -80,19 +91,19 @@
     <!-- Toggle buttons, not tabs: tabs promise arrow keys and a tab panel this row doesn't have. -->
     <div class="origins" role="group" aria-label={t("import.source")}>
       {#if nuvioHere}
-        <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} onclick={() => (source = "nuvio")}>
+        <button aria-pressed={source === "nuvio"} class:active={source === "nuvio"} disabled={busy} onclick={() => from("nuvio")}>
           <span class="src-name">Nuvio</span>
           <span class="src-note">
             {#if nuvio === undefined}{t("import.searching")}{:else if nuvio}{t("import.nuvioFound")}{:else}{t("import.nuvioMissing")}{/if}
           </span>
         </button>
       {/if}
-      <button aria-pressed={source === "stremio"} class:active={source === "stremio"} onclick={() => (source = "stremio")}>
+      <button aria-pressed={source === "stremio"} class:active={source === "stremio"} disabled={busy} onclick={() => from("stremio")}>
         <span class="src-name">Stremio</span>
         <span class="src-note">{t("import.stremioNote")}</span>
       </button>
       {#if lists}
-        <button disabled={busy} aria-pressed={source === "csv"} class={{ active: source === "csv" }} onclick={() => (source = "csv")}>
+        <button disabled={busy} aria-pressed={source === "csv"} class={{ active: source === "csv" }} onclick={() => from("csv")}>
           <span class="src-name">IMDb CSV</span>
           <span class="src-note">{t("csv.title")}</span>
         </button>
@@ -102,6 +113,30 @@
 
   {#if source === "csv" && lists}
     <section class="panel"><WatchlistImport /></section>
+  {:else if report}
+    <section class="panel" role="status">
+      <h2 bind:this={done} tabindex="-1">{t("import.done")}</h2>
+      <ul class="lines">
+        {#each report.profiles as p, i (`${p.name}:${i}`)}
+          <li>
+            <b>{p.name}</b>
+            <span>{t("import.profileLine", { progress: p.progress, seen: p.watched, library: p.library })}</span>
+          </li>
+        {/each}
+        <li><b>{t("nav.addons")}</b><span>{t("import.addonsLine", { n: report.addonsAdded })}</span></li>
+      </ul>
+      {#if report.addonsFailed.length}
+        <p class="muted small">
+          {tn("import.addonsFailed", report.addonsFailed.length, { list: report.addonsFailed.join(", ") })}
+        </p>
+      {/if}
+      {#if report.addonsLocked}<p class="muted small">{tn("import.addonsLocked", report.addonsLocked)}</p>{/if}
+      {#if oncontinue}
+        <button class="btn primary" onclick={oncontinue}>{t("onboarding.next")}</button>
+      {:else}
+        <a class="btn primary" href="/">{t("import.goHome")}</a>
+      {/if}
+    </section>
   {:else}
   <form class="panel" onsubmit={run}>
     {#if source === "nuvio"}
@@ -113,14 +148,9 @@
           <li><b>{totals.watched}</b><span>{t("import.seen")}</span></li>
           <li><b>{totals.library}</b><span>{t("import.inLibrary")}</span></li>
         </ul>
-        <div class="people">
-          {#each nuvio as p, i (`${p.name}:${i}`)}
-            <span class="person">{p.name}</span>
-          {/each}
-        </div>
         {#if nuvio.length > 1}
           <fieldset>
-            <legend>{t("import.nuvioProfiles")}</legend>
+            <legend>{t("import.nuvioProfiles")}: {nuvio.map((p) => p.name).join(", ")}</legend>
             <label class="opt">
               <input type="radio" bind:group={separate} value={true} />
               <span><b>{t("import.keepSeparate")}</b><small>{t("import.keepSeparateText")}</small></span>
@@ -144,6 +174,7 @@
         <input id="st-email" class="field" type="email" autocomplete="username" bind:value={email} placeholder={t("import.emailPlaceholder")} />
         <label class="field-label" for="st-pass">{t("import.password")}</label>
         <input id="st-pass" class="field" type="password" autocomplete="current-password" bind:value={password} />
+        <p class="fine muted">{t("import.facebook")}</p>
       {:else}
         <label class="field-label" for="st-key">{t("import.authKey")}</label>
         <input id="st-key" class="field mono" bind:value={authKey} placeholder={t("import.authKeyPlaceholder")} />
@@ -164,32 +195,6 @@
       </button>
     </div>
   </form>
-
-  {#if report}
-    <section class="panel" role="status">
-      <h2>{t("import.done")}</h2>
-      <ul class="lines">
-        {#each report.profiles as p, i (`${p.name}:${i}`)}
-          <li>
-            <b>{p.name}</b>
-            <span>{t("import.profileLine", { progress: p.progress, seen: p.watched, library: p.library })}</span>
-          </li>
-        {/each}
-        <li><b>{t("nav.addons")}</b><span>{t("import.addonsLine", { n: report.addonsAdded })}</span></li>
-      </ul>
-      {#if report.addonsFailed.length}
-        <p class="muted small">
-          {tn("import.addonsFailed", report.addonsFailed.length, { list: report.addonsFailed.join(", ") })}
-        </p>
-      {/if}
-      {#if report.addonsLocked}<p class="muted small">{tn("import.addonsLocked", report.addonsLocked)}</p>{/if}
-      {#if oncontinue}
-        <button class="btn primary" onclick={oncontinue}>{t("onboarding.next")}</button>
-      {:else}
-        <a class="btn primary" href="/">{t("import.goHome")}</a>
-      {/if}
-    </section>
-  {/if}
   {/if}
 </div>
 
@@ -265,19 +270,6 @@
     font-size: 13px;
     color: var(--slate-2);
   }
-  .people {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 14px;
-  }
-  .person {
-    padding: 4px 12px;
-    border-radius: 999px;
-    background: var(--ink-4);
-    font-size: 13px;
-    font-weight: 600;
-  }
   fieldset {
     border: 0;
     padding: 0;
@@ -337,9 +329,13 @@
     border-radius: 6px;
     user-select: text;
   }
+  h2:focus {
+    outline: none;
+  }
   .link {
     display: block;
     margin-top: 14px;
+    padding: 0;
     color: var(--slate-2);
     font-size: 13.5px;
     text-decoration: underline;

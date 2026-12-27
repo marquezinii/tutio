@@ -149,7 +149,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="picker" bind:this={root} onkeydown={onKey}>
   <button class="btn glass tip" aria-expanded={open} aria-controls="list-picker" onclick={toggleOpen}>
-    <Icon name="library" size={20} />
+    <Icon name="lists" size={20} />
     <span>{t("lists.button")}</span>
   </button>
   {#if open && layout.mobile}
@@ -210,11 +210,39 @@
     cursor: pointer;
   }
   .boxes input {
+    appearance: none;
     flex: none;
-    width: 18px;
-    height: 18px;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
     margin: 0;
-    accent-color: var(--snow);
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px rgba(245, 245, 245, 0.4);
+    transition: background 140ms ease;
+    cursor: pointer;
+  }
+  .boxes input:checked {
+    background: var(--snow);
+    box-shadow: none;
+  }
+  .boxes input:checked::after {
+    content: "";
+    width: 25%;
+    height: 45%;
+    border: solid var(--ink);
+    border-width: 0 2.2px 2.2px 0;
+    translate: 0 -1.5px;
+    rotate: 45deg;
+  }
+  /* A contrast theme takes away what these are drawn with. */
+  @media (forced-colors: active) {
+    .boxes input {
+      appearance: auto;
+    }
+    .boxes input:checked::after {
+      display: none;
+    }
   }
   form {
     display: flex;
@@ -272,36 +300,8 @@
     background: rgba(245, 245, 245, 0.07);
   }
   .rows .boxes input {
-    appearance: none;
-    display: grid;
-    place-items: center;
     width: 24px;
     height: 24px;
-    border-radius: 50%;
-    box-shadow: inset 0 0 0 1.5px rgba(245, 245, 245, 0.4);
-    transition: background 140ms ease;
-  }
-  .rows .boxes input:checked {
-    background: var(--snow);
-    box-shadow: none;
-  }
-  .rows .boxes input:checked::after {
-    content: "";
-    width: 6px;
-    height: 11px;
-    border: solid var(--ink);
-    border-width: 0 2.2px 2.2px 0;
-    translate: 0 -1.5px;
-    rotate: 45deg;
-  }
-  /* A contrast theme takes away what these are drawn with. */
-  @media (forced-colors: active) {
-    .rows .boxes input {
-      appearance: auto;
-    }
-    .rows .boxes input:checked::after {
-      display: none;
-    }
   }
   .new {
     flex: none;

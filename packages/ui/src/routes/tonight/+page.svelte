@@ -12,9 +12,8 @@
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { localized, request } from "#lib/localize.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
-  import { sourceMode } from "#lib/playback.svelte.ts";
+  import { PlaysNow } from "#lib/playsNow.svelte.ts";
   import { isKids, session, viewerStorageKey } from "#lib/session.svelte.ts";
-  import { nothingPlays } from "#lib/sources.ts";
   import { forgetTonight, readWish, SEATS, TIMES, TonightVisit, type Wish } from "#lib/tonight.svelte.ts";
   import type { MetaPreview, TonightPick } from "#lib/types.ts";
 
@@ -53,7 +52,6 @@
       listen("addons-changed", () => {
         forgetTonight();
         reread();
-        readAddons();
       }),
     ];
     return () => {
@@ -62,16 +60,7 @@
     };
   });
 
-  // Whether anything would play: without an add-on that gives videos, a film opens its page.
-  let plays = $state(true);
-  function readAddons() {
-    api.addons().then(
-      (all) => (plays = !nothingPlays(all)),
-      () => {},
-    );
-  }
-  $effect(readAddons);
-  const direct = $derived(plays && sourceMode() === "auto");
+  const watching = new PlaysNow();
 
   let now = $state(Date.now());
   $effect(() => {
@@ -231,7 +220,7 @@
           draw={() => visit.surprise()}
           {nameOf}
           {now}
-          {direct}
+          direct={watching.films}
           onclose={endSurprise}
         />
       </div>
@@ -244,7 +233,7 @@
               <div class="place">
                 {#if pick}
                   <h2>{t(`tonight.place.${pick.place}`)}</h2>
-                  <TonightCard {pick} label={t(`tonight.place.${pick.place}`)} {nameOf} {now} {direct}>
+                  <TonightCard {pick} label={t(`tonight.place.${pick.place}`)} {nameOf} {now} direct={watching.films}>
                     <button
                       class="btn glass"
                       data-act="next"

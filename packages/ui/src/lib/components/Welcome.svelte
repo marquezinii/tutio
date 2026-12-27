@@ -24,7 +24,7 @@
    * The first-launch guide, for the person who sets Tutio up for the family (J-1): bring the
    * add-ons, make the profiles, put the family on every device. At most three steps, each one
    * skippable; what is already done turns into a quick confirmation (lib/onboardingSteps.ts).
-   * Shown once per device (E-1) and again from Settings › Profiles.
+   * Shown once per device (E-1) and again from Settings › About.
    */
 
   // Until the first read lands: nothing known plays, no server, so step 1 leads with the ways in.
@@ -49,8 +49,8 @@
   const step = $derived(steps.find((s) => s.id === current) ?? steps[0]);
   const where = $derived(position(steps, step.id));
   const last = $derived(neighbour(steps, step.id, 1) === null);
-  // What the step itself offers leads, a form or the account: "Next" steps back, being the way past it.
-  const ownPrimary = $derived(view !== "choose" || editing !== null || (step.id === "family" && step.account !== "signedIn"));
+  // What the step itself offers leads, the account: "Next" steps back, being the way past it.
+  const ownPrimary = $derived(step.id === "family" && step.account !== "signedIn");
   const editingProfile = $derived(editing ? session.profiles.find((p) => p.id === editing) : undefined);
 
   // The steps show once the first read is in: the count must not jump under the person's eyes.
@@ -325,13 +325,16 @@
         </div>
       {/key}
 
-      <div class="foot">
-        <div class="actions">
-          <button class="btn big" class:primary={!ownPrimary} onclick={() => go(1)}>{last ? t("onboarding.done") : t("onboarding.next")}</button>
-          {#if where.n > 1}<button class="btn big" onclick={() => go(-1)}>{t("common.back")}</button>{/if}
+      <!-- An open form has its own way out: "Next" beside it would drop what was typed. -->
+      {#if view === "choose" && editing === null}
+        <div class="foot">
+          <div class="actions">
+            <button class="btn big" class:primary={!ownPrimary} onclick={() => go(1)}>{last ? t("onboarding.done") : t("onboarding.next")}</button>
+            {#if where.n > 1}<button class="btn big" onclick={() => go(-1)}>{t("common.back")}</button>{/if}
+          </div>
+          {#if !last}<button class="link" onclick={finish}>{t("onboarding.skipAll")}</button>{/if}
         </div>
-        {#if !last}<button class="link" onclick={finish}>{t("onboarding.skipAll")}</button>{/if}
-      </div>
+      {/if}
     {/if}
   </div>
 </div>

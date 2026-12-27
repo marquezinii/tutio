@@ -23,7 +23,7 @@
   import { afterNavigate, goto } from "$app/navigation";
   import { isAndroid, nuvioHere } from "#lib/platform.ts";
   import { layout, touchPlayer } from "#lib/layout.svelte.ts";
-  import { applyNow, checkNow, refreshUpdates, updates } from "#lib/updater.svelte.ts";
+  import { applyNow, checkNow, refreshUpdates, updateNeedsPerson, updates } from "#lib/updater.svelte.ts";
   import { calm, saveUi, ui, type PosterSize, type UiPrefs } from "#lib/ui.svelte.ts";
   import { canLocalize } from "#lib/localize.svelte.ts";
   import { feedbackMailto, osLabel } from "#lib/feedback.ts";
@@ -87,13 +87,18 @@
   }
   type Section = [string, MessageKey];
   const none: Section[] = [];
-  const GROUPS: { label: string; sections: Section[] }[] = $derived([
+  const GROUPS: { label: string; text: string; sections: Section[] }[] = $derived([
     {
       label: t("settings.groupAccount"),
-      sections: [["perfis", "settings.profiles"], ...(kids ? none : ([["conta", "settings.account"]] as Section[]))],
+      text: t("settings.groupAccountText"),
+      sections: [
+        ["perfis", "settings.profiles"],
+        ...(kids ? none : ([["complementos", "nav.addons"], ["conta", "settings.account"]] as Section[])),
+      ],
     },
     {
       label: t("settings.groupProfile", { name: activeProfile()?.name ?? "" }),
+      text: t(signedIn ? "settings.groupProfileText" : "settings.groupProfileLocal"),
       sections: [
         ["idioma", "settings.language"],
         ["reproducao", "settings.playback"],
@@ -105,8 +110,8 @@
     },
     {
       label: t("settings.groupDevice"),
+      text: t("settings.groupDeviceText"),
       sections: [
-        ...(linksShown ? ([["complementos", "nav.addons"]] as Section[]) : none),
         ["fontes", "settings.sources"],
         ["video", "settings.video"],
         ["aparencia", "settings.appearance"],
@@ -121,20 +126,60 @@
     },
   ]);
 
-  // Highlight the section being read in the side menu.
+  const ids = $derived(GROUPS.flatMap((g) => g.sections.map(([id]) => id)));
+
+  // A phone has no room for the menu beside the sections: the page is the menu, and what is
+  // picked opens in its place, alone (R-SET-6). The address says which, so Back closes it.
+  const opened = $derived(
+    layout.mobile ? (ids.find((id) => id === page.url.hash.slice(1) && id !== "complementos") ?? null) : null,
+  );
+  const away = (id: string) => layout.mobile && opened !== id;
+  let listAt = 0;
+  let fromList = false;
+  function openSection() {
+    listAt = scrollY;
+    fromList = true;
+  }
+  function closeSection(e: MouseEvent) {
+    e.preventDefault();
+    // Opened from the list: the way back is the phone's own, so that it isn't walked twice.
+    if (fromList) history.back();
+    else goto("/settings", { replace: true }).catch(() => {});
+  }
+  let before: string | null | undefined;
   $effect(() => {
-    const io = new IntersectionObserver(
-      (entries) => {
-        const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-        if (top) activeSection = top.target.id;
-      },
-      { rootMargin: "-20% 0px -65% 0px" },
-    );
-    for (const [id] of GROUPS.flatMap((g) => g.sections)) {
-      const el = document.getElementById(id);
-      if (el) io.observe(el);
-    }
-    return () => io.disconnect();
+    const [was, now] = [before, opened];
+    before = now;
+    if (was === undefined || was === now || !layout.mobile) return;
+    // Where the list was, on the line that was opened; a section, from its top.
+    scrollTo(0, now ? 0 : listAt);
+    const line = now ? sectionsEl?.querySelector<HTMLElement>(`#${now} h2`) : side?.querySelector<HTMLElement>(`a[href="#${was}"]`);
+    if (now) line?.setAttribute("tabindex", "-1");
+    if (!now) fromList = false;
+    // After the browser is done with the address: going to a `#` takes the focus off everything.
+    const frame = requestAnimationFrame(() => line?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  });
+
+  // Highlight the section being read in the side menu: the last one that reached the top. The
+  // last ones never do: at the end of the page it is the one picked, or the last.
+  const READ_AT = 160;
+  let picked: string | null = null;
+  function follow() {
+    const end = Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight - 1;
+    if (!end) picked = null;
+    const top = (id: string) => document.getElementById(id)?.getBoundingClientRect().top ?? Infinity;
+    activeSection = (end && (picked ?? ids.at(-1))) || (ids.findLast((id) => top(id) <= READ_AT) ?? ids[0]);
+  }
+  function pick(id: string) {
+    if (layout.mobile) return openSection();
+    activeSection = picked = id;
+  }
+  $effect(() => {
+    if (layout.mobile) return;
+    void ids;
+    addEventListener("scroll", follow, { passive: true });
+    return () => removeEventListener("scroll", follow);
   });
 
   // Audio and subtitle language (lib/langChoices.ts): a choice is saved with English as its fallback.
@@ -452,11 +497,12 @@
     }
   }
 
-  // Narrow screens show the sections as one line: the one being read stays in sight.
+  // Narrow windows show the sections as one line: the one being read stays in sight.
   let side = $state<HTMLElement>();
+  let sectionsEl = $state<HTMLElement>();
   $effect(() => {
     const on = side?.querySelector<HTMLElement>(`a[href="#${activeSection}"]`);
-    if (!side || !on || side.scrollWidth <= side.clientWidth) return;
+    if (layout.mobile || !side || !on || side.scrollWidth <= side.clientWidth) return;
     side.scrollTo({ left: on.offsetLeft - side.clientWidth / 2 + on.offsetWidth / 2, behavior: calm() ? "auto" : "smooth" });
   });
 
@@ -480,26 +526,41 @@
 {/snippet}
 
 <div class="page settings">
-  <h1 class="page-title">{t("settings.title")}</h1>
+  <div class="head">
+    {#if opened}
+      <a class="icon-btn" href="/settings" onclick={closeSection} aria-label={t("common.back")}><Icon name="back" size={22} /></a>
+    {/if}
+    <h1 class="page-title">{t("settings.title")}</h1>
+  </div>
 
   <div class="layout">
+  {#if !opened}
   <nav class="side" aria-label={t("settings.title")} bind:this={side}>
     {#each GROUPS as group (group.sections[0][0])}
-      <span class="side-group">{group.label}</span>
+      <span class="side-group">{group.label}{#if layout.mobile}<small>{group.text}</small>{/if}</span>
       {#each group.sections as [id, label] (id)}
-        <a href={`#${id}`} class:active={activeSection === id} aria-current={activeSection === id ? "true" : undefined}>{t(label)}</a>
+        {@const on = !layout.mobile && activeSection === id}
+        <!-- A phone's way to Add-ons, which its bar has no room for: straight to them. -->
+        <a href={layout.mobile && id === "complementos" ? "/addons" : `#${id}`} class:active={on} aria-current={on ? "true" : undefined} onclick={() => pick(id)}>
+          {t(label)}
+          {#if layout.mobile}
+            {#if id === "atualizacoes" && updateNeedsPerson()}<span class="dot" aria-hidden="true"></span>{/if}
+            <Icon name="right" size={16} />
+          {/if}
+        </a>
       {/each}
     {/each}
   </nav>
+  {/if}
 
-  <div class="sections">
+  <div class="sections" bind:this={sectionsEl}>
   <!-- As on Netflix: the household and its account, then what is the person's and follows them,
        then what depends on this device (R-SET-6). -->
-  <header class="group">
+  <header class="group" hidden={layout.mobile}>
     <h2>{t("settings.groupAccount")}</h2>
     <p>{t("settings.groupAccountText")}</p>
   </header>
-  <section id="perfis" bind:this={profilesEl}>
+  <section id="perfis" bind:this={profilesEl} hidden={away("perfis")}>
     <header>
       <h2>{t("settings.profiles")}</h2>
       <p>{t("settings.profilesText", { max: MAX_PROFILES })}</p>
@@ -543,31 +604,37 @@
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
 
-    {#if access && !kids && (access.isMain || session.profiles.length > 1)}
-      <div class="family">
-        <h3>{t("settings.familyAddons")}</h3>
-        <p class="muted small">{t("settings.familyAddonsText")}</p>
-        <!-- The lock is the account's, switched on its web page (R-ADD-4); the app shows and
-             enforces it. -->
-        {#if access.locked}
-          <p class="small lockinfo"><Icon name="check" size={14} />{t("settings.addonLockedBy", { main: access.mainName })}</p>
-        {:else if signedIn}
-          <p class="small lockinfo">{t("settings.addonLockOff")}</p>
-        {/if}
-      </div>
-    {/if}
-
   </section>
 
   {#if !kids}
-    <div id="conta" class="anchor"><SyncSection bind:hasAccount={signedIn} /></div>
+    <section id="complementos" hidden={layout.mobile}>
+      <header>
+        <h2>{t("nav.addons")}</h2>
+        <p>{t("settings.addonsText")} {t("settings.familyAddonsText")}</p>
+      </header>
+      <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
+      <!-- The lock is the account's, switched on its web page (R-ADD-4); the app shows and
+           enforces it. -->
+      {#if access?.locked}
+        <p class="small lockinfo"><Icon name="lock" size={14} />{t("settings.addonLockedBy", { main: access.mainName })}</p>
+      {:else if access && signedIn && (access.isMain || session.profiles.length > 1)}
+        <p class="small lockinfo">{t("settings.addonLockOff")}</p>
+      {/if}
+      {#if linksShown}
+        <div class="grid links-switch">
+          {@render option("settings.addonLinks", "settings.addonLinksHint", links, setLinks)}
+        </div>
+      {/if}
+    </section>
+
+    <div id="conta" class="anchor" hidden={away("conta")}><SyncSection bind:hasAccount={signedIn} /></div>
   {/if}
 
-  <header class="group">
+  <header class="group" hidden={layout.mobile}>
     <h2>{t("settings.groupProfile", { name: activeProfile()?.name ?? "" })}</h2>
     <p>{t(signedIn ? "settings.groupProfileText" : "settings.groupProfileLocal")}</p>
   </header>
-  <section id="idioma">
+  <section id="idioma" hidden={away("idioma")}>
     <header>
       <h2>{t("settings.language")}</h2>
       <p>{t("settings.languageText")}</p>
@@ -583,7 +650,7 @@
     {/if}
   </section>
 
-  <section id="reproducao">
+  <section id="reproducao" hidden={away("reproducao")}>
     <header>
       <h2>{t("settings.playback")}</h2>
       <p>{t("settings.playbackText")}</p>
@@ -603,7 +670,7 @@
     </div>
   </section>
 
-  <section id="legendas">
+  <section id="legendas" hidden={away("legendas")}>
     <header>
       <h2>{t("settings.subtitles")}</h2>
       <p>{t("settings.subtitlesText")}</p>
@@ -660,30 +727,15 @@
     </div>
   </section>
 
-  <ConnectedServices bind:shown={servicesShown} />
+  <div hidden={away("servicos")}><ConnectedServices bind:shown={servicesShown} /></div>
 
-  <ViewingTime {signedIn} say={flash} />
+  <div hidden={away("tempo")}><ViewingTime {signedIn} say={flash} /></div>
 
-  <header class="group">
+  <header class="group" hidden={layout.mobile}>
     <h2>{t("settings.groupDevice")}</h2>
     <p>{t("settings.groupDeviceText")}</p>
   </header>
-  {#if (layout.mobile && !kids) || linksShown}
-    <!-- Phones have no top bar link to Add-ons: it starts here. -->
-    <section id="complementos">
-      <header>
-        <h2>{t("nav.addons")}</h2>
-        <p>{t("settings.addonsText")}</p>
-      </header>
-      <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
-      {#if linksShown}
-        <div class="grid">
-          {@render option("settings.addonLinks", "settings.addonLinksHint", links, setLinks)}
-        </div>
-      {/if}
-    </section>
-  {/if}
-  <section id="fontes">
+  <section id="fontes" hidden={away("fontes")}>
     <header>
       <h2>{t("settings.sources")}</h2>
       <p>{t("settings.sourcesText")}</p>
@@ -732,7 +784,7 @@
     </div>
   </section>
 
-  <section id="video">
+  <section id="video" hidden={away("video")}>
     <header>
       <h2>{t("settings.video")}</h2>
       <p>{t("settings.videoText")}</p>
@@ -777,7 +829,7 @@
     </div>
   </section>
 
-  <section id="aparencia">
+  <section id="aparencia" hidden={away("aparencia")}>
     <header>
       <h2>{t("settings.appearance")}</h2>
       <p>{t("settings.appearanceText")}</p>
@@ -800,7 +852,7 @@
     </div>
   </section>
 
-  <section id="inicio">
+  <section id="inicio" hidden={away("inicio")}>
     <header>
       <h2>{t("settings.home")}</h2>
       <p>{t("settings.homeText")}</p>
@@ -829,7 +881,7 @@
   </section>
 
   {#if asksWho}
-    <section id="quem">
+    <section id="quem" hidden={away("quem")}>
       <header>
         <h2>{t("profile.whoIsWatching")}</h2>
         <p>{t("settings.whoText")}</p>
@@ -843,7 +895,7 @@
     </section>
   {/if}
 
-  <section id="atualizacoes">
+  <section id="atualizacoes" hidden={away("atualizacoes")}>
     <header>
       <h2>{t(inWeb ? "settings.webApp" : "settings.updates")}</h2>
       <p>{t(inWeb ? "settings.updatesTextWeb" : isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
@@ -877,7 +929,7 @@
   </section>
 
   {#if !kids}
-  <section id="dados">
+  <section id="dados" hidden={away("dados")}>
     <header>
       <h2>{t("settings.data")}</h2>
       <p>{t("settings.dataText")}</p>
@@ -907,7 +959,7 @@
     <div class="maint">
       <div>
         <b>{t("settings.clearContinue")}</b>
-        <small>{t("settings.clearContinueHint")}</small>
+        <small>{t(signedIn ? "settings.clearContinueHintAccount" : "settings.clearContinueHint")}</small>
       </div>
       <button class="btn small danger" class:armed={clearArmed} onclick={clearContinue}>{clearArmed ? t("settings.confirmClear") : t("common.clear")}</button>
     </div>
@@ -915,7 +967,7 @@
   {/if}
 
   {#if !isAndroid && !touchPlayer}
-  <section id="atalhos">
+  <section id="atalhos" hidden={away("atalhos")}>
     <header><h2>{t("settings.shortcuts")}</h2></header>
     <dl>
       <dt>{t("shortcut.space")}</dt><dd>{t("shortcut.spaceDo")}</dd>
@@ -938,7 +990,7 @@
   </section>
   {/if}
 
-  <section class="about" id="sobre">
+  <section class="about" id="sobre" hidden={away("sobre")}>
     <img src="/brand/mark-dark-bg.png" alt="" width="52" height="52" />
     <div>
       <h2>Tutio {version}</h2>
@@ -971,6 +1023,21 @@
 <style>
   .settings {
     max-width: 1160px;
+  }
+  .settings [hidden] {
+    display: none;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 22px;
+  }
+  .head .page-title {
+    margin: 0;
+  }
+  .head .icon-btn {
+    margin-left: -8px;
   }
   .layout {
     display: grid;
@@ -1074,6 +1141,72 @@
     :global(html.bar-hidden) .side {
       top: var(--safe-top);
     }
+  }
+  /* The phone's: the sections by group, a line each. */
+  :global(html.mobile) .side {
+    position: static;
+    flex-direction: column;
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    background: none;
+  }
+  :global(html.mobile) .side-group {
+    display: block;
+    padding: 0 0 6px;
+    color: var(--snow);
+    font-family: var(--font-display);
+    font-size: 18px;
+    white-space: normal;
+  }
+  .side-group small {
+    display: block;
+    margin-top: 2px;
+    color: var(--slate-2);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  :global(html.mobile) .side a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 52px;
+    padding: 8px 0;
+    border-radius: 0;
+    box-shadow: 0 1px 0 var(--line);
+    color: var(--snow);
+    font-size: 16px;
+    white-space: normal;
+  }
+  :global(html.mobile) .side a:hover {
+    background: none;
+  }
+  :global(html.mobile) .side a:active {
+    color: var(--slate-2);
+  }
+  :global(html.mobile) .side a + .side-group {
+    margin-top: 28px;
+  }
+  .side :global(svg) {
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: var(--slate);
+  }
+  /* An update waits for the person: the same mark as on the bar below. */
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--snow);
+  }
+  /* A section opened by a link starts at the way back, not under it. */
+  :global(html.mobile) .settings :is(section, .anchor) {
+    scroll-margin-top: 100vh;
+  }
+  .sections :global(h2:focus) {
+    outline: none;
   }
   .sub-preview {
     position: relative;
@@ -1211,20 +1344,15 @@
     margin: 0 0 12px;
     color: #a0a0a0;
   }
-  .family {
-    margin-top: 22px;
-    padding-top: 18px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-  }
-  .family h3 {
-    font-size: 16px;
-    margin: 0 0 4px;
-  }
   .lockinfo {
     display: flex;
     align-items: center;
     gap: 6px;
-    color: var(--slate);
+    margin: 14px 0 0;
+    color: var(--slate-2);
+  }
+  .links-switch {
+    margin-top: 18px;
   }
   section {
     padding: 24px;
@@ -1323,16 +1451,6 @@
   }
   .select {
     width: min(320px, 100%);
-    appearance: none;
-    padding-right: 40px;
-    background:
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23aab0bd' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E")
-        no-repeat right 16px center,
-      var(--ink-3);
-    cursor: pointer;
-  }
-  .select option {
-    background: var(--ink-2);
   }
   .grid {
     display: grid;
@@ -1516,6 +1634,9 @@
     margin: 6px 0 0;
     color: var(--slate-2);
   }
+  .about > div {
+    min-width: 0;
+  }
   .small {
     font-size: 12.5px;
   }
@@ -1543,6 +1664,10 @@
       flex-wrap: wrap;
       gap: 8px;
       margin-left: auto;
+    }
+    /* Beside the mark, "Report a problem by email" is wider than a small phone in Spanish. */
+    .about {
+      flex-direction: column;
     }
     .row .btn:not(.small) {
       height: auto;

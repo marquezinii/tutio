@@ -82,6 +82,16 @@ function besides(title: string, names: string[]): string {
   return title;
 }
 
+/** The same words more than once say which is which: "English", "English (2)", "English (3)". */
+export function numbered(labels: string[]): string[] {
+  const met = new Map<string, number>();
+  return labels.map((label) => {
+    const n = (met.get(label) ?? 0) + 1;
+    met.set(label, n);
+    return n > 1 ? `${label} (${n})` : label;
+  });
+}
+
 /** "English", "English · SDH", "Português (Brasil) · OpenSubtitles". */
 export function trackLabel(track: { title?: string | null; lang?: string | null }, locale: string, fallback: string): string {
   const name = languageName(track.lang, locale);

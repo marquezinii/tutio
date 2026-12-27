@@ -18,4 +18,13 @@ describe("the navigation's current entry", () => {
     expect(inSection("/addons/x", "/addons")).toBe(true);
     expect(inSection("/addons-old", "/addons")).toBe(false);
   });
+
+  it("a_page_without_an_entry_lights_the_one_that_leads_to_it", () => {
+    expect(inSection("/import", "/addons")).toBe(true);
+    expect(inSection("/addons", "/settings")).toBe(false);
+    // A phone's bar has no Add-ons: they are reached from Settings.
+    expect(inSection("/addons", "/settings", true)).toBe(true);
+    expect(inSection("/import", "/settings", true)).toBe(true);
+    expect(inSection("/library", "/settings", true)).toBe(false);
+  });
 });

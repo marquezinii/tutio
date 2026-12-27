@@ -122,12 +122,20 @@
       {/each}
     </nav>
     <div class="spacer" data-tauri-drag-region></div>
-    <a class="icon-btn tool" href="/search" aria-label={t("nav.search")} title={t("nav.search")}><Icon name="search" size={19} /></a>
+    <a
+      class="icon-btn tool"
+      class:on={isActive("/search")}
+      href="/search"
+      aria-label={t("nav.search")}
+      aria-current={isActive("/search") ? "page" : undefined}
+      title={t("nav.search")}><Icon name="search" size={19} /></a
+    >
     <a
       class="icon-btn tool"
       class:on={isActive("/settings")}
       href="/settings"
       aria-label={t("nav.settings")}
+      aria-current={isActive("/settings") ? "page" : undefined}
       title={t("nav.settings")}><Icon name="settings" size={19} /></a
     >
     {#if me}

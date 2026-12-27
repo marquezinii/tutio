@@ -181,7 +181,7 @@
 <section id="sync">
   <header>
     <h2>{t("sync.title")}</h2>
-    <p>{t(inWeb ? "sync.textWeb" : "sync.text")}</p>
+    <p>{t(info?.email ? "sync.textSignedIn" : inWeb ? "sync.textWeb" : "sync.text")}</p>
   </header>
 
   <!-- Signed in comes first even with no server to reach (a self-hosted address that is no
@@ -309,7 +309,8 @@
     </form>
   {/if}
 
-  {#if info}
+  <!-- Signed in, the core refuses another server: signing out comes first. -->
+  {#if info && !info.email}
     <details bind:open={showServer}>
       <summary>{t("sync.selfHost")}</summary>
       <p class="muted small">{t("sync.selfHostText")}</p>
@@ -409,6 +410,7 @@
     font-size: 13.5px;
   }
   .link {
+    padding: 0;
     text-align: start;
     color: var(--slate-2);
     font-size: 13.5px;

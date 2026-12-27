@@ -101,6 +101,8 @@
 <style>
   form {
     display: grid;
+    /* minmax: the buttons, in any language, make nothing wider than the screen. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
     width: 100%;
     max-width: 420px;
@@ -110,10 +112,17 @@
     color: var(--slate-2);
     font-size: 14.5px;
   }
+  label {
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--slate-2);
+  }
   .actions {
     display: flex;
-    gap: 8px;
-    margin-top: 8px;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 16px 0 10px;
   }
   .code {
     letter-spacing: 4px;
@@ -130,8 +139,14 @@
   }
   .link {
     justify-self: start;
-    margin-top: 6px;
+    padding: 0;
     color: var(--slate-2);
+    font-size: 13.5px;
+    text-align: start;
     text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    color: var(--snow);
   }
 </style>

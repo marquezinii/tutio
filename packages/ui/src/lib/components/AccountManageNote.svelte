@@ -19,7 +19,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 14px;
-    margin: 4px 0 14px;
+    margin: 18px 0 0;
     color: var(--slate-2);
     font-size: 14px;
   }

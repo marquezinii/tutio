@@ -246,7 +246,7 @@
 
 {#snippet inAndOut(look = "")}
   {#if !history && !isKids()}
-    {#if !current}<a class={look} href="/import?from=list"><Icon name="plus" size={16} />{t("csv.import")}</a>{/if}
+    {#if !current}<a class={look} href="/import?from=list"><Icon name="import" size={16} />{t("csv.import")}</a>{/if}
     {#if shown.length}
       <button class={look} aria-expanded={sharing} onclick={() => (sharing = !sharing)}>
         <Icon name="copy" size={16} />{t("csv.share")}
@@ -258,19 +258,19 @@
 <div class="page">
   <div class="head">
     <h1 class="page-title">{history ? t("history.title") : current ? current.name : t("library.title")}</h1>
-    {#if current}
-      <div class="list-acts">
+    <div class="acts">
+      {#if current}
         <button class="btn small" onclick={() => ((naming = "rename"), (draft = current.name))}>{t("lists.rename")}</button>
         <button class="btn small danger" class:armed onclick={removeList}>
           <Icon name="trash" size={16} />{armed ? t("lists.confirmDelete", { name: current.name }) : t("lists.delete")}
         </button>
-      </div>
-    {:else}
-      <!-- The followed series' next episodes: a page of the library, so the navigation keeps
-           five destinations. -->
-      <a class="btn small" href="/library/calendar"><Icon name="calendar" size={16} />{t("calendar.title")}</a>
-    {/if}
-    {#if !layout.mobile}{@render inAndOut("btn small")}{/if}
+      {:else}
+        <!-- The followed series' next episodes: a page of the library, so the navigation keeps
+             five destinations. -->
+        <a class="btn small" href="/library/calendar"><Icon name="calendar" size={16} />{t("calendar.title")}</a>
+      {/if}
+      {#if !layout.mobile}{@render inAndOut("btn small")}{/if}
+    </div>
   </div>
   {#if layout.mobile}
     <!-- One line, which scrolls: these would take three. -->
@@ -462,14 +462,17 @@
   .naming .btn {
     height: 46px;
   }
-  .list-acts {
+  /* At the end of the title's line, as on For you and Tonight. */
+  .acts {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
   .head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: space-between;
     gap: 14px 24px;
     margin-bottom: 18px;
   }

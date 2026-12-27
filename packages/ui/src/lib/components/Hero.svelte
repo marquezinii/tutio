@@ -6,11 +6,13 @@
   import { LibraryButton } from "#lib/libraryButton.svelte.ts";
   import { pageIdOf } from "#lib/titleIds.ts";
   import type { MetaPreview } from "#lib/types.ts";
+  import { PlaysNow } from "#lib/playsNow.svelte.ts";
   import { calm, saveUi, ui } from "#lib/ui.svelte.ts";
   import { layout } from "#lib/layout.svelte.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import Icon from "./Icon.svelte";
   import TitleLogo from "./TitleLogo.svelte";
+  import WatchLink from "./WatchLink.svelte";
   import WideArt from "./WideArt.svelte";
 
   // `onlibrary`: a title was added to or removed from the library from here. `onerror`: a
@@ -59,6 +61,7 @@
     { remember: true },
   );
   const currentId = $derived(current?.id);
+  const watching = new PlaysNow();
   $effect(() => {
     if (currentId) library.open(currentId, pageIdOf(currentId));
   });
@@ -177,12 +180,16 @@
         <div class="copy" class:held={holdCopy}>
           {#if holdCopy}
             <div class="logo-ph" aria-hidden="true"></div>
-          {:else if logo && !logoFailed[current.id]}
-            <div class="logo">
-              <TitleLogo src={logo} alt={name} onerror={() => (logoFailed = { ...logoFailed, [current.id]: true })} />
-            </div>
           {:else}
-            <h1 class="fallback-title">{name}</h1>
+            <a class="open" href={href(current)}>
+              {#if logo && !logoFailed[current.id]}
+                <div class="logo">
+                  <TitleLogo src={logo} alt={name} onerror={() => (logoFailed = { ...logoFailed, [current.id]: true })} />
+                </div>
+              {:else}
+                <h1 class="fallback-title">{name}</h1>
+              {/if}
+            </a>
           {/if}
           <div class="facts">
             {#if current.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{current.imdbRating}</span>{/if}
@@ -191,7 +198,7 @@
           </div>
           {#if description}<p class="desc">{description}</p>{/if}
           <div class="actions">
-            <a class="btn primary" href={href(current)} aria-label={`${t("action.watch")}: ${name}`}><Icon name="tplay" size={18} fill />{t("action.watch")}</a>
+            <WatchLink meta={current} {name} now={watching.films} />
             <button
               class="btn glass"
               onclick={() => toggleSaved(current)}
@@ -201,6 +208,11 @@
               <Icon name={library.saved ? "check" : "plus"} size={18} />
               {library.saved ? t("action.inLibrary") : t("action.library")}
             </button>
+            {#if !layout.mobile && current.type === "movie"}
+              <a class="btn glass" href={href(current)} aria-label={`${t("action.details")}: ${name}`}>
+                <Icon name="info" size={18} />{t("action.details")}
+              </a>
+            {/if}
           </div>
         </div>
       {/key}
@@ -275,7 +287,7 @@
   .copy {
     width: min(620px, 52vw);
     padding: 0 0 clamp(64px, 11vh, 120px) var(--gutter);
-    animation: rise 520ms var(--ease-out) both;
+    animation: rise 520ms var(--ease-out) backwards;
   }
   @keyframes rise {
     from {
@@ -289,6 +301,11 @@
   }
   .copy.held {
     animation: none;
+  }
+  .open {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
   }
   .logo {
     --logo-w: 440px;
@@ -335,10 +352,11 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 12px;
     margin-top: 26px;
   }
-  .actions .btn {
+  .actions :global(.btn) {
     height: 48px;
     padding: 0 26px;
   }
@@ -495,6 +513,17 @@
     align-items: center;
     padding: 0 16px 18px;
     text-align: center;
+    /* It fades in without moving: while it moved, the link over the whole card covered only it. */
+    animation-name: glow;
+  }
+  /* The whole card opens the title; its buttons are over that. */
+  :global(html.mobile) .open {
+    width: 100%;
+  }
+  :global(html.mobile) .open::after {
+    content: "";
+    position: absolute;
+    inset: 0;
   }
   :global(html.mobile) .logo {
     --logo-w: 78%;
@@ -518,12 +547,12 @@
   }
   /* With the system's letters enlarged the two buttons take a line each. */
   :global(html.mobile) .actions {
-    flex-wrap: wrap;
+    position: relative;
     width: 100%;
     margin-top: 16px;
     gap: 10px;
   }
-  :global(html.mobile) .actions .btn {
+  :global(html.mobile) .actions :global(.btn) {
     flex: 1;
     height: auto;
     min-height: 42px;

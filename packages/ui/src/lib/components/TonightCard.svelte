@@ -3,11 +3,12 @@
   import { lengthText, reasonText, type NameOf } from "#lib/forYou.svelte.ts";
   import { locale, t } from "#lib/i18n/index.svelte.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
-  import { episodeLabel, playAuto, resume } from "#lib/playback.svelte.ts";
+  import { episodeLabel } from "#lib/playback.svelte.ts";
   import type { TonightPick } from "#lib/types.ts";
   import { artCandidates } from "#lib/ui.svelte.ts";
   import Icon from "./Icon.svelte";
   import TitleLogo from "./TitleLogo.svelte";
+  import WatchLink from "./WatchLink.svelte";
 
   /**
    * One answer for tonight: what it is, why it is here, and when it would be over. `label` is
@@ -27,7 +28,7 @@
     nameOf: NameOf;
     /** The time on the clock (ms). */
     now: number;
-    /** "Watch" plays a film at once: automatic mode, and an add-on to play it from. */
+    /** "Watch" plays a film at once (`PlaysNow`). */
     direct: boolean;
     wide?: boolean;
     /** The buttons after "Watch". One that is `brief` is only its icon where there is no room. */
@@ -82,28 +83,6 @@
   );
 
   const page = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(id)}`);
-  // Where "Watch" goes when it can't play at once: the episode to go on with, or the sources to
-  // choose from.
-  const watchHref = $derived(
-    pick.resume ? `${page}?video=${encodeURIComponent(pick.resume.videoId)}` : isFilm && !direct ? `${page}?pick=1` : page,
-  );
-  const watchText = $derived(
-    begun
-      ? t("tonight.continue")
-      : isFilm || pick.resume
-        ? t("action.watch")
-        : t("tonight.episodes"),
-  );
-  function watch(e: MouseEvent) {
-    // A new tab or window is the browser's to open.
-    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
-    if (pick.resume) {
-      if (resume(pick.resume)) e.preventDefault();
-    } else if (isFilm && direct) {
-      e.preventDefault();
-      playAuto(meta, id);
-    }
-  }
 </script>
 
 <article class="card" class:wide data-tonight={id}>
@@ -150,9 +129,7 @@
     </p>
     {#if description}<p class="desc">{description}</p>{/if}
     <div class="actions">
-      <a class="btn primary" href={watchHref} onclick={watch} aria-label={`${watchText}: ${name}`}>
-        <Icon name="tplay" size={17} fill />{watchText}
-      </a>
+      <WatchLink {meta} {name} now={direct} at={pick.resume} size={17} />
       {@render children?.()}
     </div>
   </div>
@@ -352,7 +329,7 @@
       flex: 1 1 0;
       white-space: nowrap;
     }
-    .actions .primary.primary {
+    .actions :global(.primary.primary) {
       flex: 1 0 100%;
     }
     /* A finger has no tooltip to ask: words, and no icon. */
@@ -364,7 +341,7 @@
       font-size: 14px;
       white-space: nowrap;
     }
-    :global(html.mobile) .actions .primary.primary {
+    :global(html.mobile) .actions :global(.primary.primary) {
       flex: 1 0 100%;
       font-size: 15px;
     }

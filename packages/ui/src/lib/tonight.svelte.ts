@@ -79,7 +79,7 @@ interface Evening {
   day: number;
   /** By wish. */
   shown: Map<string, { answer: Tonight; seats: (TonightPick | null)[] }>;
-  /** "Not this one": not again tonight. */
+  /** "Show another": not again tonight. */
   out: Set<string>;
   /** "Not interested": not until it is taken back. Where each was, to go back to. */
   refused: Map<string, { pick: TonightPick; seat: number }>;
@@ -203,7 +203,7 @@ export class TonightVisit {
     ++this.#turn;
   }
 
-  /** "Not this one": another takes its place, and it isn't back tonight. */
+  /** "Show another": another takes its place, and it isn't back tonight. */
   next(id: string) {
     this.#evening.out.add(id);
     this.#replace(id);

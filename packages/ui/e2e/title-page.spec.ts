@@ -757,7 +757,7 @@ test.describe("the list of sources", () => {
     const core = await manual(context, FILM);
     core.answers.streams = [sourcesOf("Films", [], 24)];
     await page.goto(`/detail/movie/${MOVIE.id}`);
-    await expect(sources(page)).toContainText("Torrents and some formats");
+    await expect(sources(page)).toContainText("can't play torrents or some video formats");
     await expect(sources(page).getByRole("link", { name: "Get the app" })).toHaveAttribute("href", "https://tutio.online/");
     await expect(sources(page)).not.toContainText("None of your installed add-ons");
     await expect(sources(page).getByRole("link", { name: "Manage add-ons" })).toHaveCount(0);
@@ -765,7 +765,7 @@ test.describe("the list of sources", () => {
     core.answers.streams = [sourcesOf("Films", [link("a.mp4", "One")], 24)];
     await page.reload();
     await expect(pick(page, /^One/)).toBeVisible();
-    await expect(sources(page)).toContainText("Torrents and some formats");
+    await expect(sources(page)).toContainText("can't play torrents or some video formats");
   });
 
   test("another site's page opens outside, and what nothing opens isn't there", async ({ page, context }) => {

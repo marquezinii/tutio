@@ -13,7 +13,7 @@
     { href: "/library", icon: "library", label: () => t("nav.library") },
     { href: "/settings", icon: "settings", label: () => t("nav.settings") },
   ];
-  const isActive = (href: string) => inSection(page.url.pathname, href);
+  const isActive = (href: string) => inSection(page.url.pathname, href, true);
 
   // What sits over the bar (and the page's own foot) keeps clear of it by its real height: it is
   // taller with the system's letters enlarged, and lower with the phone held sideways. The height

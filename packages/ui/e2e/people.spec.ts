@@ -348,6 +348,7 @@ test.describe("in an iPhone's browser", () => {
     core.answers.player_prefs_get = {};
     await page.goto("/settings#reproducao");
     await expect(page.getByText("Prefers sources dubbed in this language.")).toBeVisible();
+    await page.goto("/settings#video");
     await expect(page.getByLabel("Skip buttons and arrow keys")).toBeVisible();
     await expect(page.getByLabel("Starting volume")).toHaveCount(0);
     await watch(page);

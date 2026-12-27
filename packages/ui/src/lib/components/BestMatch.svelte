@@ -7,9 +7,11 @@
   import { pageIdOf } from "#lib/titleIds.ts";
   import { HOLD_MS, localized, request } from "#lib/localize.svelte.ts";
   import type { Match, MetaPreview } from "#lib/types.ts";
+  import { PlaysNow } from "#lib/playsNow.svelte.ts";
   import { artCandidates } from "#lib/ui.svelte.ts";
   import Icon from "./Icon.svelte";
   import TitleLogo from "./TitleLogo.svelte";
+  import WatchLink from "./WatchLink.svelte";
   import WideArt from "./WideArt.svelte";
 
   /**
@@ -50,6 +52,8 @@
   const seed = $derived(match.reason.why === "title" ? match.reason : null);
   const seedPoster = $derived(seed ? (artCandidates(seed.poster, seed.id)[0] ?? null) : null);
   const year = $derived(meta.releaseInfo?.split(/[–-]/)[0]);
+  const page = $derived(`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(id)}`);
+  const watching = new PlaysNow();
 
   const library = new LibraryButton(
     { list: () => api.library(), add: (m) => api.addToLibrary(m), remove: (x) => api.removeFromLibrary(x) },
@@ -92,9 +96,9 @@
     {#if hold}
       <div class="logo-ph" aria-hidden="true"></div>
     {:else if logo && logoFailed !== id}
-      <h2 class="logo"><TitleLogo src={logo} alt={name} onerror={() => (logoFailed = id)} /></h2>
+      <h2 class="logo"><a href={page}><TitleLogo src={logo} alt={name} onerror={() => (logoFailed = id)} /></a></h2>
     {:else}
-      <h2 class="name">{name}</h2>
+      <h2 class="name"><a href={page}>{name}</a></h2>
     {/if}
     <div class="facts">
       {#if meta.imdbRating}<span class="rating"><Icon name="star" size={14} fill />{meta.imdbRating}</span>{/if}
@@ -103,9 +107,7 @@
     </div>
     {#if description}<p class="desc">{description}</p>{/if}
     <div class="actions">
-      <a class="btn primary" href={`/detail/${encodeURIComponent(meta.type)}/${encodeURIComponent(meta.id)}`}>
-        <Icon name="tplay" size={18} fill />{t("action.watch")}
-      </a>
+      <WatchLink {meta} {name} now={watching.films} />
       <button
         class="btn glass"
         onclick={toggleSaved}
@@ -232,7 +234,7 @@
     gap: 12px;
     margin-top: 24px;
   }
-  .actions .btn {
+  .actions :global(.btn) {
     height: 48px;
     padding: 0 24px;
   }
@@ -279,7 +281,7 @@
     gap: 10px;
     margin-top: 18px;
   }
-  :global(html.mobile) .actions .primary {
+  :global(html.mobile) .actions :global(.primary) {
     flex: 1 0 100%;
   }
   :global(html.mobile) .actions .glass {

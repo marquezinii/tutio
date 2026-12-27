@@ -119,7 +119,7 @@ test.describe("the next episode", () => {
     await toCredits(page);
     await page.keyboard.press("ArrowRight");
     await expect(upNext(page)).toBeVisible();
-    await upNext(page).getByRole("button", { name: "Cancel" }).click();
+    await upNext(page).getByRole("button", { name: "Stop here" }).click();
     await expect(page).toHaveURL(/\/detail\//);
     await expect.poll(() => overTheNext(core, 0.92 * 80)).toEqual([]);
   });

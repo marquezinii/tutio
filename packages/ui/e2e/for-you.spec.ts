@@ -131,7 +131,7 @@ test("the filters keep to their titles, say what a rating can't tell, and are ba
   await expect(page.getByRole("combobox", { name: "Genre" })).toHaveValue("Mystery");
   await expect(cards).toHaveCount(kept);
   await page.getByRole("combobox", { name: "Genre" }).selectOption("");
-  await page.getByRole("combobox", { name: "Minimum IMDb rating" }).selectOption("8");
+  await page.getByRole("combobox", { name: "IMDb rating" }).selectOption("8");
   await expect(cards.filter({ hasNotText: /Crime/ })).toHaveCount(0);
   await expect(page.getByText(/^\d+ titles? without an IMDb rating (is|are) left out\.$/)).toBeVisible();
   // A new visit starts from everything.

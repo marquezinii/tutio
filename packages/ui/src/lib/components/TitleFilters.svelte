@@ -14,21 +14,21 @@
 {#if genres.length || years.length || rated || filters.rating}
   <div class="refine" role="group" aria-label={t("library.filter")}>
     {#if genres.length}
-      <select aria-label={t("discover.genre")} value={filters.genre}
+      <select class="field select" aria-label={t("discover.genre")} value={filters.genre}
         onchange={(e) => (filters = { ...filters, genre: e.currentTarget.value })}>
         <option value="">{t("discover.genre")}</option>
         {#each genres as genre (genre)}<option value={genre}>{genre}</option>{/each}
       </select>
     {/if}
     {#if years.length}
-      <select aria-label={t("discover.year")} value={filters.year}
+      <select class="field select" aria-label={t("discover.year")} value={filters.year}
         onchange={(e) => (filters = { ...filters, year: e.currentTarget.value })}>
         <option value="">{t("discover.year")}</option>
         {#each years as year (year)}<option value={year}>{year}</option>{/each}
       </select>
     {/if}
     {#if rated || filters.rating}
-      <select aria-label={t("forYou.rating")} value={filters.rating}
+      <select class="field select" aria-label={t("forYou.rating")} value={filters.rating}
         onchange={(e) => (filters = { ...filters, rating: Number(e.currentTarget.value) })}>
         <option value={0}>{t("forYou.rating")}</option>
         {#each [6, 7, 8, 9] as score (score)}<option value={score}>IMDb {score}+</option>{/each}
@@ -42,18 +42,19 @@
 
 <style>
   .refine { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 24px; }
-  select {
-    background: var(--ink-2);
-    color: var(--snow);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    padding: 8px 12px;
-    font: inherit;
-    font-size: 14px;
+  /* As wide as what it says, not as its longest choice: the three fit in a phone's line. */
+  .select {
+    field-sizing: content;
     max-width: 100%;
-    cursor: pointer;
+    height: 40px;
+    font-size: 14px;
   }
   :global(html.mobile) .refine > * {
     min-height: 44px;
+  }
+  :global(html.mobile) .select {
+    padding-left: 16px;
+    padding-right: 34px;
+    background-position: right 14px center;
   }
 </style>

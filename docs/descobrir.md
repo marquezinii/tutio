@@ -28,7 +28,7 @@ a pessoa já tem: Continuar assistindo, a biblioteca e as listas.
 
 - `taste/tonight.rs`: puro. Uma vontade é uma regra sobre gêneros (o que faz um título ser dela, o
   que o tira e o que pesa um pouco para cada lado); o tempo compara a duração de um filme, de um
-  episódio ou do que falta. Dá os títulos na ordem de mostrar, com alguns de sobra para "Esse não".
+  episódio ou do que falta. Dá os títulos na ordem de mostrar, com alguns de sobra para "Ver outro".
   Um pequeno sorteio pela noite (`TURN`) reveza os que valem quase o mesmo.
 - `for_you/tonight.rs`: `answer` responde com o que está no aparelho; `refresh` pede o que falta: as
   listas de uma vontade (guardadas para o aparelho todo, porque não dizem nada de quem pediu) e a

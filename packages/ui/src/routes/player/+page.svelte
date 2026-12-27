@@ -13,7 +13,7 @@
   import { untrack } from "svelte";
   import { errorText, errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
   import { activeProfile, viewer } from "#lib/session.svelte.ts";
-  import { trackLabel } from "#lib/langs.ts";
+  import { numbered, trackLabel } from "#lib/langs.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
@@ -243,7 +243,8 @@
   let autoSkip = false;
   const skipper = autoSkipper();
   // "Up next" card at the end of an episode: counts down, then plays the next one.
-  let upNext = $state<{ video: Video; secs: number } | null>(null);
+  /** `secs`: until it starts by itself; null, the person picks its source (manual mode). */
+  let upNext = $state<{ video: Video; secs: number | null } | null>(null);
   let callOffUpNext = () => {};
   // "Watch the credits": the next episode isn't offered over them again, whatever source they go on from.
   let creditsChosen = $state(false);
@@ -533,7 +534,8 @@
       }
       if (gotPicture) return;
       status = "buffering";
-      message = t("player.loading");
+      // That another source is being tried, or this one again, is said until there is a picture.
+      if (tried.length <= 1 && !again) message = t("player.loading");
       // Connected; now the first picture has to arrive.
       arm(isTorrent(c) ? 35_000 : 20_000);
     } catch (e) {
@@ -631,6 +633,7 @@
   function pictureArrived() {
     if (gotPicture) return;
     gotPicture = true;
+    message = t("player.loading");
     shownAt = Date.now();
     disarm();
     stalled.hold("opening", false);
@@ -1103,6 +1106,10 @@
       return;
     }
     showUi = true;
+    if (!fallback) {
+      upNext = { video: following, secs: null };
+      return;
+    }
     upNext = { video: following, secs: 8 };
     callOffUpNext = countdown(
       8,
@@ -1515,17 +1522,33 @@
       playerFailed(e);
     }
   }
+  /** Where the volume was when the slider was taken: past 100% is another drag, as on a phone, or another key. */
+  let volumeHeld = 100;
   function setVolume(e: Event) {
     const slider = e.currentTarget as HTMLInputElement;
-    hearAgain(Number(slider.value) > volume);
+    const v = Math.min(Number(slider.value), dragCeiling(volumeHeld, MAX_VOLUME));
+    slider.value = String(v);
+    hearAgain(v > volume);
     // The slider moved itself: one that didn't land goes back to what the player has.
-    sendToPlayer(api.playerSet("volume", Number(slider.value)), playerFailed, true, () => (slider.value = String(volume)));
+    sendToPlayer(api.playerSet("volume", v), playerFailed, true, () => (slider.value = String(volume)));
+    flashVolume(v);
+  }
+  const audioLabels = $derived(numbered(audioTracks.map((tr) => trackLabel(tr, locale(), t("player.track", { n: tr.id })))));
+  const subLabels = $derived(numbered(subTracks.map((tr) => trackLabel(tr, locale(), t("player.subtitle", { n: tr.id })))));
+  /** A long list opens at the one that is on. */
+  function atChosen(list: HTMLElement) {
+    const on = list.querySelector<HTMLElement>('[aria-checked="true"]');
+    if (!on) return;
+    const top = on.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    // One in sight from the start leaves the list there, with "Off" on top.
+    if (top + on.offsetHeight > list.clientHeight) list.scrollTop = top - (list.clientHeight - on.offsetHeight) / 2;
   }
   function selectTrack(kind: "aid" | "sid", id: number | "no") {
     sendToPlayer(api.playerSet(kind, String(id)), playerFailed);
     const picked = kind === "aid" && audioTracks.find((tr) => tr.id === id);
     if (picked) dub.pick(attempt, picked);
-    closeMenu();
+    // An audio is checked by ear, and the subtitles beside it may be next: only they close it.
+    if (kind === "sid") closeMenu();
     // Like Netflix: the profile's next titles start the way it left subtitles (off, or on in
     // that language) instead of switching them back on by themselves.
     if (kind === "sid") {
@@ -1568,7 +1591,7 @@
     if (drag.left) {
       brightness = Math.min(1, Math.max(0.02, drag.base + delta));
       sendToPlayer(api.playerSet("brightness", brightness.toFixed(2)), playerFailed, true);
-      flash("star", `${Math.round(brightness * 100)}%`);
+      flash("sun", `${Math.round(brightness * 100)}%`);
     } else {
       const v = Math.round(Math.min(dragCeiling(drag.base, MAX_VOLUME), Math.max(0, drag.base + delta * 100)));
       hearAgain(delta > 0);
@@ -1603,7 +1626,7 @@
     }
     lastTap = now;
     tapTimer = setTimeout(() => {
-      if (showUi && !paused) {
+      if (showUi) {
         clearTimeout(hideTimer);
         showUi = false;
         menu = null;
@@ -1874,6 +1897,11 @@
   </div>
 {/snippet}
 
+<!-- What the next episode's button does: in manual mode its source is picked first. -->
+{#snippet nextWord()}
+  {#if fallback}<Icon name="play" size={16} fill />{t("player.playNow")}{:else}<Icon name="sources" size={16} />{t("player.pickSource")}{/if}
+{/snippet}
+
 <!-- The audio and subtitles, side by side. -->
 {#snippet trackColumns()}
   <!-- A browser never says which audio a file has: no column that could only say "none". -->
@@ -1882,9 +1910,9 @@
     {#if !inWeb || audioTracks.length}
       <div role="group" aria-labelledby="menu-audio">
         <p class="col-head" id="menu-audio" role="none">{t("player.audio")}</p>
-        {#each audioTracks as tr (tr.id)}
+        {#each audioTracks as tr, i (tr.id)}
           <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("aid", tr.id)}>
-            <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.track", { n: tr.id }))}
+            <span class="tick"><Icon name="check" size={16} /></span>{audioLabels[i]}
           </button>
         {:else}
           <p class="empty" role="none">{t("player.noTracks")}</p>
@@ -1906,16 +1934,18 @@
     {/if}
   </div>
   {/if}
-  <div class="col" role="group" aria-labelledby="menu-subs">
+  <div class="col subs" role="group" aria-labelledby="menu-subs">
     <p class="col-head" id="menu-subs" role="none">{t("player.subtitles")}</p>
-    <button role="menuitemradio" aria-checked={!subsOn} onclick={() => selectTrack("sid", "no")}>
-      <span class="tick"><Icon name="check" size={16} /></span>{t("player.subsOff")}
-    </button>
-    {#each subTracks as tr (tr.id)}
-      <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("sid", tr.id)}>
-        <span class="tick"><Icon name="check" size={16} /></span>{trackLabel(tr, locale(), t("player.subtitle", { n: tr.id }))}
+    <div class="list" role="none" {@attach atChosen}>
+      <button role="menuitemradio" aria-checked={!subsOn} onclick={() => selectTrack("sid", "no")}>
+        <span class="tick"><Icon name="check" size={16} /></span>{t("player.subsOff")}
       </button>
-    {/each}
+      {#each subTracks as tr, i (tr.id)}
+        <button role="menuitemradio" aria-checked={!!tr.selected} onclick={() => selectTrack("sid", tr.id)}>
+          <span class="tick"><Icon name="check" size={16} /></span>{subLabels[i]}
+        </button>
+      {/each}
+    </div>
     {#if subsOn}
       {@render delayStepper("sub", subDelay)}
     {/if}
@@ -1981,28 +2011,31 @@
           <p>{!offline ? message : net.online ? t("net.cutOff") : t("net.offlineWatch")}</p>
           {#if inWeb && !offline && !unanswered}
             <!-- The browser was offered only what it plays: the rest is in the apps. -->
-            <p class="stats">{t("web.onlyInApp")}</p>
+            <p class="stats">
+              {t("web.onlyInApp")}
+              <a href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
+            </p>
           {/if}
           <div class="err-actions">
             {#if offline}
               <button class="btn primary" onclick={tryAgain}>{t("common.retry")}</button>
             {:else}
+              <!-- What is likeliest to help comes first. -->
+              {#if !request}
+                <button class="btn" onclick={exit}>{t("common.back")}</button>
+              {:else if !noLinks && !unanswered}
+                <button class="btn primary" onclick={otherSource}>{t("player.otherSource")}</button>
+              {/if}
               {#if request && !noLinks}
-                <button class="btn" class:primary={!fallback || unanswered} onclick={tryAgain}>{t("common.retry")}</button>
+                <button class="btn" class:primary={unanswered} onclick={tryAgain}>{t("common.retry")}</button>
+              {/if}
+              {#if request && (noLinks || unanswered)}
+                <button class="btn" class:primary={noLinks} onclick={() => leaveFor(() => goto("/addons", { replace: true }))}>{t("detail.manageAddons")}</button>
               {/if}
               {#if request && !fallback}
                 <button class="btn" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
               {/if}
-              {#if request && (noLinks || unanswered)}
-                <button class="btn" class:primary={noLinks} onclick={() => leaveFor(() => goto("/addons", { replace: true }))}>{t("detail.manageAddons")}</button>
-              {:else if request}
-                <button class="btn" class:primary={fallback} onclick={otherSource}>{t("player.otherSource")}</button>
-              {/if}
-              {#if inWeb && !unanswered}
-                <a class="btn" href="https://tutio.online/" target="_blank" rel="noopener noreferrer">{t("web.getApp")}</a>
-              {/if}
             {/if}
-            <button class="btn" onclick={exit}>{t("common.back")}</button>
           </div>
         </div>
       {:else if !videoVisible || status === "opening"}
@@ -2037,16 +2070,16 @@
       <div class="up-next" role="dialog" aria-label={t("player.upNext")}>
         {#if upNext.video.thumbnail && !thumbFailed}<img class="up-thumb" src={upNext.video.thumbnail} alt="" onerror={() => (thumbFailed = true)} />{/if}
         <div class="up-text">
-          <small>{t("player.upNextIn", { n: upNext.secs })}</small>
+          <small>{upNext.secs === null ? t("player.upNext") : t("player.upNextIn", { n: upNext.secs })}</small>
           <b>
             <span class="code">{epCode(upNext.video)}</span>
             {#if upNext.video.title}<span class="ep-title">{upNext.video.title}</span>{/if}
           </b>
           <div class="up-actions">
-            <button class="btn primary small countdown" style:--left={upNext.secs / 8} onclick={() => upNext && playNext(upNext.video)}>
-              <Icon name="play" size={16} fill />{t("player.playNow")}
+            <button class="btn primary small" class:countdown={upNext.secs !== null} style:--left={(upNext.secs ?? 0) / 8} onclick={() => upNext && playNext(upNext.video)}>
+              {@render nextWord()}
             </button>
-            <button class="btn small" onclick={cancelUpNext}>{t("common.cancel")}</button>
+            <button class="btn small" onclick={cancelUpNext}>{t("player.stopHere")}</button>
           </div>
         </div>
       </div>
@@ -2077,20 +2110,21 @@
                 max={MAX_VOLUME}
                 value={volume}
                 style:--fill="{(Math.min(volume, MAX_VOLUME) / MAX_VOLUME) * 100}%"
+                onpointerdown={() => (volumeHeld = volume)}
+                onkeydown={() => (volumeHeld = volume)}
                 oninput={setVolume}
                 aria-label={t("player.volume")}
                 aria-valuetext="{volume}%"
               />
             </div>
           {/if}
-          {#if sourceLabel || peers}
-            <p class="source" title={t("player.source")}>
-              {#if sourceLabel}<span>{sourceLabel}</span>{/if}
-              {#if peers}<span>{peers}</span>{/if}
-            </p>
-          {/if}
+          <button class="ctl source" onclick={otherSource} aria-label={sourceLabel ? `${t("player.otherSource")}: ${sourceLabel}` : t("player.otherSource")} data-tip={t("player.otherSource")}>
+            <Icon name="sources" />
+            {#if sourceLabel}<span>{sourceLabel}</span>{/if}
+          </button>
+          {#if peers}<p class="peers">{peers}</p>{/if}
           <div class="spacer"></div>
-          {#if following && !upNext}
+          {#if following && !upNext && !nextInCredits}
             <button class="pill" onclick={skipToNext} aria-label={t("player.nextEpisode")} title={seasonless ? t("detail.watchEpisodeOnly", { n: following.episode ?? "" }) : t("detail.watchEpisode", { s: following.season ?? 0, e: following.episode ?? 0 })}>
               <Icon name="next" size={18} /><span>{t("player.nextEpisode")}</span>
             </button>
@@ -2135,7 +2169,6 @@
               </div>
             {/if}
           </div>
-          <button class="ctl" onclick={otherSource} aria-label={t("player.otherSource")} data-tip={t("player.otherSource")}><Icon name="sources" /></button>
           {#if (isAndroid || inWeb) && pipAvailable}
             <button class="ctl" onclick={enterPip} aria-label={t("player.pip")} data-tip={t("player.pip")}><Icon name="pip" /></button>
           {/if}
@@ -2168,7 +2201,7 @@
             {#if nextInCredits.title}<span class="ep-title">{nextInCredits.title}</span>{/if}
           </b>
           <div class="up-actions">
-            <button class="btn primary small" onclick={skipToNext} aria-keyshortcuts="Shift+N"><Icon name="play" size={16} fill />{t("player.playNow")}</button>
+            <button class="btn primary small" onclick={skipToNext} aria-keyshortcuts="Shift+N">{@render nextWord()}</button>
             <button class="btn small" onclick={() => (creditsChosen = true)}>{t("player.watchCredits")}</button>
           </div>
         </div>
@@ -2391,6 +2424,10 @@
       transform var(--t-fast) var(--ease-out);
     pointer-events: none;
   }
+  /* Over the time line: the tip of the button just pressed was over the time it shows. */
+  .bar [data-tip]::after {
+    bottom: calc(100% + 38px);
+  }
   [data-tip].tip-end::after {
     left: auto;
     right: 0;
@@ -2465,6 +2502,17 @@
     justify-content: center;
     gap: 10px;
     margin-top: 6px;
+  }
+  .stats a {
+    color: var(--snow);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  @media (max-width: 480px) {
+    .err-actions {
+      flex-direction: column;
+      align-self: stretch;
+    }
   }
   .link {
     padding: 6px 10px;
@@ -2759,20 +2807,35 @@
   input[type="range"]:focus-visible {
     outline-offset: 6px;
   }
-  .source {
+  /* What plays, and the way to another: away from full screen, for it leaves the film. */
+  .ctl.source {
     display: flex;
-    gap: 12px;
-    min-width: 0;
-    margin: 0 0 0 10px;
-    font-size: 12.5px;
-    color: var(--over-film);
-    white-space: nowrap;
-    overflow: hidden;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 8px;
+    width: auto;
+    min-width: 44px;
+    padding: 0 14px 0 11px;
+    border-radius: 999px;
+    font-size: 13px;
   }
-  .source span {
+  .ctl.source:not(:has(span)) {
+    padding: 0 11px;
+  }
+  .source :global(svg) {
+    flex: 0 0 auto;
+  }
+  .source span,
+  .peers {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .peers {
+    margin: 0 0 0 4px;
+    color: var(--over-film);
+    font-size: 12.5px;
   }
   .spacer {
     flex: 1;
@@ -2812,12 +2875,26 @@
   .menu.tracks {
     min-width: 424px;
     max-height: min(420px, calc(100vh - var(--topbar-h) - 160px));
-    scrollbar-gutter: stable;
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
   }
+  /* Each scrolls by itself, and the subtitles' timing stays under their list. */
   .col {
     min-width: 0;
     display: flex;
     flex-direction: column;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .col.subs {
+    overflow: hidden;
+  }
+  .list {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
   }
   .col + .col {
     padding-left: 6px;
@@ -2915,8 +2992,8 @@
   .player.mobile .ui {
     pointer-events: none;
   }
-  .player.mobile .ui.visible .top,
-  .player.mobile .ui.visible .bottom,
+  .player.mobile .ui.visible .top > *,
+  .player.mobile .ui.visible .bottom > :global(*),
   .player.mobile .ui.visible .up-next,
   .player.mobile .ui.visible .transport,
   .player.mobile .ui .notice {
@@ -2966,6 +3043,10 @@
   .player.mobile [data-tip]::after {
     display: none;
   }
+  /* Over the button in the middle otherwise. */
+  .player.mobile .hint {
+    top: 24%;
+  }
   .player.mobile .menu {
     max-height: calc(100vh - 110px - var(--safe-top));
   }
@@ -2994,9 +3075,7 @@
   }
   .sheet .col {
     padding: 0 3px 16px;
-    overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
   }
   /* Under the sheet's name. */
   .sheet .col:first-child {
@@ -3019,8 +3098,13 @@
     .bar .pill {
       padding-inline: 12px;
     }
-    .bar .pill span {
+    .bar .pill span,
+    .bar .source span {
       display: none;
+    }
+    .ctl.source {
+      flex: 0 0 auto;
+      padding: 0 11px;
     }
     /* The Windows app much enlarged in a small window: the two columns take its width, wherever
        the button is. */

@@ -156,13 +156,14 @@ test("a row whose add-on didn't answer can be asked again there", async ({ page 
 test("a card taken out of Continue watching by mistake can be put back", async ({ page }) => {
   await openHome(page);
   const going = row(page, "Continue watching");
-  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30 min left");
-  await going.getByRole("link", { name: /Show 1/ }).hover();
+  const card = going.getByRole("link", { name: /Show 1 S1/ });
+  await expect(card).toContainText("30 min left");
+  await card.hover();
   await page.getByRole("button", { name: "Remove Show 1 from Continue watching" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Show 1 removed from Continue watching" })).toBeVisible();
-  await expect(going.getByRole("link", { name: /Show 1/ })).toHaveCount(0);
+  await expect(card).toHaveCount(0);
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(going.getByRole("link", { name: /Show 1/ })).toContainText("30 min left");
+  await expect(card).toContainText("30 min left");
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
 
@@ -222,9 +223,13 @@ for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 720 }]) 
     await expect(page.locator(".hero .fill")).toHaveCount(0);
     // It is the switch in Settings.
     await page.getByRole("link", { name: "Settings", exact: true }).locator("visible=true").first().click();
+    // On a phone Settings is a list of its sections.
+    const phone = size.width < 700;
+    if (phone) await page.getByRole("link", { name: "Appearance", exact: true }).click();
     await expect(page.getByRole("checkbox", { name: /Rotate the home highlight/ })).not.toBeChecked();
     // Which title Watch is about is said with it.
     await page.goBack();
+    if (phone) await page.goBack();
     await expect(hero(page).getByRole("link", { name: "Watch: Film 1", exact: true })).toBeVisible();
   });
 }

@@ -874,7 +874,7 @@
           {#if seasonCount}<span>{tn("detail.seasonCount", seasonCount)}</span>{/if}
           {#if meta.runtime}<span>{runtimeText(meta.runtime)}</span>{/if}
           <!-- Its seasons already say it is a series. -->
-          {#if !seasonCount}<span class="kind">{typeLabelOne(type)}</span>{/if}
+          {#if !seasonCount}<span>{typeLabelOne(type)}</span>{/if}
           {#if genres.length}<span class="genres">{genres.join(", ")}</span>{/if}
         </div>
         {#if !layout.mobile}{@render synopsis()}{/if}
@@ -913,16 +913,17 @@
             </button>
           {/if}
           </div>
-          <!-- Desktop: round buttons in the same line, their names under them with the mouse or
-               the keyboard. Phone: icon-over-label tiles. -->
+          <!-- Desktop: one line, where the library's button says its name, as on Home and in For
+               you; the rarer ones are round, their names under them with the mouse or the
+               keyboard. Phone: icon-over-label tiles. -->
           <div class="more-acts">
             <button
-              class="btn glass tip"
+              class="btn glass"
               onclick={toggleLibrary}
               aria-pressed={library.saved ?? undefined}
               disabled={library.saved === null && !library.failed}
             >
-              <Icon name={library.saved ? "check" : "plus"} size={20} />
+              <Icon name={library.saved ? "check" : "plus"} size={18} />
               <span>{library.saved ? t("action.inLibrary") : t("action.library")}</span>
             </button>
             <ListPicker {meta} onerror={notify} />
@@ -1326,13 +1327,6 @@
     gap: 5px;
     color: var(--snow);
   }
-  .kind {
-    padding: 2px 9px;
-    border-radius: 6px;
-    border: 1px solid rgba(245, 245, 245, 0.3);
-    font-size: 12.5px;
-    font-weight: 650;
-  }
   /* Lighter than `--slate-2`: it reaches the brightest part of the artwork. */
   .genres {
     color: #c6cbd5;
@@ -1408,6 +1402,11 @@
   }
   .progress + .actions {
     margin-top: 16px;
+  }
+  /* One line of buttons: like the faces below, it may reach past the text above it. */
+  .actions.compact {
+    width: max-content;
+    max-width: calc(100vw - 2 * var(--gutter));
   }
   /* :global: the list picker's button is another component's and must match its neighbours. */
   .actions .btn,

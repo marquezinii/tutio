@@ -9,7 +9,7 @@ Regras:
 - O convite e o acompanhamento são feitos pelo Felipe, por mensagem direta. Nada de post público
   nesta rodada.
 - Nunca cite um add-on pelo nome, nem sugira onde conseguir um. A pessoa usa os que já tem.
-- As respostas chegam por e-mail em `contact@tutio.online` (ou pelo botão "Relatar por e-mail" no
+- As respostas chegam por e-mail em `contact@tutio.online` (ou pelo botão "Relatar um problema por e-mail" no
   app). Anote só o que a pessoa disser; nada de pedir print de add-on ou de conta.
 
 Data de início da rodada: _____ · Data das perguntas (início + 14 dias): _____
@@ -29,7 +29,7 @@ Data de início da rodada: _____ · Data das perguntas (início + 14 dias): ____
 > - **Android:** o celular pede para permitir instalar apps do navegador. Permita: o app não está
 >   na Play Store.
 >
-> Se algo der errado, no app vá em Ajustes › Sobre › **Relatar por e-mail**.
+> Se algo der errado, no app vá em Ajustes › Sobre › **Relatar um problema por e-mail**.
 
 ## 2. Tarefas (mandar junto com o convite)
 

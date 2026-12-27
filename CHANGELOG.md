@@ -99,6 +99,18 @@ release is published; each GitHub release also lists every commit.
 - Settings says that without an account what you do stays only in that browser.
 
 ### Watching
+- **Watch plays, wherever you see it.** On Home's highlight, in For you and on the top search result,
+  Watch on a film now starts it at once, as Tonight already did; a series opens on its episodes.
+  The title or its logo opens the page, and so do "Details" on Home and the card under a mouse in
+  Continue watching.
+- The player's list of subtitles opens at the one that is on, says which is which when several have
+  the same name, and keeps the timing in sight. Picking an audio leaves the list open, so the
+  subtitles can change too.
+- In the player, the name of the source in use is now the way to another one, away from the full
+  screen button; the volume bar shows its number and stops at 100% before going louder; on a phone,
+  a tap on a paused film hides the controls.
+- When a source fails, Tutio says it is trying another until the picture comes, and what is likeliest
+  to help comes first. In manual mode the next episode waits for you to choose its source.
 - **Playing starts sooner.** In automatic mode Tutio looks for sources as soon as you open a
   title's page, so pressing Watch finds them ready, with your slowest add-on heard too.
 - **A better first choice.** Automatic mode reads many more add-ons' labels (Brazilian ones
@@ -238,6 +250,10 @@ release is published; each GitHub release also lists every commit.
 - Windows: closing the laptop's lid pauses the film, and it stays paused when the computer wakes.
 
 ### Your data
+- A finished import from Stremio or Nuvio shows its result where the form was, instead of under it.
+  Whoever made their Stremio account with Facebook is told how to sign in.
+- The account page keeps "Saved" and errors in sight, has PINs and kids profiles at the top of each
+  profile, and "Forgot your password?" goes straight to setting a new one.
 - Settings says when something you changed on this device hasn't reached your account yet,
   including what you deleted.
 - The privacy policy (tutio.online/en/privacy) covers what is new here and who gets what: TMDB is
@@ -269,8 +285,8 @@ release is published; each GitHub release also lists every commit.
 - **Time watched.** Tutio keeps how long each profile watches each title, by day and time of
   day, on your devices and, with an account, in your account. Nobody else gets it. Settings can
   switch it off or erase it, and backups include it.
-- **Bring a list.** Library › Import list takes an IMDb CSV or a list a friend shared, and shows
-  what is in it before adding anything. Share list copies your library or one of your lists,
+- **Bring a list.** Library › Import titles takes an IMDb CSV or a list a friend shared, and shows
+  what is in it before adding anything. Share copies your library or one of your lists,
   with only names, types and IMDb codes.
 - Tutio can ask who's watching again after 5 to 60 minutes without use (Settings › This device).
   It never interrupts a video.
@@ -304,6 +320,8 @@ release is published; each GitHub release also lists every commit.
 - Windows: uninstalling Tutio also deletes a film left in its cache.
 
 ### Look and feel
+- Buttons say what they do: the Library button on a title's page has its name, lists and imports have
+  icons of their own, and a dozen texts are shorter and plainer in all five languages.
 - **What to watch tonight?** Say how long you have and what you feel like, and get three titles
   that fit, each with its reason, its length and the time it would end. "Surprise me" picks one
   for you. It is a row on Home, which Settings › Home screen can hide.
@@ -447,6 +465,11 @@ release is published; each GitHub release also lists every commit.
   under the same switch as before ("Titles and posters in your language").
 
 ### Settings
+- **Settings on a phone is a list.** Each section opens on its own and Back returns to where you were,
+  instead of one very long page. An update waiting for you is marked on its line.
+- Add-ons are with the profiles and the account, which is where they belong. The menu on a computer
+  marks the section you picked, and "Clear Continue watching" says that it reaches all your devices.
+- In the setup guide, "Next" no longer drops a name you were typing.
 - **Your language, by itself.** Until you choose one, Tutio is in your device's language (or
   in English where it doesn't speak it), with titles and posters to match, and follows the
   device if you change it. It used to keep the one it first opened in. The language you choose

@@ -31,6 +31,7 @@
   import { layout } from "#lib/layout.svelte.ts";
   import { onDevice } from "#lib/pageStorage.ts";
   import { typeLabel } from "#lib/playback.svelte.ts";
+  import { PlaysNow } from "#lib/playsNow.svelte.ts";
   import { PosterGrid } from "#lib/posterGrid.svelte.ts";
   import { texts } from "#lib/saved.ts";
   import { kindsOf, ofKind, savedMatches, toAnswer } from "#lib/searchView.ts";
@@ -152,6 +153,8 @@
     // A popular title picked after a search that found nothing says nothing of its words.
     if (found || saved.length) remember(query);
   }
+
+  const watching = new PlaysNow();
 
   // What's popular, shown while the box is empty and where nothing was found (cached: read again
   // after add-on changes).
@@ -345,7 +348,7 @@
           <h2>{tn("search.top", view.top.length)}</h2>
           <div class="tops" class:two={view.top.length > 1}>
             {#each view.top as meta (`${meta.type}|${meta.id}`)}
-              <TopResult {meta} alone={view.top.length === 1} />
+              <TopResult {meta} alone={view.top.length === 1} now={watching.films} />
             {/each}
           </div>
         </section>
