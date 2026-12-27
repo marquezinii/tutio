@@ -488,6 +488,17 @@ html.playing video.web-player {
     outline: 3px solid Highlight !important;
     outline-offset: 3px !important;
   }
+  /* A theme takes the gradients out, and with them how far along a bar is. */
+  .slider {
+    forced-color-adjust: none;
+    --groove: linear-gradient(to right, Highlight var(--fill, 0%), GrayText var(--fill, 0%));
+  }
+  .slider::-webkit-slider-thumb {
+    background: CanvasText;
+  }
+  .slider::-moz-range-thumb {
+    background: CanvasText;
+  }
   /* These are the colours, not a decoration. */
   .swatch-row button,
   .swatches button,

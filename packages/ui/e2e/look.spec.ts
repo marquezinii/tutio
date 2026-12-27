@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { pause, watch, webVersion } from "./web";
 
 // How the pages look, where it can be measured: nothing moves as it loads, nothing is cut, and
 // the first titles are near the top of a phone's screen.
@@ -138,4 +139,17 @@ test("a Windows contrast theme still shows the keyboard's place, what is chosen 
   const track = page.locator(".switch .track").first();
   await expect(track).toBeAttached();
   expect(await line(track)).toBe("solid");
+});
+
+test("a Windows contrast theme still shows how far the film is and how loud", async ({ page, context }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await webVersion(context, { "tt4000": {} });
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  const paint = (at: Locator) => at.evaluate((e) => getComputedStyle(e).backgroundColor);
+  const played = page.locator(".rail > .played");
+  await expect(played).toBeAttached();
+  expect(await paint(played)).not.toBe(await paint(page.locator(".rail")));
+  const volume = page.getByRole("slider", { name: "Volume" });
+  expect(await volume.evaluate((e) => getComputedStyle(e).backgroundImage)).toContain("gradient");
 });
