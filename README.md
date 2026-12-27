@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="Tutio home screen" width="900" />
+  <img src="docs/screenshots/home.webp" alt="Tutio home screen" width="900" />
 </p>
 
 > **Beta.** Tutio is ready for every day and still moving fast: something may go wrong now and
@@ -60,7 +60,7 @@ profile and press Watch. The family add-on lock, set on your account's page at t
 setup from being broken by accident.
 
 <p align="center">
-  <img src="docs/screenshots/profiles.png" alt="Who's watching? with family profiles" width="640" />
+  <img src="docs/screenshots/profiles.webp" alt="Who's watching? with family profiles" width="640" />
 </p>
 
 **Picks up exactly where you stopped.** Pause, close the app, pull the plug: your position is
@@ -68,12 +68,12 @@ saved every 10 seconds, on pause and on exit. With the optional free sync it fol
 devices, so you can start on the PC and finish somewhere else.
 
 **Light.** One native process: no bundled browser, no Node server, no Java. On Windows, about a
-35 MB installer and around 150 MB of RAM while browsing, with the home screen up in under a
-second. On phones, a 20 MB app; the target is 150 MB of memory on the home screen.
+40 MB installer and around 150 MB of RAM while browsing, with the home screen up in under a
+second. On phones, a 25 MB app; the target is 150 MB of memory on the home screen.
 
 <p align="center">
-  <img src="docs/screenshots/detail.png" alt="Title page" width="440" />
-  <img src="docs/screenshots/player.png" alt="Player" width="440" />
+  <img src="docs/screenshots/detail.webp" alt="Title page" width="440" />
+  <img src="docs/screenshots/player.webp" alt="Player" width="440" />
 </p>
 
 ## Features
@@ -120,6 +120,7 @@ broken add-on can't burn every try.
 |:-:|---|
 | ✅ | **Windows beta**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
 | ✅ | **Android phones beta**: the same app, Media3 video, updates itself without a store |
+| ✅ | **In the browser**: [app.tutio.online](https://app.tutio.online/), installable, opens without internet |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), same app and features |
 | 📺 | **TVs**: Android TV and Google TV (including Chromecast with Google TV), then Samsung (Tizen) and LG (webOS). Remote-first interface |
 | 👪 | **Family sharing across accounts**: let relatives with their own accounts inherit your add-ons |

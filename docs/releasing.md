@@ -9,55 +9,35 @@
 
 ## Pending
 
-- **Before the next release of the apps, deploy the site**: its privacy page now names IntroDB,
-  which they ask for the skip times of films and series (R-PLAY-9).
-- **The server, the site and the web app have everything up to 2026-12-24; the apps don't yet.**
-  Put live with the maintainer's OK, who wants no public release for now: `dev` stays off `main`
-  until they ask. Live now:
-  - Supabase: migration `20261223000000` (the list of devices; a deleted profile's preferences go
-    with it), the `tutio-signup` function of 2026-12-23 (version 6: an unexpected error answers
-    503 with its CORS headers; deploy it with `--no-verify-jwt`) and the settings and emails of
-    `supabase/config.jsonc` (`pnpm supabase config diff` finds none different).
-    `enable_confirmations` **stays on**: without it one code, the new address's, is enough to move
-    an account (R-SYNC-17).
-  - The web app with the account page: `59ec5933`, CI's artifact of `30cc4b8` (before: `84e74bcb`).
-  - The site: `7a348878` (before: `b0013b03`).
+- **Everything is out since 2026-12-27**: the release of that day (Tutio's first in beta) brought the
+  apps up to what the server, the site and the web app have. Live with it:
+  - Supabase: migration `20261223000000`, the `tutio-signup` function of 2026-12-23 (version 6;
+    deploy it with `--no-verify-jwt`) and the settings and emails of `supabase/config.jsonc`
+    (`pnpm supabase config diff --remote` finds none different). `enable_confirmations` **stays on**:
+    without it one code, the new address's, is enough to move an account (R-SYNC-17).
+  - The web app with the account page: `4ae85a15`, CI's artifact of `f1e6b6d8` (before: `59ec5933`).
+  - The site: `7ebd651a` (before: `7a348878`).
 
-  Checked live: the web app's files against CI's and the site's against the build, one CSP per
-  address, 404 with `no-store` for missing files, the redirects to the account page, both functions
-  refusing whoever isn't signed in, and in Chromium the home, the program kept and opened without
-  internet, and the account page's sign-in in both languages and at 360 px. Not checked: signing in
-  with a real account, so none of the new account page's screens over the live server (they pass
-  over the local stack), nor an update of the installed web app from one deploy to the next.
-
-  The apps get their part with the next release: their Settings and "My account" already point to
-  the new page. Apps from before it keep their own language and subtitles on the device, and still
-  erase what is on it when signing out of a deleted account, which is why the account page tells
-  people to export a backup first. Never tried on real hardware: an Android
-  phone (performance, sound, picture-in-picture on Android 8), an iPhone or Safari, installing the
-  web app on either and its film on the lock screen, a sound card with more than two channels, and
-  Trakt, SIMKL and Discord live. Known and left: on Android, seeking into the last subtitle line
-  doesn't show it, and 4.0 audio may use the wrong speakers (Media3 gives only the channel count).
-- **With the release that brings the time watched** (R-LIB-14): deploy the site (the privacy
-  policy and the help name it) and the web app with the account page (clearing the history there
-  clears it too). Nothing changes on the server. The account page can go before the apps, not long
-  after them: until then its "Clear the history" leaves the time watched.
-- **The site with the apps' release**: its help and home name buttons as the apps say them from
-  that release on ("Report a problem by email"), say what add-ons are before anyone downloads, and
-  show the app as it is in that release, in each language (`node site/shots.mjs` takes the pictures
-  again; look at them before committing).
-- **The site and the account page, together** (fixes of 2026-12-26; nothing changes on the server):
-  the browser now keeps the id of the account page's last session, for the next sign-in to end it,
-  and the privacy policy says so. The same deploys bring the forgotten password changed with an
-  emailed code, deletions sent blank, `app.tutio.online/robots.txt` with `Allow: /` (so crawlers
-  read its `noindex`) and English as the site's `x-default`. Then try once with a real account: a
-  password changed with a code, and a closed tab that leaves the list of devices.
+  Checked live: every file of both against what was deployed, one CSP per address, 404 with
+  `no-store` for missing files, the redirects to the account page, and in Chromium the site, the web
+  app (opened again without internet too) and the account page's sign-in at 360 px. Before the
+  release: the Windows app over the new libmpv, a film played after a broken source, and Android's
+  signed build installed over the public one, with its library and profile kept.
+- **Still to try, with a real account**: a password changed with an emailed code, a closed tab that
+  leaves the list of devices, and the account page's other screens over the live server (they pass
+  over the local stack). Also an update of the installed web app from one deploy to the next.
+- **Never tried on real hardware**: an Android phone (performance, sound, picture-in-picture on
+  Android 8), an iPhone or Safari, installing the web app on either and its film on the lock screen,
+  a sound card with more than two channels, and Trakt, SIMKL and Discord live. Known and left: on
+  Android, seeking into the last subtitle line doesn't show it, and 4.0 audio may use the wrong
+  speakers (Media3 gives only the channel count).
+- **When an app and the web part change together** (a privacy policy that names something new, the
+  account page clearing something new): the site first, then the web app, then the release, the same
+  day. The site's pictures show the app as it is: `node site/shots.mjs` takes them again (look at
+  them before committing).
 - **Pushing to Supabase from here**: the CLI works on the local stack unless told `--remote`
   (`pnpm supabase db push --remote --dry-run`, then without it), and `config push` needs
   `RESEND_API_KEY` in its shell.
-- **The site before Tonight goes out**: its privacy policy now says that TMDB gets the genre and the
-  maximum length chosen there. Deploy it before, or with, the first web app or release that has the
-  page.
 - **Going back from a web app deploy**: every visitor keeps the program now, so an earlier deploy
   only works if it has `/sw.js` too (`84e74bcb` is the first). To undo the service worker itself,
   deploy a `sw.js` that clears the caches and unregisters itself; a missing file would leave the
@@ -86,12 +66,6 @@
   contact@tutio.online. Baseline query, a day or more later: `SELECT blob1 AS platform, count()
   AS checks FROM tutio_feeds WHERE timestamp > NOW() - INTERVAL '1' DAY GROUP BY platform` in the
   Analytics Engine SQL API. Delete this item once the baseline is in the phase 4 results doc.
-- **Discord "Watching": done 2026-12-21.** The "Tutio" application (id 1584452622654509121,
-  public) has Tutio's icon and the Rich Presence art asset `tutio` (checked through
-  `discord.com/api/v10/oauth2/applications/<id>/assets`); the id is the repository secret
-  `TUTIO_DISCORD_APP_ID`, which release.yml's Windows build reads. No client secret is needed.
-  To try a build locally: `TUTIO_DISCORD_APP_ID=<id> pnpm dev`. Delete this item after the
-  first release that offers the switch.
 - **Trakt and SIMKL: what is left.** Done 2026-12-21: both apps exist (Trakt as Development),
   their client ids are the repository secrets `TUTIO_TRAKT_CLIENT_ID` and
   `TUTIO_SIMKL_CLIENT_ID`, and both were checked against the real APIs (each hands out a device
@@ -121,22 +95,12 @@
      URL `https://app.tutio.online/simkl/callback` (reserved for the web version). Its
      **Client ID** is the repository secret `TUTIO_SIMKL_CLIENT_ID`.
   3. To try locally: `TUTIO_TRAKT_CLIENT_ID=<id> TUTIO_SIMKL_CLIENT_ID=<id> pnpm dev`.
-- **GitHub repository description**: still says "for Windows"; the product spec's promise covers
-  Windows and Android (spec requirement P-1).
-
 - **Optional: an Environment for the signing secrets.** The keys only reach the `*-sign` jobs
   and CI's `updater-signer` now; a GitHub Environment limited to `main` holding
   `TAURI_SIGNING_*` and `ANDROID_KEY*` would also keep them from a workflow edited on another
   branch (and from CI's own two jobs on `dev`). GitHub settings: yours.
 - **Dependabot now opens Gradle PRs** (Media3, the FFmpeg decoder): each one needs
   `node scripts/third-party-notices.mjs` run on it before CI passes.
-
-The desktop updater signer (`scripts/sign-minisign.mjs`, used by `windows-sign`) was checked
-with the real key on 2026-12-19: CI's `updater-signer` job signs a throwaway file with it on
-every push that touches the signer or what it reads, and only passes when the signature verifies
-against the pinned key. The first real release through `windows-sign` is still the first run of
-that job; a dry run beforehand (`gh workflow run release.yml --ref main -f desktop=true -f
-android=true -f dry-run=true`) costs nothing.
 
 - **Decide on Android developer verification before its 2027 global rollout.** Since
   2026-09-30 Google enforces it only for installs from a few partner stores; sideloaded APKs
@@ -166,6 +130,10 @@ git switch dev
 # …work, commit, push as often as you like…
 git push
 ```
+
+What people will notice goes in `CHANGELOG.md`, under the release being prepared, in the same commit.
+It keeps that release and the one before it, in few words: older ones leave the file (they stay on
+GitHub's releases page and in git history).
 
 When `dev` is ready, open a pull request from `dev` into `main`
 (`gh pr create --base main --head dev --fill`) and merge it. That merge is the release.
@@ -294,7 +262,7 @@ one of `.github/actions`.
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key. Only the `android-sign` jobs (CI and Release) see them |
 | `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
 | `TUTIO_TRAKT_CLIENT_ID`, `TUTIO_SIMKL_CLIENT_ID` | The Trakt and SIMKL apps' public client ids, baked into both apps (Settings › Connected services). Without one, that service isn't offered. Neither app has a client secret |
-| `TUTIO_DISCORD_APP_ID` | The Discord application's public id, baked into the Windows app (Settings › Playback, "Show what I'm watching on Discord"). Without it the switch isn't offered |
+| `TUTIO_DISCORD_APP_ID` | The Discord application's public id, baked into the Windows app (Settings › Video and sound, "Show what I'm watching on Discord"). Without it the switch isn't offered |
 | `TUTIO_TMDB_TOKEN` | TMDB "API Read Access Token" (themoviedb.org › Settings › API) baked into the apps: official titles, synopses, posters and logos in the app's language. Without it the apps show the add-ons' data. Locally, set the same variable before `pnpm dev` / a build, or at run time, to try it |
 
 The keys themselves live outside the repository (the maintainer keeps them backed up). Losing
