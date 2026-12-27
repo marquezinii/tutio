@@ -507,8 +507,7 @@
   }
   :global(html.mobile) .facts {
     justify-content: center;
-    flex-wrap: nowrap;
-    gap: 12px;
+    gap: 4px 12px;
     margin-top: 12px;
     font-size: 13px;
     white-space: nowrap;
@@ -516,15 +515,18 @@
   :global(html.mobile) .desc {
     display: none;
   }
+  /* With the system's letters enlarged the two buttons take a line each. */
   :global(html.mobile) .actions {
+    flex-wrap: wrap;
     width: 100%;
     margin-top: 16px;
     gap: 10px;
   }
   :global(html.mobile) .actions .btn {
     flex: 1;
-    height: 42px;
-    padding: 0 12px;
+    height: auto;
+    min-height: 42px;
+    padding: 6px 12px;
     justify-content: center;
     font-size: 14.5px;
   }

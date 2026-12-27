@@ -105,7 +105,9 @@
     background: rgba(245, 245, 245, 0.14);
   }
   .label {
-    max-width: 100%;
+    /* About its fifth of the bar: with the system's letters at twice the size the last name would
+       be off the screen. */
+    max-width: 21.5vw;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
