@@ -39,6 +39,17 @@ async function library(page: Page) {
 /** What the account's page changed, arriving with a sync. */
 const accountSays = (page: Page, detail: object[]) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("mock:sync-changed", { detail })), detail);
 
+/** All the way down the home, once its rows are in: until then each has a height of its own, and one without titles goes. */
+async function toTheEnd(page: Page) {
+  await expect(async () => {
+    // A row asks for its titles only when it comes near the screen.
+    await page.evaluate(() => document.querySelector(".rows > .slot:not(.mounted)")?.scrollIntoView());
+    // Not the posters' own (`.art`): those load, or don't, in the room they have.
+    await expect(page.locator(".rows > .slot:not(.mounted), .skeleton:not(.art)")).toHaveCount(0, { timeout: 500 });
+  }).toPass();
+  return page.evaluate(() => (scrollTo(0, document.documentElement.scrollHeight), Math.round(scrollY)));
+}
+
 async function open(page: Page, name = /Felipe/, query = "seed") {
   await catalogs(page);
   await page.goto(`/?${query}`);
@@ -75,10 +86,11 @@ test.describe("on a phone", () => {
   });
 
   test("who's watching opened by mistake goes back to the page as it was left", async ({ page }) => {
+    // Short, so the home scrolls whichever rows this preview has.
+    await page.setViewportSize({ width: phone.viewport.width, height: 600 });
     await open(page);
     // All the way down, where a page that got any shorter meanwhile would show it.
-    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-    const at = await page.evaluate(() => Math.round(scrollY));
+    const at = await toTheEnd(page);
     expect(at).toBeGreaterThan(100);
     await avatar(page).evaluate((a: HTMLElement) => a.click());
     await expect(gate(page)).toBeVisible();
