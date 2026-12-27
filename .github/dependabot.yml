@@ -52,7 +52,7 @@ updates:
     schedule:
       interval: weekly
     groups:
-      # The FFmpeg decoder follows Media3's releases: they move together.
+      # The FFmpeg decoder runs inside Media3: they are tested together (app/build.gradle.kts).
       media3:
         patterns: ["androidx.media3:*", "org.jellyfin.media3:*"]
       gradle-minor:

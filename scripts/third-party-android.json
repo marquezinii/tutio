@@ -3,12 +3,12 @@
   "libraries": [
     {
       "library": "androidx.activity:activity",
-      "version": "1.10.1",
+      "version": "1.13.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.activity:activity-ktx",
-      "version": "1.10.1",
+      "version": "1.13.1",
       "licence": "Apache-2.0"
     },
     {
@@ -58,17 +58,27 @@
     },
     {
       "library": "androidx.collection:collection",
-      "version": "1.4.2",
+      "version": "1.5.0",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.collection:collection-jvm",
-      "version": "1.4.2",
+      "version": "1.5.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.compose.runtime:runtime-annotation",
+      "version": "1.9.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.compose.runtime:runtime-annotation-android",
+      "version": "1.9.0",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.concurrent:concurrent-futures",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "licence": "Apache-2.0"
     },
     {
@@ -88,12 +98,12 @@
     },
     {
       "library": "androidx.core:core",
-      "version": "1.16.0",
+      "version": "1.18.0",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.core:core-ktx",
-      "version": "1.16.0",
+      "version": "1.18.0",
       "licence": "Apache-2.0"
     },
     {
@@ -163,77 +173,82 @@
     },
     {
       "library": "androidx.lifecycle:lifecycle-common",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-common-jvm",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-livedata",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-livedata-core",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-livedata-core-ktx",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-process",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-runtime",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-runtime-android",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-runtime-ktx",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-runtime-ktx-android",
-      "version": "2.10.0",
+      "version": "2.11.1",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.lifecycle:lifecycle-service",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-viewmodel",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-viewmodel-android",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-viewmodel-ktx",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-viewmodel-savedstate",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.lifecycle:lifecycle-viewmodel-savedstate-android",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "licence": "Apache-2.0"
     },
     {
@@ -248,57 +263,67 @@
     },
     {
       "library": "androidx.media3:media3-common",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-container",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-database",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-datasource",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-decoder",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-exoplayer",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-exoplayer-dash",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-exoplayer-hls",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-extractor",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-session",
-      "version": "1.9.4",
+      "version": "1.11.2",
       "licence": "Apache-2.0"
     },
     {
       "library": "androidx.media3:media3-ui",
-      "version": "1.9.4",
+      "version": "1.11.2",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.navigationevent:navigationevent",
+      "version": "1.0.0",
+      "licence": "Apache-2.0"
+    },
+    {
+      "library": "androidx.navigationevent:navigationevent-android",
+      "version": "1.0.0",
       "licence": "Apache-2.0"
     },
     {
@@ -373,7 +398,7 @@
     },
     {
       "library": "androidx.webkit:webkit",
-      "version": "1.14.0",
+      "version": "1.18.0",
       "licence": "Apache-2.0"
     },
     {

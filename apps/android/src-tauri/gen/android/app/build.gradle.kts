@@ -93,19 +93,21 @@ rust {
 }
 
 dependencies {
-    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.webkit:webkit:1.18.0")
     implementation("androidx.appcompat:appcompat:1.8.0")
-    implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("androidx.activity:activity-ktx:1.13.1")
     implementation("com.google.android.material:material:1.14.0")
-    implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-process:2.11.1")
     // Video (PlayerPlugin): Media3 with HLS, the caption view, and ffmpeg audio for the
     // AC3/EAC3/DTS/TrueHD tracks common in films that phones can't decode themselves.
-    implementation("androidx.media3:media3-exoplayer:1.9.4")
-    implementation("androidx.media3:media3-exoplayer-hls:1.9.4")
-    implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
-    implementation("androidx.media3:media3-ui:1.9.4")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-dash:1.11.2")
+    implementation("androidx.media3:media3-ui:1.11.2")
     // Headset buttons and media keys (SystemControls.kt).
-    implementation("androidx.media3:media3-session:1.9.4")
+    implementation("androidx.media3:media3-session:1.11.2")
+    // Its newest release, built for Media3 1.9. Jellyfin's own apps ship it with 1.11 too: all it
+    // calls is still there. Check that again (a film with AC3 sound) when Media3 moves.
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     // Kotlin half of rustls-platform-verifier (Android trust store for Rust's HTTPS). Must
     // match the rustls-platform-verifier-android version in Cargo.lock.
