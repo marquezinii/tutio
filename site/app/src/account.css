@@ -330,7 +330,21 @@ label {
 
 /* What just happened, over the screen. */
 [data-flash]:not(:empty) {
+  position: sticky;
+  top: 12px;
+  z-index: 2;
   margin: -8px 0 16px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--ink-3);
+}
+.card > .status:last-child:not(:empty) {
+  position: sticky;
+  bottom: 0;
+  margin: 8px -24px -24px;
+  padding: 10px 24px 14px;
+  border-radius: 0 0 18px 18px;
+  background: var(--ink-2);
 }
 
 /* A list of lines: links, devices, titles. */
@@ -749,13 +763,15 @@ dialog.reauth::backdrop {
   }
   .side ul {
     display: flex;
-    gap: 4px;
+    gap: 0;
     padding: 4px 20px;
     overflow-x: auto;
     scrollbar-width: none;
   }
   .side li a {
     white-space: nowrap;
+    padding: 0 11px;
+    font-size: 15px;
   }
   .side .who {
     display: flex;
@@ -776,6 +792,19 @@ dialog.reauth::backdrop {
   }
   .wrap.narrow {
     padding-top: 0;
+  }
+  .card > .status:last-child:not(:empty) {
+    margin: 8px -20px -20px;
+    padding: 10px 20px 14px;
+  }
+  .setting:has(.actions) {
+    display: block;
+  }
+  .setting:has(.actions) > .actions {
+    margin-top: 12px;
+  }
+  .who-row .name {
+    flex-basis: 0;
   }
   .card {
     padding: 20px;

@@ -473,6 +473,43 @@ test("whoever forgot the password sets another with a code from the email", asyn
   expect(server.asked.filter((a) => a.startsWith("PUT") || a.includes("password"))).toEqual(["POST token?grant_type=password", "PUT user"]);
 });
 
+test("whoever can't sign in for a forgotten password gets a code, and sets another at once", async ({ page }) => {
+  const server = household();
+  await servePage(page);
+  await serveSync(page, server);
+  await page.goto("https://app.example/account?lang=en");
+  await page.getByLabel("Email").fill("ana@example.com");
+  await page.getByRole("button", { name: "Forgot your password?" }).click();
+  await expect(page.getByText("It signs you in, and you set a new password right away.")).toBeVisible();
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("ana@example.com");
+  await page.getByRole("button", { name: "Send code" }).click();
+  await page.getByLabel("Code from the email").fill("12345678");
+  await page.getByRole("button", { name: "Sign in with the code" }).click();
+  // Straight to the new password: the code just proved who they are.
+  await expect(page.getByLabel("New password")).toBeVisible();
+  await expect(page).toHaveURL(/#security$/);
+});
+
+test("the overview's shortcuts open what they name", async ({ page }) => {
+  await servePage(page);
+  await serveSync(page, household());
+  await signIn(page);
+  await page.getByRole("link", { name: "Change your password" }).click();
+  await expect(page.getByLabel("New password")).toBeVisible();
+  await expect(page).toHaveURL(/#security$/);
+});
+
+test("a choice saved far down a profile's page says so in sight", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await servePage(page);
+  await serveSync(page, household());
+  await signIn(page, "#profile/p1");
+  const bold = page.getByLabel("Bold", { exact: true });
+  await bold.scrollIntoViewIfNeeded();
+  await bold.click();
+  await expect(page.getByText(/^Saved/).locator("visible=true").first()).toBeInViewport();
+});
+
 test("a profile is made, renamed and deleted here", async ({ page }) => {
   const server = household();
   await servePage(page);

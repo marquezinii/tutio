@@ -152,7 +152,7 @@ function passwordField(id, label, box) {
 
 let screenGen = 0;
 
-function signInScreen(message = "", mode = "password", email = "") {
+function signInScreen(message = "", mode = "password", email = "", forgot = false) {
   screenGen++;
   house = null;
   flash("");
@@ -161,7 +161,7 @@ function signInScreen(message = "", mode = "password", email = "") {
   if (message) say(line, message, true);
   const emailInput = input({ type: "email", autocomplete: "username", required: true, value: email });
   heading(S.signInTitle, true);
-  const card = h("section", { className: "card" }, h("p", { className: "lead" }, withLink(S.signInLead, { href: "/", text: S.appLink })));
+  const card = h("section", { className: "card" }, h("p", { className: "lead" }, forgot ? S.forgotLead : withLink(S.signInLead, { href: "/", text: S.appLink })));
 
   if (mode === "password") {
     const pass = input({ type: "password", autocomplete: "current-password", required: true });
@@ -183,7 +183,7 @@ function signInScreen(message = "", mode = "password", email = "") {
     card.append(
       form,
       h("p", { className: "links" }, h("button", { type: "button", className: "link", text: S.codeInstead, onclick: () => signInScreen("", "code", emailInput.value) })),
-      h("p", { className: "muted small", text: S.forgot }),
+      h("p", { className: "links" }, h("button", { type: "button", className: "link", text: S.forgot, onclick: () => signInScreen("", "code", emailInput.value, true) })),
     );
   } else {
     const send = h("button", { className: "btn primary", type: "submit", text: S.sendCode });
@@ -196,6 +196,7 @@ function signInScreen(message = "", mode = "password", email = "") {
         onsubmit: async (e) => {
           e.preventDefault();
           const ok = await busy(use, line, () => account.signInWithCode(emailInput.value, codeInput.value));
+          if (ok && forgot) history.replaceState(null, "", "#security/password");
           if (ok) dashboard();
         },
       },
@@ -383,8 +384,17 @@ addEventListener("hashchange", () => {
   show();
   // The new screen starts at its top, for a screen reader and the keyboard too.
   scrollTo(0, 0);
-  document.querySelector("[data-heading]").focus({ preventScroll: true });
+  if (!openAsked()) document.querySelector("[data-heading]").focus({ preventScroll: true });
 });
+
+/** `#security/password` opens that form; the address goes back to the page's own. */
+function openAsked() {
+  const [page, form] = location.hash.slice(1).split("/");
+  if (page !== "security" || !form) return false;
+  history.replaceState(null, "", "#security");
+  document.getElementById(`change-${form}`)?.click();
+  return true;
+}
 
 function sideNav(current = null) {
   const side = document.querySelector("[data-side]");
@@ -439,6 +449,7 @@ async function dashboard(message = "", bad = false) {
   if (drawn && location.hash !== from) return;
   const focused = document.activeElement?.id;
   show();
+  if (openAsked()) return;
   // The button that was pressed was drawn again: the keyboard stays on it.
   if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
 }
@@ -516,8 +527,8 @@ function overviewPage() {
       h(
         "ul",
         { className: "rows" },
-        linkRow("#security", S.quickEmail),
-        linkRow("#security", S.quickPassword),
+        linkRow("#security/email", S.quickEmail),
+        linkRow("#security/password", S.quickPassword),
         linkRow("#devices", S.quickDevices),
         linkRow("#profiles", S.quickLock),
       ),
@@ -530,9 +541,12 @@ function overviewPage() {
 function usageSection() {
   const list = h("ul", { className: "usage" });
   const section = card(S.usageTitle, S.usageLead, list);
+  section.hidden = true;
   const fmt = new Intl.NumberFormat(lang);
   account.usage().then(
     (rows) => {
+      if (!rows.some(({ used, cap }) => used / cap >= 0.8)) return section.remove();
+      section.hidden = false;
       for (const { table, used, cap } of rows) {
         const bar = h("span", { className: "bar" }, h("span", { className: "fill" }));
         bar.firstChild.style.width = `${Math.min(100, (used / cap) * 100)}%`;
@@ -884,7 +898,7 @@ function familySection() {
 const backTo = (href, text) => h("p", { className: "back" }, h("a", { href, text: `‹ ${text}` }));
 
 function profilePage(p) {
-  return [backTo("#profiles", S.navProfiles), whoCard(p), prefsSection(p), subtitlesSection(p), historySection(p), locksSection(p), !p.main && deleteProfileSection(p)];
+  return [backTo("#profiles", S.navProfiles), whoCard(p), locksSection(p), prefsSection(p), subtitlesSection(p), historySection(p), !p.main && deleteProfileSection(p)];
 }
 
 function whoCard(p) {
@@ -923,6 +937,7 @@ function whoCard(p) {
  */
 async function savePref(p, line, control, change, back) {
   const turn = (control.turn = (control.turn ?? 0) + 1);
+  flash("");
   say(line, "");
   const saved = await busy(control, line, () => account.setPrefs(p, change), true);
   if (saved) p.prefs = saved;
@@ -1098,7 +1113,7 @@ function locksSection(p) {
     null,
     h("div", { className: "setting" }, h("div", { className: "what" }, ...what(S.pinTitle, S.pinLead)), h("div", { className: "actions" }, change, remove)),
     pinForm,
-    h("div", { className: "setting" }, h("div", { className: "what" }, ...what(S.kidsNew, p.main ? S.mainNoKids : S.kidsHint), wayOut), !p.main && kids),
+    h("div", { className: "setting" }, h("div", { className: "what" }, ...what(S.kidsNew, p.main ? S.mainNoKids : S.kidsHint), wayOut), !p.main && h("div", { className: "actions" }, kids)),
     line,
   );
 }

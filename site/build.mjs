@@ -22,6 +22,7 @@ const INLINE_SCRIPT = `
   const ua = navigator.userAgent;
   const os = /Android/i.test(ua) ? "android" : /Windows NT/i.test(ua) ? "windows" : "other";
   document.documentElement.dataset.os = os;
+  if (document.documentElement.lang === "pt-BR" && !navigator.languages.some((l) => /^pt/i.test(l))) document.documentElement.dataset.foreign = "";
   if (os !== "windows") {
     for (const a of document.querySelectorAll("a[data-dl]")) {
       a.href = os === "android" ? "/download/android" : a.dataset.web;
@@ -100,13 +101,13 @@ const L = {
   "pt-BR": {
     base: "/",
     other: { href: "/en/", label: "English", lang: "en" },
-    title: "Tutio: filmes e séries dos seus add-ons, no Windows, no Android e no navegador",
+    title: "Tutio: filmes e séries dos seus addons, no Windows, no Android e no navegador",
     description:
-      "O Tutio junta filmes e séries dos seus add-ons num app leve e bonito para Windows e Android, ou direto no navegador. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
+      "O Tutio junta filmes e séries dos seus addons num app leve e bonito para Windows e Android, ou direto no navegador. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
     nav: { features: "Recursos", start: "Como começar", faq: "Perguntas", download: "Baixar", account: "Minha conta", web: "Abrir no navegador", open: "Abrir", menu: "Menu" },
     skip: "Pular para o conteúdo",
     h1: ["Configure uma vez.", "Depois é só apertar Assistir."],
-    lead: "O Tutio é um media center grátis e leve, compatível com os add-ons do Stremio. Ele escolhe a melhor fonte sozinho, troca quando uma falha e leva os seus add-ons para os aparelhos da família inteira. Sem um anúncio sequer.",
+    lead: "O Tutio é um app grátis e leve para ver filmes e séries dos seus addons, os mesmos do Stremio. Ele escolhe a melhor fonte sozinho, troca quando uma falha e leva os seus addons para os aparelhos da família inteira. Sem um anúncio sequer.",
     download: "Baixar para Windows",
     android: "Baixar para Android",
     web: "Abrir no navegador",
@@ -117,23 +118,23 @@ const L = {
       label: "Fontes encontradas",
       pref: "Você pediu 1080p com áudio em português",
       phases: [
-        "Pergunta a todos os seus add-ons ao mesmo tempo.",
+        "Pergunta a todos os seus addons ao mesmo tempo.",
         "Dá uma nota a cada fonte: se é o episódio certo, a qualidade, o idioma e como ela já se saiu neste aparelho.",
         "Começa pela melhor. Se ela falhar, passa para a próxima sem perguntar e anota a falha.",
       ],
       sources: [
-        // [quality, what it is, add-on, size, arrival order]; listed in the order the score puts them.
-        ["1080p", "Dublado", "Add-on B", "2,1 GB", 2],
-        ["1080p", "Dublado", "Add-on A", "2,4 GB", 4],
-        ["4K", "Legendado", "Add-on C", "14 GB", 0],
-        ["720p", "Dublado", "Add-on A", "900 MB", 1],
-        ["1080p", "Gravação de cinema", "Add-on C", "1,6 GB", 3],
+        // [quality, what it is, addon, size, arrival order]; listed in the order the score puts them.
+        ["1080p", "Dublado", "Addon B", "2,1 GB", 2],
+        ["1080p", "Dublado", "Addon A", "2,4 GB", 4],
+        ["4K", "Legendado", "Addon C", "14 GB", 0],
+        ["720p", "Dublado", "Addon A", "900 MB", 1],
+        ["1080p", "Gravação de cinema", "Addon C", "1,6 GB", 3],
       ],
       trying: "Tentando…",
       failed: "Não respondeu",
       playing: "Tocando",
       replay: "Ver de novo",
-      note: "Ilustração do modo automático. As fontes vêm sempre dos add-ons que você instalou.",
+      note: "Ilustração do modo automático. As fontes vêm sempre dos addons que você instalou.",
     },
     start: {
       title: "Comece em três passos",
@@ -143,16 +144,16 @@ const L = {
           p: "Não precisa de conta. O idioma segue o do aparelho e o primeiro perfil já vem pronto.",
         },
         {
-          h: "Traga seus add-ons",
-          p: "O Tutio não tem filmes nem séries próprios: eles vêm dos add-ons. Ele já abre com capas e legendas (Cinemeta e OpenSubtitles). Para assistir, importe seus add-ons do Stremio ou do Nuvio, ou cole o endereço de um add-on.",
+          h: "Traga seus addons",
+          p: 'Addons são serviços de outras pessoas que dizem ao Tutio o que existe e de onde tocar. O Tutio não tem filmes nem séries próprios: já vem com capas e legendas, mas só toca depois que você adiciona os seus. Importe os que usa no Stremio ou no Nuvio, ou cole o endereço de um addon. Não tem nenhum? Em Addons, no app, há uma lista de gratuitos, com filmes em domínio público. <a href="/ajuda#instalar-addon">Ver passo a passo</a>.',
         },
         {
           h: "Aperte Assistir",
-          p: "O modo automático cuida da fonte. Quer a família junto? Crie uma conta grátis e entre nela em cada aparelho: perfis, add-ons e progresso chegam sozinhos.",
+          p: "O modo automático cuida da fonte. Quer a família junto? Crie uma conta grátis e entre nela em cada aparelho: perfis, addons e progresso chegam sozinhos.",
         },
       ],
       windows: { name: "Windows", req: "Windows 10 e 11, 64 bits", tip: 'Se o Windows avisar que o app é desconhecido, clique em "Mais informações" e em "Executar assim mesmo".' },
-      androidCard: { name: "Android", req: "Android 7 ou mais novo", tip: "O app não está na Play Store: quando o celular pedir, permita a instalação." },
+      androidCard: { name: "Android", req: "Android 7 ou mais novo", tip: 'O app não está na Play Store. Abra o arquivo baixado; se o celular bloquear, toque em "Configurações", ative "Permitir desta fonte" e volte.' },
       webCard: { name: "Navegador", req: "Nada para instalar, melhor no Chrome e no Edge", tip: "Para o Mac, o Linux ou um computador que não é seu. Toca links diretos nos formatos que o navegador entende; torrents e formatos como HEVC e DTS só tocam no app." },
       next: "Linux é o próximo. TV está nos planos.",
     },
@@ -160,11 +161,11 @@ const L = {
     features: [
       {
         h: "Aperte play. O resto é com ele.",
-        p: "O Tutio compara as fontes de todos os seus add-ons e começa pela melhor: a qualidade que você escolheu, com áudio e legenda no seu idioma. Se uma fonte falhar, ele passa para a próxima sem você perceber.",
+        p: "O Tutio compara as fontes de todos os seus addons e começa pela melhor: a qualidade que você escolheu, com áudio e legenda no seu idioma. Se uma fonte falhar, ele passa para a próxima sem você perceber.",
       },
       {
         h: "Cada um com o seu perfil.",
-        p: "Uma pessoa instala os add-ons uma vez, e todos os perfis e aparelhos da família recebem, com a opção de travar para ninguém bagunçar. Até oito perfis por casa, cada um com a sua biblioteca, o seu progresso e o que já assistiu.",
+        p: "Uma pessoa instala os addons uma vez, e todos os perfis e aparelhos da família recebem, com a opção de travar para ninguém bagunçar. Até oito perfis por casa, cada um com a sua biblioteca, o seu progresso e o que já assistiu.",
         img: "profiles",
         alt: "Tela Quem está assistindo, com quatro perfis",
       },
@@ -187,7 +188,7 @@ const L = {
       ["4K e HDR sem esforço", "O vídeo é decodificado pela placa de vídeo, então até 4K roda liso em computador simples."],
       ["Legendas no seu idioma", "Escolhidas sozinhas quando o áudio é em outra língua, com tamanho, cor e fundo do seu jeito."],
       ["Próximo episódio sozinho", "Acabou o episódio, o próximo começa. Dá para pular a contagem ou desligar."],
-      ["Traga tudo do Nuvio e do Stremio", "Add-ons, biblioteca e progresso vêm em poucos toques: do Nuvio sem senha, do Stremio com o login dele, que não fica guardado."],
+      ["Traga tudo do Nuvio e do Stremio", "Addons, biblioteca e progresso vêm em poucos toques: do Nuvio sem senha, do Stremio com o login dele, que não fica guardado."],
       ["Atualiza sozinho", "Versões novas chegam em segundo plano, e cada uma tem a assinatura conferida antes de instalar."],
       ["Em cinco idiomas", "Português, inglês, espanhol, francês e alemão, inclusive nos e-mails da conta."],
     ],
@@ -209,7 +210,7 @@ const L = {
       ["O Tutio é de graça?", "Sim. É grátis, de código aberto (licença GPL-3.0) e sem anúncios nem assinatura."],
       [
         "O Tutio vem com filmes e séries?",
-        "Não. O Tutio é um player: o conteúdo vem dos add-ons que você instala. Ele já vem com catálogos e legendas gratuitos (Cinemeta e OpenSubtitles). Você escolhe os outros add-ons e é responsável pelo que assiste.",
+        "Não. O Tutio é um player: o conteúdo vem dos addons que você instala. Ele já vem com catálogos e legendas gratuitos (Cinemeta e OpenSubtitles). Você escolhe os outros addons e é responsável pelo que assiste.",
       ],
       [
         "Dá para usar sem instalar nada?",
@@ -217,16 +218,16 @@ const L = {
       ],
       ["Preciso criar conta?", "Não. A conta só serve para sincronizar entre aparelhos. Sem ela, o Tutio funciona completo."],
       [
-        "Funciona com os add-ons do Stremio que eu já uso?",
-        "Sim, o Tutio usa o mesmo formato de add-on. Importe todos de uma vez da sua conta do Stremio ou do Nuvio, ou instale um por um colando o endereço do add-on em Addons.",
+        "Funciona com os addons do Stremio que eu já uso?",
+        "Sim, o Tutio usa o mesmo formato de addon. Importe todos de uma vez da sua conta do Stremio ou do Nuvio, ou instale um por um colando o endereço do addon em Addons.",
       ],
       [
         "Posso escolher a fonte eu mesmo?",
-        'Pode. Na página do título, toque em "Escolher a fonte eu mesmo". Para ver sempre a lista de fontes, agrupada por add-on, mude Fontes para Manual em Ajustes.',
+        'Pode. Na página do título, toque em "Escolher a fonte eu mesmo". Para ver sempre a lista de fontes, agrupada por addon, mude Fontes para Manual em Ajustes.',
       ],
       [
         "Como coloco a família inteira?",
-        'Crie uma conta grátis e os perfis da casa, até oito. Em cada aparelho, instale o Tutio e entre na mesma conta: perfis, add-ons e progresso chegam sozinhos. Para só o perfil principal mexer nos add-ons, ligue a trava dos add-ons em <a href="/conta">Minha conta</a>.',
+        'Crie uma conta grátis e os perfis da casa, até oito. Em cada aparelho, instale o Tutio e entre na mesma conta: perfis, addons e progresso chegam sozinhos. Para só o perfil principal mexer nos addons, ligue a trava dos addons em <a href="/conta">Minha conta</a>.',
       ],
       [
         "Como ponho um PIN ou um perfil infantil?",
@@ -238,7 +239,7 @@ const L = {
       ],
       ["Tem para Mac, Linux, TV ou celular?", `Tem para Windows e para celulares Android. No Mac e no Linux, use o <a href="${WEB_APP}">Tutio no navegador</a>. O app para Linux é o próximo; TV está nos planos.`],
       ["Esqueci a senha. E agora?", 'Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.'],
-      ["Como peço ajuda ou aviso de um erro?", `No app, em Ajustes › Sobre, toque em "Relatar por e-mail". Ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>, ou abra uma issue no <a href="${GITHUB}/issues">GitHub</a>.`],
+      ["Como peço ajuda ou aviso de um erro?", `No app, em Ajustes › Sobre, toque em "Relatar um problema por e-mail". Ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>, ou abra uma issue no <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
     closing: "Pronto para a próxima sessão?",
     footer: { help: "Ajuda", privacy: "Privacidade", terms: "Termos", contact: "Contato", source: "Código-fonte", tagline: "Feito no Brasil, com código aberto." },
@@ -258,7 +259,7 @@ const L = {
     nav: { features: "Features", start: "Get started", faq: "FAQ", download: "Download", account: "My account", web: "Open in the browser", open: "Open", menu: "Menu" },
     skip: "Skip to content",
     h1: ["Set it up once.", "Then just press Watch."],
-    lead: "Tutio is a free, light media center that works with Stremio add-ons. It picks the best source on its own, switches when one fails and brings your add-ons to every device in the family. Not a single ad.",
+    lead: "Tutio is a free, light app for watching films and series from your add-ons, the same ones Stremio uses. It picks the best source on its own, switches when one fails and brings your add-ons to every device in the family. Not a single ad.",
     download: "Download for Windows",
     android: "Download for Android",
     web: "Open in the browser",
@@ -295,7 +296,7 @@ const L = {
         },
         {
           h: "Bring your add-ons",
-          p: "Tutio has no films or series of its own: they come from add-ons. It opens with artwork and subtitles already (Cinemeta and OpenSubtitles). To watch, import your add-ons from Stremio or Nuvio, or paste an add-on's address.",
+          p: 'Add-ons are services made by other people that tell Tutio what exists and where to play it from. Tutio has no films or series of its own: it comes with artwork and subtitles, but plays only once you add yours. Import the ones you use in Stremio or Nuvio, or paste an add-on\'s address. Don\'t have any? Add-ons, in the app, lists free ones, with public-domain films. <a href="/en/help#install-addon">See step by step</a>.',
         },
         {
           h: "Press Watch",
@@ -303,7 +304,7 @@ const L = {
         },
       ],
       windows: { name: "Windows", req: "Windows 10 and 11, 64-bit", tip: 'If Windows warns about an unrecognised app, click "More info", then "Run anyway".' },
-      androidCard: { name: "Android", req: "Android 7 or newer", tip: "The app isn't on the Play Store: when your phone asks, allow the install." },
+      androidCard: { name: "Android", req: "Android 7 or newer", tip: 'The app isn\'t on the Play Store. Open the downloaded file; if your phone blocks it, tap "Settings", turn on "Allow from this source" and go back.' },
       webCard: { name: "Browser", req: "Nothing to install, best in Chrome and Edge", tip: "For a Mac, Linux or a computer that isn't yours. It plays direct links in the formats the browser understands; torrents and formats like HEVC and DTS play only in the app." },
       next: "Linux is next. TVs are planned.",
     },
@@ -389,7 +390,7 @@ const L = {
       ],
       ["Is there a Mac, Linux, TV or phone version?", `Tutio runs on Windows and Android phones. On a Mac or Linux, use <a href="${WEB_APP}">Tutio in the browser</a>. A Linux app is next and TVs are planned.`],
       ["I forgot my password.", 'On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.'],
-      ["How do I get help or report a bug?", `In the app, go to Settings › About and tap "Report by email". Or write to <a href="mailto:${CONTACT}">${CONTACT}</a>, or open an issue on <a href="${GITHUB}/issues">GitHub</a>.`],
+      ["How do I get help or report a bug?", `In the app, go to Settings › About and tap "Report a problem by email". Or write to <a href="mailto:${CONTACT}">${CONTACT}</a>, or open an issue on <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
     closing: "Ready for movie night?",
     footer: { help: "Help", privacy: "Privacy", terms: "Terms", contact: "Contact", source: "Source code", tagline: "Made in Brazil, in the open." },
@@ -410,8 +411,8 @@ const LEGAL = {
 <h2>Quem cuida dos seus dados</h2>
 <p>O Tutio é um projeto de código aberto mantido por um desenvolvedor independente no Brasil, que é o controlador dos dados para fins da Lei Geral de Proteção de Dados (LGPD). Contato e encarregado: <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>
 <h2>Sem conta</h2>
-<p>Sem conta, sua biblioteca, suas listas e seu histórico ficam no seu aparelho e não chegam até nós. O app conversa com os add-ons que você instalou, que recebem pedidos do seu aparelho, como qualquer site: o que você digita na busca, o código do título que você abre ou assiste e, para o calendário e o aviso de episódio novo, os códigos das séries que você acompanha. Ele também verifica se há atualizações em tutio.online e no GitHub e, para mostrar nomes, sinopses, capas, trailers, o elenco e a saga de um filme no seu idioma e pôr os títulos mais conhecidos primeiro na busca, pergunta ao TMDB (themoviedb.org), que recebe o código do título e o idioma, nunca o que você digita na busca, além do pedido do seu aparelho como qualquer site. Ao abrir a página de alguém do elenco ou da direção, o TMDB pode receber também o nome da pessoa. Os trailers tocam a partir do YouTube, que recebe o pedido como qualquer site. Em animes, para oferecer "Pular abertura", o Tutio pergunta ao AniSkip (aniskip.com) pelo código do anime no MyAnimeList e o número do episódio; quando o add-on usa códigos do Kitsu, pergunta antes ao Kitsu (kitsu.app) qual é o código do MyAnimeList. Em filmes e séries, para isso e para avisar de uma cena depois dos créditos, o app pergunta ao IntroDB (introdb.app) pelo código do título no IMDb e os números da temporada e do episódio. Os três recebem só esses códigos, além do pedido do seu aparelho como qualquer site (dá para desligar em Ajustes, em "Tempos para pular compartilhados pela comunidade").</p>
-<p>As sugestões do Descobrir são calculadas no seu aparelho, a partir do que você assiste, guarda e diz ali que gosta ou que não interessa. O resultado dessa conta e as suas respostas ficam no aparelho (as respostas entram também nos backups que você fizer) e não vão para a sincronização. Para achar títulos parecidos, o app pede aos seus add-ons listas (por gênero, por exemplo) e as páginas dos títulos de que você mais gostou, e pede listas ao TMDB, que recebe os códigos de alguns títulos de que você gostou e alguns dos gêneros, décadas, idiomas e pessoas que mais combinam com você e, em "Para hoje", o gênero e a duração máxima que você escolher, além do pedido do seu aparelho como qualquer site. Tudo o que o app pergunta ao TMDB se desliga em Ajustes, em "Títulos e capas no seu idioma".</p>
+<p>Sem conta, sua biblioteca, suas listas e seu histórico ficam no seu aparelho e não chegam até nós. O app conversa com os addons que você instalou, que recebem pedidos do seu aparelho, como qualquer site: o que você digita na busca, o código do título que você abre ou assiste e, para o calendário e o aviso de episódio novo, os códigos das séries que você acompanha. Ele também verifica se há atualizações em tutio.online e no GitHub e, para mostrar nomes, sinopses, capas, trailers, o elenco e a saga de um filme no seu idioma e pôr os títulos mais conhecidos primeiro na busca, pergunta ao TMDB (themoviedb.org), que recebe o código do título e o idioma, nunca o que você digita na busca, além do pedido do seu aparelho como qualquer site. Ao abrir a página de alguém do elenco ou da direção, o TMDB pode receber também o nome da pessoa. Os trailers tocam a partir do YouTube, que recebe o pedido como qualquer site. Em animes, para oferecer "Pular abertura", o Tutio pergunta ao AniSkip (aniskip.com) pelo código do anime no MyAnimeList e o número do episódio; quando o addon usa códigos do Kitsu, pergunta antes ao Kitsu (kitsu.app) qual é o código do MyAnimeList. Em filmes e séries, para isso e para avisar de uma cena depois dos créditos, o app pergunta ao IntroDB (introdb.app) pelo código do título no IMDb e os números da temporada e do episódio. Os três recebem só esses códigos, além do pedido do seu aparelho como qualquer site (dá para desligar em Ajustes, em "Tempos para pular compartilhados pela comunidade").</p>
+<p>As sugestões do Descobrir são calculadas no seu aparelho, a partir do que você assiste, guarda e diz ali que gosta ou que não interessa. O resultado dessa conta e as suas respostas ficam no aparelho (as respostas entram também nos backups que você fizer) e não vão para a sincronização. Para achar títulos parecidos, o app pede aos seus addons listas (por gênero, por exemplo) e as páginas dos títulos de que você mais gostou, e pede listas ao TMDB, que recebe os códigos de alguns títulos de que você gostou e alguns dos gêneros, décadas, idiomas e pessoas que mais combinam com você e, em "Para hoje", o gênero e a duração máxima que você escolher, além do pedido do seu aparelho como qualquer site. Tudo o que o app pergunta ao TMDB se desliga em Ajustes, em "Títulos e capas no seu idioma".</p>
 <p>O Tutio guarda, para cada perfil, o tempo assistido: quanto tempo cada título ficou tocando em cada dia, em que parte do dia e se foi visto até o fim, com o nome, o ano, os gêneros e as pessoas principais dele. Ficam o ano atual e o anterior. Esse registro é da pessoa: fica no aparelho, entra nos backups que você fizer e, com conta, vai para ela como o resto; nós não o consultamos nem usamos. Em Ajustes, em "Tempo assistido", dá para desligar (nada mais é guardado) e apagar tudo; tirar um título do histórico, no app ou em Minha conta, apaga também o tempo dele, e limpar o histórico em Minha conta apaga todo ele.</p>
 <p>Quando o app pergunta se há versão nova, o site conta quantas vezes isso acontece por dia, separando Windows e Android. Só esse número é guardado: nem o endereço IP, nem o aparelho, nem nada que diferencie uma pessoa da outra. Serve para sabermos quantas instalações estão em uso.</p>
 <p>No Windows, se você ligar "Mostrar no Discord o que estou assistindo" em Ajustes (vem desligado, vale só para aquele computador e nunca para um perfil infantil), o Tutio conta ao aplicativo do Discord aberto no mesmo computador o nome do título, o episódio, o tempo assistido e o endereço da capa quando ela vem do TMDB ou do Metahub (o Discord busca a imagem lá), e o Discord mostra isso no seu perfil para quem vê a sua atividade lá. A conversa é local, entre os dois programas; o que o Discord faz com isso segue a política dele. Pausar, sair do player ou desligar a opção apaga o aviso.</p>
@@ -420,7 +421,7 @@ const LEGAL = {
 <p>Se você criar uma conta, guardamos:</p>
 <ul>
 <li>seu e-mail e sua senha (a senha é guardada de forma criptografada e ninguém consegue lê-la);</li>
-<li>o que sincroniza: perfis (nome, cor, avatar, o PIN guardado só como hash e se é infantil), biblioteca, listas, progresso de cada vídeo, marcas de visto, tempo assistido, endereços dos add-ons, qual é o perfil principal, se a trava dos add-ons está ligada e o que cada perfil escolheu de idioma, áudio, legendas, próximo episódio e pular aberturas (qualidade, som, aparência e as outras preferências ficam só no aparelho);</li>
+<li>o que sincroniza: perfis (nome, cor, avatar, o PIN guardado só como hash e se é infantil), biblioteca, listas, progresso de cada vídeo, marcas de visto, tempo assistido, endereços dos addons, qual é o perfil principal, se a trava dos addons está ligada e o que cada perfil escolheu de idioma, áudio, legendas, próximo episódio e pular aberturas (qualidade, som, aparência e as outras preferências ficam só no aparelho);</li>
 <li>os aparelhos conectados: para cada um, o programa e o sistema (por exemplo, "Tutio, Windows"), quando entrou, quando foi visto pela última vez e o endereço IP de então. Serve para você reconhecer e tirar um aparelho em Minha conta (que não mostra o IP) e para a segurança do login; some quando o aparelho sai da conta;</li>
 <li>o idioma do app, para mandar os e-mails da conta no seu idioma;</li>
 <li>o endereço IP de quem cria uma conta, para impedir cadastros em massa: ele deixa de valer depois de dois dias e é apagado no primeiro cadastro que alguém fizer depois disso.</li>
@@ -429,9 +430,9 @@ const LEGAL = {
 <h2>No navegador</h2>
 <p>O Tutio no navegador (app.tutio.online) é o mesmo programa do app, rodando dentro da página. O que esta política diz sobre usar o Tutio com e sem conta vale ali também. O que muda é isto:</p>
 <ul>
-<li><b>O que fica guardado no navegador:</b> os perfis, a biblioteca, as listas, o progresso, o tempo assistido, o que você disse no Descobrir, os endereços dos add-ons, as preferências, as últimas buscas e, se você entrar, a sessão da conta. Tudo fica no armazenamento do próprio navegador, para o Tutio abrir do jeito que você deixou. Sem conta, nada disso chega até nós.</li>
-<li><b>Por quanto tempo:</b> até você sair da conta ou limpar os dados do site no navegador (o próprio navegador pode apagar antes, se faltar espaço). Você continua conectado até sair. Ao sair, o Tutio apaga dali os perfis, a biblioteca, as listas, o progresso, o tempo assistido, o que você disse no Descobrir, os endereços dos add-ons e a sessão. O idioma, as últimas buscas e pequenos ajustes de tela (como a ordem da biblioteca) continuam no navegador: para apagar isso também, limpe os dados do site. Num computador que não é seu, faça as duas coisas.</li>
-<li><b>Quem recebe pedidos do seu navegador:</b> os add-ons que você instalou, os servidores de onde vêm os vídeos, as capas e as legendas e, como no app, o TMDB, o YouTube, o AniSkip e o Kitsu. Cada um recebe o pedido como qualquer site, com o seu endereço IP. Os vídeos não passam por servidores do Tutio.</li>
+<li><b>O que fica guardado no navegador:</b> os perfis, a biblioteca, as listas, o progresso, o tempo assistido, o que você disse no Descobrir, os endereços dos addons, as preferências, as últimas buscas e, se você entrar, a sessão da conta. Tudo fica no armazenamento do próprio navegador, para o Tutio abrir do jeito que você deixou. Sem conta, nada disso chega até nós.</li>
+<li><b>Por quanto tempo:</b> até você sair da conta ou limpar os dados do site no navegador (o próprio navegador pode apagar antes, se faltar espaço). Você continua conectado até sair. Ao sair, o Tutio apaga dali os perfis, a biblioteca, as listas, o progresso, o tempo assistido, o que você disse no Descobrir, os endereços dos addons e a sessão. O idioma, as últimas buscas e pequenos ajustes de tela (como a ordem da biblioteca) continuam no navegador: para apagar isso também, limpe os dados do site. Num computador que não é seu, faça as duas coisas.</li>
+<li><b>Quem recebe pedidos do seu navegador:</b> os addons que você instalou, os servidores de onde vêm os vídeos, as capas e as legendas e, como no app, o TMDB, o YouTube, o AniSkip e o Kitsu. Cada um recebe o pedido como qualquer site, com o seu endereço IP. Os vídeos não passam por servidores do Tutio.</li>
 <li><b>O que não existe ali:</b> o aviso no Discord, as conexões com o Trakt e o SIMKL e a contagem de atualizações.</li>
 </ul>
 <p>A página <b>Minha conta</b> (app.tutio.online/account) fala direto do seu navegador com o servidor da conta. A sessão dela é separada: fica só na aba aberta e some ao fechá-la; no navegador fica só o identificador dessa sessão, que não dá acesso a nada, para ela sair da lista de aparelhos na próxima vez que você entrar. O PIN é transformado em hash no navegador antes de sair dele.</p>
@@ -463,9 +464,9 @@ const LEGAL = {
       body: `
 <p>Ao usar o Tutio, você concorda com estes termos. Eles são curtos de propósito.</p>
 <h2>O que o Tutio é</h2>
-<p>O Tutio é um player que reúne, numa só tela, catálogos e vídeos fornecidos por add-ons de terceiros. O Tutio não hospeda, não fornece e não indexa filmes, séries ou qualquer outro conteúdo.</p>
-<h2>Add-ons e conteúdo</h2>
-<p>Você escolhe os add-ons que instala e é o único responsável pelo uso que faz deles e pelo conteúdo que acessa. Respeite os direitos autorais e as leis do seu país. O Tutio não tem relação com add-ons de terceiros nem controle sobre eles.</p>
+<p>O Tutio é um player que reúne, numa só tela, catálogos e vídeos fornecidos por addons de terceiros. O Tutio não hospeda, não fornece e não indexa filmes, séries ou qualquer outro conteúdo.</p>
+<h2>Addons e conteúdo</h2>
+<p>Você escolhe os addons que instala e é o único responsável pelo uso que faz deles e pelo conteúdo que acessa. Respeite os direitos autorais e as leis do seu país. O Tutio não tem relação com addons de terceiros nem controle sobre eles.</p>
 <h2>Licença</h2>
 <p>O Tutio é software livre, distribuído sob a licença GNU GPL versão 3 ou posterior. O código está em <a href="${GITHUB}">${GITHUB_TEXT}</a>. A marca e o logotipo do Tutio não fazem parte da licença do código.</p>
 <h2>Conta</h2>
@@ -478,7 +479,7 @@ const LEGAL = {
 <h2>O serviço</h2>
 <p>O app e a sincronização são gratuitos e oferecidos como estão. Fazemos o possível para mantê-los no ar, mas não garantimos disponibilidade contínua. Se a sincronização for encerrada, avisaremos com antecedência, e seus dados continuam no seu computador.</p>
 <h2>Responsabilidade</h2>
-<p>Na medida permitida pela lei, o Tutio não se responsabiliza por danos causados pelo uso do app, por add-ons de terceiros ou pelo conteúdo acessado por meio deles. Nada aqui limita direitos que o Código de Defesa do Consumidor garante a você.</p>
+<p>Na medida permitida pela lei, o Tutio não se responsabiliza por danos causados pelo uso do app, por addons de terceiros ou pelo conteúdo acessado por meio deles. Nada aqui limita direitos que o Código de Defesa do Consumidor garante a você.</p>
 <h2>Lei aplicável</h2>
 <p>Estes termos seguem as leis do Brasil.</p>
 <h2>Contato</h2>

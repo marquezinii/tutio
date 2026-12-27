@@ -1138,6 +1138,9 @@ footer a {
   .top nav .section-link {
     display: none;
   }
+  [data-foreign] .top nav > .section-link[hreflang] {
+    display: inline;
+  }
   .menu {
     display: block;
   }
@@ -1174,6 +1177,10 @@ footer a {
   .cta .btn {
     width: 100%;
     justify-content: center;
+  }
+  [data-os="android"] .cta .dl-win,
+  [data-os="other"] .cta .btn:not(.dl-web) {
+    display: none;
   }
 }
 @media (max-width: 480px) {
