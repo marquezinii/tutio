@@ -19,21 +19,21 @@
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "@fontsource-variable/outfit": "^5.3.1",
+    "@fontsource-variable/outfit": "^6.0.0",
     "@tauri-apps/api": "^2",
     "hls.js": "1.7.5"
   },
   "devDependencies": {
-    "@playwright/test": "1.64.1",
+    "@playwright/test": "1.66.1",
     "@sveltejs/adapter-static": "^4.0.2",
-    "@sveltejs/kit": "^3.6.0",
+    "@sveltejs/kit": "^3.7.0",
     "@sveltejs/ts-content-mapper": "^0.2.2",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "happy-dom": "^21.0.4",
     "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "typescript": "~7.1.2",
-    "vite": "^8.4.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "private": true
