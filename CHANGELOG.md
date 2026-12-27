@@ -4,7 +4,7 @@ What changed for people using Tutio, newest first. Only the latest releases are 
 version, with its files, is on [GitHub](https://github.com/marquezinii/tutio/releases). Version
 numbers are stamped by CI when a release is published.
 
-## December 27, 2026
+## December 27, 2026 (v1.1044243.2026)
 
 **Tutio is now in beta.** It is ready for every day; bug reports are as welcome as ever.
 

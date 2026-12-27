@@ -9,8 +9,8 @@
 
 ## Pending
 
-- **Everything is out since 2026-12-27**: the release of that day (Tutio's first in beta) brought the
-  apps up to what the server, the site and the web app have. Live with it:
+- **Everything is out since 2026-12-27**: the release of that day (`v1.1044243.2026`, the first
+  in beta) brought the apps up to what the server, the site and the web app have. Live with it:
   - Supabase: migration `20261223000000`, the `tutio-signup` function of 2026-12-23 (version 6;
     deploy it with `--no-verify-jwt`) and the settings and emails of `supabase/config.jsonc`
     (`pnpm supabase config diff --remote` finds none different). `enable_confirmations` **stays on**:
