@@ -180,6 +180,8 @@ impl SourceCache {
                 !tried(s, exclude) && ask.plays(s)
             })
         };
+        // Read before what was seen, each time: a look that ends in between is then news.
+        let mut known = self.looks.ended();
         let mut history = History {
             checks: self.looks.seen(),
             ..history.clone()
@@ -219,9 +221,10 @@ impl SourceCache {
             }
             let looked = self.looks.news();
             // One may have ended while the list was being ordered.
-            let seen = self.looks.seen();
-            if seen != history.checks {
-                history.checks = seen;
+            let ended = self.looks.ended();
+            if ended != known {
+                known = ended;
+                history.checks = self.looks.seen();
                 continue;
             }
             if over.is_some() && self.looks.idle() {
@@ -240,6 +243,7 @@ impl SourceCache {
                     let _ = rt::timeout_at(*until, looked).await;
                 }
             }
+            known = self.looks.ended();
             history.checks = self.looks.seen();
         };
         if let Some(best) = next.first().filter(|_| ask.browser.is_none()) {

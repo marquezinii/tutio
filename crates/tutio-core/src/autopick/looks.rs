@@ -49,6 +49,8 @@ struct State {
     busy: HashMap<String, Instant>,
     /// Told when a look ends.
     waiting: Vec<oneshot::Sender<()>>,
+    /// How many ended.
+    ended: u64,
 }
 
 /// The server a source is on, when a look may tell something of it: a web address. Not a debrid
@@ -152,6 +154,12 @@ impl Looks {
         self.state.lock().unwrap().running.is_empty()
     }
 
+    /// How many looks ended so far: whoever holds what [`Looks::seen`] said knows by it whether
+    /// there is more to know.
+    pub fn ended(&self) -> u64 {
+        self.state.lock().unwrap().ended
+    }
+
     /// When the next look under way ends, from this call on; never without one.
     pub fn news(&self) -> impl Future<Output = ()> + use<> {
         let told = {
@@ -172,8 +180,9 @@ impl Looks {
         }
     }
 
-    fn ended(&self, key: String, server: String, check: Option<Check>) {
+    fn end(&self, key: String, server: String, check: Option<Check>) {
         let mut state = self.state.lock().unwrap();
+        state.ended += 1;
         // One stopped on the way was taken out already, and has nothing to say.
         if state.running.remove(&key).is_some()
             && let Some(check) = check
@@ -204,7 +213,7 @@ impl Looks {
                 Either::Left((check, _)) => check,
                 Either::Right(_) => None,
             };
-            self.ended(key, server, check);
+            self.end(key, server, check);
         })
     }
 
@@ -218,7 +227,7 @@ impl Looks {
         server: String,
         _: oneshot::Receiver<()>,
     ) -> BoxFuture<()> {
-        crate::rt::boxed(async move { self.ended(key, server, None) })
+        crate::rt::boxed(async move { self.end(key, server, None) })
     }
 }
 

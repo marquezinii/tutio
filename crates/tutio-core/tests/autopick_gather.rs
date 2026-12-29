@@ -928,6 +928,19 @@ async fn a_header_at_the_end_is_read_too() {
     assert_eq!(seen_by(&server).await, 2);
 }
 
+/// A playlist whose lengths are no numbers: read as nothing said, and the choice still ends.
+#[tokio::test]
+async fn a_playlist_of_no_numbers_ends_like_any_other() {
+    let client = AddonClient::default();
+    let list = "#EXTM3U\n#EXTINF:nan,\na.ts\n#EXTINF:nan,\nb.ts\n#EXT-X-ENDLIST\n";
+    let answer = || ResponseTemplate::new(200).set_body_raw(list, "application/x-mpegurl");
+    let (one, two) = (site(answer()).await, site(answer()).await);
+    let (_a, a) = listing(&client, &[(&one, "Site 1080p"), (&two, "Site 1080p")]).await;
+    let (addons, prefs) = ([a], Prefs::default());
+    let ask = film_of(&client, &addons, &prefs);
+    assert_eq!(next_batch(&Arc::default(), ask, &[]).await.len(), 2);
+}
+
 /// Every way a source has of not being a film.
 #[tokio::test]
 async fn a_look_tells_what_is_no_film() {

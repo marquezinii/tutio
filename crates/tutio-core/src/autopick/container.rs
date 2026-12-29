@@ -2,7 +2,8 @@
 //! how big its picture is and which languages its sound has. Labels promise; this is the file.
 //!
 //! The bytes come from a stranger's server and may be cut anywhere, so every read is bounds
-//! checked and every loop has an end: a broken file reads as "says nothing", never as a panic.
+//! checked, every loop has an end, and nothing inside a box reaches past it, so the work stays in
+//! proportion to the bytes: a broken file reads as "says nothing", never as a panic.
 
 /// What a file says about itself. Zero and empty mean that it doesn't say (or not this early).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -140,16 +141,17 @@ fn mp4_box(b: &[u8], at: usize) -> Option<(&[u8], usize, u64)> {
     (size >= head).then(|| (kind, at + head as usize, (at as u64).saturating_add(size)))
 }
 
-/// The boxes from `from` to `to`, as far as they were read.
+/// The boxes from `from` to `to`, as far as they were read. None ends after `to`, whatever it
+/// says: one that did would have its neighbours read once more for each like it.
 fn mp4_boxes(b: &[u8], from: usize, to: u64) -> impl Iterator<Item = (&[u8], usize, u64)> {
     let mut at = from as u64;
     std::iter::from_fn(move || {
         if at >= to {
             return None;
         }
-        let found = mp4_box(b, usize::try_from(at).ok()?)?;
-        at = found.2;
-        Some(found)
+        let (kind, start, end) = mp4_box(b, usize::try_from(at).ok()?)?;
+        at = end.min(to);
+        Some((kind, start, at))
     })
 }
 
@@ -296,15 +298,16 @@ fn ebml(b: &[u8], at: usize) -> Option<(u32, usize, u64)> {
     Some((id, start, end))
 }
 
+/// The elements from `from` to `to`; none ends after it, as in [`mp4_boxes`].
 fn elements(b: &[u8], from: usize, to: u64) -> impl Iterator<Item = (u32, usize, u64)> {
     let mut at = from as u64;
     std::iter::from_fn(move || {
         if at >= to {
             return None;
         }
-        let found = ebml(b, usize::try_from(at).ok()?)?;
-        at = found.2;
-        Some(found)
+        let (id, start, end) = ebml(b, usize::try_from(at).ok()?)?;
+        at = end.min(to);
+        Some((id, start, at))
     })
 }
 
@@ -423,11 +426,9 @@ fn playlist(text: &[u8]) -> Facts {
             add_language(&mut facts, attribute(list, "LANGUAGE").map(String::from));
         } else if let Some(length) = line.strip_prefix("#EXTINF:") {
             let length = length.split(',').next().unwrap_or_default();
-            secs += length
-                .trim()
-                .parse::<f64>()
-                .unwrap_or(0.0)
-                .clamp(0.0, 3600.0);
+            // "nan" and "inf" are numbers to `parse`.
+            let length = length.trim().parse().ok().filter(|s: &f64| s.is_finite());
+            secs += length.unwrap_or(0.0).clamp(0.0, 3600.0);
         } else if line.starts_with("#EXT-X-ENDLIST") {
             ends = true;
         }
@@ -603,6 +604,8 @@ pub(crate) mod tests {
         assert_eq!(opening(list), Opening::Playlist(Facts::default()));
         let whole = [&list[..], b"#EXT-X-ENDLIST\n"].concat();
         assert_eq!(opening(&whole), Opening::Playlist(facts(0, 0, 20.0, &[])));
+        let odd = b"#EXTM3U\n#EXTINF:nan,\n#EXTINF:inf,\n#EXTINF:-5,\n#EXTINF:7,\n#EXT-X-ENDLIST\n";
+        assert_eq!(opening(odd), Opening::Playlist(facts(0, 0, 7.0, &[])));
     }
 
     #[test]
@@ -629,6 +632,37 @@ pub(crate) mod tests {
         assert_eq!(opening(&ts), Opening::Video(Facts::default()));
     }
 
+    /// Thousands of small tracks whose first child claims to reach the end of the file: each is
+    /// read within its own track, not to the end once per track.
+    #[test]
+    fn nothing_reaches_past_its_box() {
+        // A video element (E0) of unknown size, alone in its track.
+        let track = element(&[0xAE], &[0xE0, 0xFF]);
+        let mut file = element(&[0x1A, 0x45, 0xDF, 0xA3], b"");
+        file.extend([0x18, 0x53, 0x80, 0x67, 0xFF]);
+        file.extend(element(&[0x16, 0x54, 0xAE, 0x6B], &track.repeat(20_000)));
+        let tracks = elements(&file, 0, u64::MAX).last().unwrap();
+        let inside = elements(&file, tracks.1, tracks.2).find(|(id, ..)| *id == 0x1654_AE6B);
+        let (_, at, to) = inside.unwrap();
+        let mut visited = 0;
+        for (_, at, to) in elements(&file, at, to) {
+            for (_, at, end) in elements(&file, at, to) {
+                assert!(end <= to);
+                visited += 1 + elements(&file, at, end).count();
+            }
+        }
+        assert_eq!(visited, 20_000);
+        // The same in an MP4: a size of zero means "to the end".
+        let nested = [0, 0, 0, 0, b'm', b'd', b'i', b'a'];
+        let moov = boxed(b"moov", &boxed(b"trak", &nested).repeat(20_000));
+        let (_, at, to) = mp4_boxes(&moov, 0, u64::MAX).next().unwrap();
+        for (_, at, to) in mp4_boxes(&moov, at, to) {
+            assert!(mp4_boxes(&moov, at, to).all(|(_, _, end)| end <= to));
+        }
+        assert_eq!(opening(&file), Opening::Video(Facts::default()));
+        assert_eq!(opening(&moov), Opening::Video(Facts::default()));
+    }
+
     /// Cut anywhere, or with any byte changed, a file is read or not: never a panic, never a
     /// loop without end.
     #[test]
@@ -637,7 +671,13 @@ pub(crate) mod tests {
             mp4_file(5400, (1280, 534), &["por"], false),
             mp4_file(5400, (1280, 534), &["por"], true),
             mkv_file(7265.5, (3840, 1606), &["por", "eng"]),
+            b"#EXTM3U\n#EXTINF:10.5,\na\n#EXTINF:1e9,\nb\n#EXT-X-ENDLIST\n".to_vec(),
         ];
+        // A length that is no number would never equal itself.
+        let read = |bytes: &[u8]| match opening(bytes) {
+            Opening::Video(f) | Opening::Playlist(f) => assert!(f.secs.is_finite(), "{bytes:?}"),
+            _ => {}
+        };
         let mut seed = 7u32;
         let mut random = move || {
             seed ^= seed << 13;
@@ -647,7 +687,7 @@ pub(crate) mod tests {
         };
         for file in &files {
             for cut in 0..file.len().min(900) {
-                opening(&file[..cut]);
+                read(&file[..cut]);
                 mp4_header(&file[cut..]);
             }
             for _ in 0..20_000 {
@@ -656,7 +696,7 @@ pub(crate) mod tests {
                     let at = random() % broken.len();
                     broken[at] = [0, 1, 0x7F, 0x80, 0xFF, random() as u8][random() % 6];
                 }
-                opening(&broken);
+                read(&broken);
                 mp4_header(&broken[random() % broken.len()..]);
             }
         }
