@@ -19,12 +19,18 @@
 //! `docs/autopick.md` explains the design, its limits and the evaluation that measures it.
 
 mod browser;
+pub mod check;
+pub mod container;
 mod gather;
+mod looks;
 mod servers;
 mod traits;
 
 pub use browser::{BrowserCaps, Unplayable, browser_playable, browser_url_allowed};
+use check::SLOW;
+pub use check::{Check, Verdict};
 pub use gather::{Gathering, Timing, Worth};
+pub use looks::{Looks, may_look};
 pub use servers::servers;
 pub use traits::{Cache, EpisodeFit, EpisodeTags, Release, Traits, traits};
 
@@ -102,6 +108,8 @@ pub struct Prefs {
     pub binge: Option<Binge>,
     /// A phone or tablet: AV1, Dolby Vision and 10-bit HEVC often decode badly there.
     pub mobile: bool,
+    /// The person's language group (`pt`), to compare with what a file says of its sound.
+    pub listens: &'static str,
 }
 
 /// Language groups: the markers that say a link is in that language. Words match whole (see
@@ -245,8 +253,14 @@ impl Prefs {
             weak_markers,
             foreign_markers,
             keep_markers,
+            listens: own,
             ..Self::default()
         }
+    }
+
+    /// Whether a track in `language`, as files write it (`por`, `pt-br`), is in the person's.
+    fn listens_in(&self, language: &str) -> bool {
+        language_group(language) == Some(self.listens)
     }
 }
 
@@ -281,6 +295,9 @@ pub struct History {
     pub addons: HashMap<String, AddonStat>,
     /// By [`source_key`].
     pub sources: HashMap<String, SourceStat>,
+    /// What a look at the file itself said ([`check`]), by [`source_key`]: this sitting's only,
+    /// never stored.
+    pub checks: HashMap<String, Check>,
 }
 
 impl History {
@@ -402,7 +419,7 @@ const MAX_PER_ADDON: usize = 250;
 
 /// A score from which a link is worth playing at once: what the person asked for, from a link
 /// that should start. [`Gathering::wait`] stops waiting for slow addons sooner once one is in.
-pub const GOOD_ENOUGH: f64 = 45.0;
+pub const GOOD_ENOUGH: f64 = 44.0;
 
 /// [`quality_points`] of the very picture the person asked for.
 const TOP_TIER: f64 = 40.0;
@@ -452,6 +469,8 @@ pub struct Origin<'a> {
     pub server_stat: Option<&'a AddonStat>,
     /// This very link's record.
     pub source_stat: Option<&'a SourceStat>,
+    /// What a look at the file said, when there was one.
+    pub check: Option<&'a Check>,
     /// The best picture (`quality_points`) among links worth playing on their own: the
     /// previous episode's release gets its bonus only at that picture, so continuity wins
     /// among links alike and never costs a step of the picture asked for. `None`: at any.
@@ -461,13 +480,16 @@ pub struct Origin<'a> {
     pub keep_mismatch: bool,
 }
 
-/// One link's score in parts, so [`rank`] can look at the whole list before it adds the
-/// previous episode's bonus.
+/// One link's score in parts, so [`rank`] can look at the whole list before it adds the two
+/// bonuses that must never cost a step of the picture asked for.
 #[derive(Debug, Clone, Copy)]
 struct Parts {
-    /// Everything but that bonus.
+    /// Everything but those.
     base: f64,
+    /// For the previous episode's release.
     binge: f64,
+    /// For a file seen to play.
+    seen: f64,
     /// Its picture's points ([`quality_points`]).
     tier: f64,
     /// Its audio's ([`language_points`]).
@@ -475,27 +497,41 @@ struct Parts {
     /// Its resolution is only a word ([`Traits::vague`]).
     vague: bool,
     resolution: u32,
+    /// How its label fits the episode wanted, and whether it only repeats what was asked.
+    fit: Option<(EpisodeFit, bool)>,
 }
 
 impl Parts {
-    fn total(&self, top_tier: Option<f64>) -> f64 {
-        let at_top = top_tier.is_none_or(|top| self.tier >= top);
-        self.base + if at_top { self.binge } else { 0.0 }
+    /// The picture and the audio asked for, the last episode's release when there was one, and
+    /// nothing against it: a cinema recording may be sharp too.
+    fn all_asked(&self, prefs: &Prefs) -> bool {
+        let own_audio = prefs.lang_markers.is_empty() || self.language >= 14.0;
+        let goes_on = prefs.binge.is_none() || self.binge >= 10.0;
+        let fine = self.base >= GOOD_ENOUGH;
+        fine && self.tier >= TOP_TIER && !self.vague && own_audio && goes_on
+    }
+
+    /// With the bonuses it is due: `top_tier` is the best picture among links worth playing,
+    /// `unseen_tier` among those of them no look can tell of.
+    fn total(&self, top_tier: Option<f64>, unseen_tier: Option<f64>) -> f64 {
+        let at = |top: Option<f64>| top.is_none_or(|top| self.tier >= top);
+        let binge = if at(top_tier) { self.binge } else { 0.0 };
+        self.base + binge + if at(unseen_tier) { self.seen } else { 0.0 }
     }
 }
 
 /// Score one stream. Higher is better; anything that can't play here, or would play the wrong
 /// thing, is `None`.
 pub fn score(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<f64> {
-    parts(s, from, prefs).map(|p| p.total(from.top_tier))
+    parts(s, from, prefs).map(|p| p.total(from.top_tier, None))
 }
 
 fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     if !playable(s) {
         return None;
     }
-    let t = traits(s);
     let text = label(s);
+    let t = traits::read(s, &text);
     if t.torrent && prefs.torrents == TorrentPolicy::Never {
         return None;
     }
@@ -514,14 +550,21 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     {
         return None;
     }
-    let tier = quality_points(prefs.quality, t.resolution);
+    // The file's own word for its picture beats the label's.
+    let seen = from.check.and_then(|c| c.facts.class());
+    let resolution = seen.unwrap_or(t.resolution);
+    let vague = t.vague && seen.is_none();
+    let tier = quality_points(prefs.quality, resolution);
     let mut points = tier;
     // "Full HD" and no pixel count: 720p as often as not (`docs/autopick.md`, *Real add-ons*).
-    if t.vague && t.resolution > 0 {
+    if vague && resolution > 0 {
         points -= 12.0;
     }
-    if let Some((season, episode)) = prefs.episode {
-        match t.episodes.fit(season, episode) {
+    let fit = prefs
+        .episode
+        .map(|(season, episode)| (t.episodes.fit(season, episode), t.episodes.asked));
+    if let Some((fit, _)) = fit {
+        match fit {
             // It would play another episode, and count as a success.
             EpisodeFit::Mismatch if from.keep_mismatch => points -= 80.0,
             EpisodeFit::Mismatch => return None,
@@ -539,18 +582,7 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
         points -= 45.0;
     }
     if t.torrent {
-        match t.seeders {
-            Some(0) => points -= 30.0,
-            // A handful of peers is a film that stops: below five, each one missing costs.
-            // Many are no better than a web source, which starts at once: a dozen will do, and
-            // more only break ties.
-            Some(n) => {
-                let many = (1.0 + n as f64).ln();
-                points += (6.0 * many).min(7.0) + (0.6 * many).min(4.0);
-                points -= 3.0 * 5u32.saturating_sub(n) as f64;
-            }
-            None => {}
-        }
+        points += swarm_points(t.seeders);
         // Huge remuxes take ages to buffer over peers. A 4K film of 25 GB is no such thing when
         // the sharpest picture was asked for and many share it.
         let usual = prefs.quality == Quality::Best && t.seeders.is_some_and(|n| n >= 50);
@@ -591,12 +623,23 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     // A film's "1080p" in 300 MB, or "4K" in 1.5 GB, is a re-encode or a fake.
     if prefs.episode.is_none()
         && let Some(gb) = t.size_gb
-        && ((t.resolution >= 2160 && gb < 2.0) || (t.resolution == 1080 && gb < 0.5))
+        && seen.is_none()
+        && ((resolution >= 2160 && gb < 2.0) || (resolution == 1080 && gb < 0.5))
     {
         points -= 8.0;
     }
-    let language = language_points(&text, prefs);
+    let mut language = language_points(&text, prefs);
+    // Only for, never against: rippers leave any language on a track.
+    if let Some(c) = from.check
+        && !prefs.lang_markers.is_empty()
+        && c.facts.audio.iter().any(|l| prefs.listens_in(l))
+    {
+        language = language.max(15.0);
+    }
     points += language;
+    // What it gains is kept apart: a web 1080p seen to play is still no 4K torrent.
+    let looked = from.check.map_or(0.0, check_points);
+    points += looked.min(0.0);
     if from.stat.is_some() || from.server_stat.is_some() {
         let addon = from.stat.copied().unwrap_or_default();
         let server = from.server_stat.copied().unwrap_or_default();
@@ -626,11 +669,62 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     Some(Parts {
         base: points,
         binge,
+        seen: looked.max(0.0),
         tier,
         language,
-        vague: t.vague,
-        resolution: t.resolution,
+        vague,
+        resolution,
+        fit,
     })
+}
+
+/// Points for a torrent's peers. A torrent that never opens costs half a minute, so this follows
+/// how many real ones did (`docs/autopick.md`, *Reading the file*): a fifth of those with one to
+/// four peers, half of those with five to nineteen, nine in ten from fifty on, a third of those
+/// that say nothing. Many peers are still no better than a web source, which starts at once.
+fn swarm_points(seeders: Option<u32>) -> f64 {
+    match seeders {
+        Some(0) => -30.0,
+        Some(n) => {
+            let known = -16.0 + 6.0 * (1.0 + n as f64).ln();
+            // Beyond sixty, more only break ties.
+            let many = 0.3 * (1.0 + n as f64 / 60.0).ln();
+            known.min(10.0) + many.min(1.0) - 1.5 * 5u32.saturating_sub(n) as f64
+        }
+        None => -8.0,
+    }
+}
+
+/// What a source seen to play gains at most.
+const SEEN: f64 = 12.0;
+
+/// Points for how a source answered when it was looked at ([`check`]). One that showed its first
+/// bytes is worth more than a better promise: half the web sources real add-ons send don't open
+/// (`docs/autopick.md`, *Reading the file*).
+fn check_points(c: &Check) -> f64 {
+    match c.verdict {
+        // Still in the list: a check is no player.
+        Verdict::Dead => -100.0,
+        Verdict::Silent => -40.0,
+        Verdict::Busy => -35.0,
+        Verdict::Plays => {
+            let start = SEEN - (c.first_ms as f64 / 1000.0).min(8.0);
+            // A server slower than the film needs stops it every few minutes.
+            let slow = match c.pace() {
+                Some(pace) if pace < 0.7 => 25.0,
+                Some(pace) if pace < SLOW => 10.0,
+                _ => 0.0,
+            };
+            // One that says neither its length nor its picture (a playlist): its first bytes
+            // are fine, and that is all there is to know.
+            let sure = if c.facts.secs > 0.0 || c.facts.width > 0 {
+                0.0
+            } else {
+                6.0
+            };
+            start - slow - sure
+        }
+    }
 }
 
 /// Points for the audio a label names: the person's language, two languages unsaid (a little),
@@ -721,14 +815,10 @@ pub fn worth(
             .server(&found.addon_url, torrent, names)
             .or_else(|| history.addon(&found.addon_url, torrent))
             .is_some_and(|st| st.rate() < 0.4);
-        if p.total(None) < GOOD_ENOUGH || fails {
+        if p.total(None, None) < GOOD_ENOUGH || fails {
             return Worth::Usable;
         }
-        // The picture and the audio asked for, from a link that starts at once, and the last
-        // episode's release when there was one.
-        let own_audio = prefs.lang_markers.is_empty() || p.language >= 14.0;
-        let goes_on = prefs.binge.is_none() || p.binge >= 10.0;
-        if !torrent && p.tier >= TOP_TIER && !p.vague && own_audio && goes_on {
+        if !torrent && p.all_asked(prefs) {
             Worth::Best
         } else {
             Worth::Good
@@ -740,6 +830,59 @@ pub fn worth(
         .map(|(names, s)| of(s, names))
         .max()
         .unwrap_or_default()
+}
+
+/// How sure the best source is, for whoever waits to play it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sure {
+    /// The file itself was seen to be all the person asked for: waiting for anything is a waste.
+    Settled,
+    /// From a server that nearly always played here: its word will do.
+    Trusted,
+    /// As sure as it gets: its file was seen, or can't be from here (a torrent, a debrid
+    /// source).
+    Enough,
+    /// Only its label speaks for it, and a look may still tell.
+    Unseen,
+}
+
+/// How often a server must have played here for its word to do ([`Sure::Trusted`]): a wrong try
+/// costs a few seconds, a look about one.
+const TRUSTED: f64 = 0.8;
+
+/// How sure `best`, the first of a ranking made with `history`, is.
+pub fn sure(best: &Candidate, history: &History, prefs: &Prefs) -> Sure {
+    let s = &best.stream;
+    if let Some(check) = history.checks.get(&source_key(s)) {
+        let from = Origin {
+            addon_url: &best.addon_url,
+            check: Some(check),
+            ..Origin::default()
+        };
+        // From a server fast enough: a slow one is worth the wait for another.
+        let all = check.verdict == Verdict::Plays
+            && check.keeps_up()
+            && parts(s, &from, prefs).is_some_and(|p| p.all_asked(prefs));
+        return if all { Sure::Settled } else { Sure::Enough };
+    }
+    let record = history
+        .server(&best.addon_url, false, &best.servers)
+        .or_else(|| history.addon(&best.addon_url, false));
+    if !may_look(s) {
+        Sure::Enough
+    } else if record.is_some_and(|r| r.rate() >= TRUSTED) {
+        Sure::Trusted
+    } else {
+        Sure::Unseen
+    }
+}
+
+/// Whether `c`, behind `best` by its label, would pass it if a look showed that it plays.
+pub fn may_pass(c: &Candidate, best: &Candidate, prefs: &Prefs) -> bool {
+    let tier = |c: &Candidate| quality_points(prefs.quality, c.resolution);
+    // As in [`Parts::total`]: nothing seen makes up for a step of the picture.
+    let a_step_below = !may_look(&best.stream) && tier(c) < tier(best);
+    !a_step_below && c.score + SEEN > best.score
 }
 
 /// Rank every playable stream best-first. Consecutive tries are spread across addons, so one
@@ -758,7 +901,6 @@ pub fn rank_left(
     prefs: &Prefs,
     tried: impl Fn(&Stream) -> bool,
 ) -> Vec<Candidate> {
-    let fit = |s: &Stream| prefs.episode.map(|(se, ep)| traits(s).episodes.fit(se, ep));
     let mut scored: Vec<(&Found, &Stream, Parts, Vec<String>)> = found
         .iter()
         .flat_map(|f| {
@@ -777,6 +919,7 @@ pub fn rank_left(
                 stat: history.addon(&f.addon_url, is_torrent(s)),
                 server_stat: history.server(&f.addon_url, is_torrent(s), &names),
                 source_stat: history.sources.get(&source_key(s)),
+                check: history.checks.get(&source_key(s)),
                 top_tier: None,
                 keep_mismatch: true,
             };
@@ -786,16 +929,21 @@ pub fn rank_left(
     // Links naming another episode go when a link that can play names this one: the labels
     // read right. One the filters drop (a torrent with torrents off) doesn't count, nor one
     // that only repeats what was asked.
-    let names_it = |s: &Stream| fit(s) == Some(EpisodeFit::Match) && !traits(s).episodes.asked;
-    if scored.iter().any(|(_, s, ..)| names_it(s)) {
-        scored.retain(|(_, s, ..)| fit(s) != Some(EpisodeFit::Mismatch));
+    let named = Some((EpisodeFit::Match, false));
+    if scored.iter().any(|(_, _, p, _)| p.fit == named) {
+        scored.retain(|(_, _, p, _)| !matches!(p.fit, Some((EpisodeFit::Mismatch, _))));
     }
-    // The best picture among links worth playing on their own (see `Origin::top_tier`).
-    let top_tier = scored
-        .iter()
-        .filter(|(_, _, p, _)| p.base >= GOOD_ENOUGH)
-        .map(|(_, _, p, _)| p.tier)
-        .max_by(f64::total_cmp);
+    // The best picture among links worth playing on their own (see `Origin::top_tier`), and
+    // among those of them that can't be looked at: torrents and debrid sources.
+    let best_of = |wanted: &dyn Fn(&Stream) -> bool| {
+        let worthy = scored.iter().filter(|(_, _, p, _)| p.base >= GOOD_ENOUGH);
+        let tiers = worthy
+            .filter(|(_, s, ..)| wanted(s))
+            .map(|(_, _, p, _)| p.tier);
+        tiers.max_by(f64::total_cmp)
+    };
+    let top_tier = best_of(&|_| true);
+    let unseen_tier = best_of(&|s| !history.checks.is_empty() && !may_look(s));
     let mut pool: Vec<Candidate> = scored
         .into_iter()
         .map(|(f, s, p, servers)| Candidate {
@@ -804,7 +952,7 @@ pub fn rank_left(
             stream: s.clone(),
             addon_url: f.addon_url.clone(),
             addon_name: f.addon_name.clone(),
-            score: p.total(top_tier),
+            score: p.total(top_tier, unseen_tier),
         })
         .collect();
     // Stable: equal scores keep the addons' order.
@@ -1734,6 +1882,103 @@ mod tests {
             &p
         ));
         assert!(!good_enough(&torrent("1080p 👤 0", "b"), &p));
+    }
+
+    /// More peers are never worse, and a crowd is still no better than a web source that plays.
+    #[test]
+    fn peers_count_by_how_many_torrents_open() {
+        let points: Vec<f64> = (0..2000).map(|n| swarm_points(Some(n))).collect();
+        assert!(points.windows(2).all(|w| w[0] <= w[1]));
+        let unsaid = swarm_points(None);
+        assert!(points[2] < unsaid && unsaid < points[6], "a third open");
+        assert!(points[1999] <= 11.0);
+        assert!(points[1999] < 14.0, "a web source's own");
+    }
+
+    fn seen(verdict: Verdict, height: u32, kbps: u32) -> Check {
+        Check {
+            verdict,
+            facts: container::Facts {
+                width: height * 16 / 9,
+                height,
+                secs: 6000.0,
+                audio: vec![],
+            },
+            // 4 Mb/s.
+            size: 3_000_000_000,
+            kbps,
+            first_ms: 500,
+        }
+    }
+
+    #[test]
+    fn what_a_look_saw_moves_a_source() {
+        let p = Prefs::default();
+        let first = |checks: &[(&str, Check)]| {
+            let links = [
+                http("1080p WEB-DL", "https://a/1"),
+                http("1080p", "https://b/2"),
+                http("720p", "https://c/3"),
+            ];
+            let history = History {
+                checks: checks
+                    .iter()
+                    .map(|(url, c)| (url.to_string(), c.clone()))
+                    .collect(),
+                ..History::default()
+            };
+            let ranked = rank(&[found("addon", 0, links.into())], &history, &p);
+            assert_eq!(ranked.len(), 3, "a look never drops one");
+            let sure = sure(&ranked[0], &history, &p);
+            (ranked[0].stream.url.clone().unwrap(), sure)
+        };
+        let of = |url: &str, sure: Sure| (url.to_string(), sure);
+        assert_eq!(first(&[]), of("https://a/1", Sure::Unseen));
+        for bad in [Verdict::Dead, Verdict::Silent, Verdict::Busy] {
+            let one = ("https://a/1", seen(bad, 0, 0));
+            assert_eq!(first(&[one]), of("https://b/2", Sure::Unseen), "{bad:?}");
+        }
+        let plays = seen(Verdict::Plays, 1080, 20_000);
+        assert_eq!(
+            first(&[("https://b/2", plays.clone())]),
+            of("https://b/2", Sure::Settled)
+        );
+        // Sharp enough and too slow: another that may be neither goes first.
+        let slow = seen(Verdict::Plays, 1080, 1500);
+        assert_eq!(first(&[("https://a/1", slow)]).0, "https://b/2");
+        // All say 1080p; two are 720p in truth.
+        let less = seen(Verdict::Plays, 720, 20_000);
+        assert_eq!(
+            first(&[("https://a/1", less.clone()), ("https://b/2", plays)]),
+            of("https://b/2", Sure::Settled)
+        );
+        // Seen, and not all that was asked for.
+        let dead = seen(Verdict::Dead, 0, 0);
+        let rest = [
+            ("https://a/1", less),
+            ("https://b/2", dead.clone()),
+            ("https://c/3", dead),
+        ];
+        assert_eq!(first(&rest), of("https://a/1", Sure::Enough));
+    }
+
+    /// The file's own languages count for the person, never against.
+    #[test]
+    fn a_dub_found_in_the_file_counts() {
+        let p = Prefs::for_language(Quality::Fhd, "pt-BR");
+        let link = http("1080p", "https://a/1");
+        let points = |audio: &[&str]| {
+            let mut c = seen(Verdict::Plays, 1080, 20_000);
+            c.facts.audio = audio.iter().map(|l| l.to_string()).collect();
+            let from = Origin {
+                check: Some(&c),
+                ..Origin::default()
+            };
+            score(&link, &from, &p).unwrap()
+        };
+        assert_eq!(points(&["por"]), points(&[]) + 15.0);
+        assert_eq!(points(&["eng", "pt-br"]), points(&["por"]));
+        assert_eq!(points(&["rus"]), points(&[]));
     }
 
     /// An addon answering with thousands of links costs a bounded amount of work.

@@ -291,6 +291,27 @@ impl Gathering {
         }
     }
 
+    /// When the next answer comes, whatever it is, from this call on; never once every addon had
+    /// its say.
+    pub fn news(&self) -> impl Future<Output = ()> + use<> {
+        let told = {
+            let mut state = self.state.lock().unwrap();
+            if state.pending == 0 {
+                None
+            } else {
+                let (tell, told) = oneshot::channel();
+                state.waiting.push(tell);
+                Some(told)
+            }
+        };
+        async move {
+            match told {
+                Some(told) => drop(told.await),
+                None => futures::future::pending().await,
+            }
+        }
+    }
+
     /// Everything, once every addon answered.
     pub async fn wait_for_all(&self) -> Vec<Found> {
         self.wait(Timing::default(), |_| Worth::Nothing).await

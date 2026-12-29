@@ -1,6 +1,6 @@
-//! Automatic choice against the add-ons somebody really uses, tonight: who answers when, what
-//! the wait would hear and what would be tried first. The simulator (`autopick_eval`) can't
-//! show whether real labels are read right; this can.
+//! Automatic choice against the add-ons somebody really uses, tonight: what would be tried first,
+//! how long that took to know, and what the labels alone would have tried. The simulator
+//! (`autopick_eval`) can't show whether real labels are read right; this can.
 //!
 //! ```text
 //! TUTIO_DB=<a copy of tutio.db> cargo test -p tutio-core --test autopick_live -- --ignored --nocapture
@@ -8,16 +8,21 @@
 //!
 //! Always a copy, never the app's own file. Add-on and source addresses can carry personal
 //! keys: nothing here prints one, and what it prints stays out of commits and issues.
+//!
+//! A few titles, once: it asks what pressing play on each of them would, and these are other
+//! people's servers. One took a few hundred requests in minutes for an attack and shut the
+//! address out (2026-12-29): never loop over this, and stop at the first refusal.
 
 use std::time::{Duration, Instant};
 
-use tutio_core::autopick::{Gathering, Timing, rank, traits, worth};
+use tutio_core::autopick::{Timing, rank, traits};
 use tutio_core::player_prefs::PlayerPrefs;
-use tutio_core::{AddonClient, Store, sources};
+use tutio_core::rt::BoxFuture;
+use tutio_core::sources::{self, Ask, SourceCache};
+use tutio_core::{AddonClient, Store};
 
-/// A few of each: popular, old, new, a series' middle, an anime.
-const TITLES: &str = "movie/tt1375666 movie/tt0068646 movie/tt15239678 movie/tt0317248 \
-    series/tt0903747:5:14 series/tt0460649:4:21 series/tt4574334:4:1 series/tt2560140:1:5";
+/// Popular, old, a series' middle.
+const TITLES: &str = "movie/tt1375666 movie/tt0068646 series/tt0903747:5:14";
 
 #[tokio::test]
 #[ignore = "asks real add-ons: needs TUTIO_DB, a copy of the app's database"]
@@ -38,22 +43,32 @@ async fn tonight() {
     for title in titles.split_whitespace() {
         let (kind, id) = title.split_once('/').expect("type/id");
         let prefs = player.source_prefs(&language, id, None, false);
+        let spawn = |work: BoxFuture<()>| {
+            tokio::spawn(work);
+        };
+        let ask = Ask {
+            client: &client,
+            addons: &addons,
+            kind,
+            id,
+            prefs: &prefs,
+            browser: None,
+            timing: Timing::default(),
+        };
+        let cache = SourceCache::default();
         let started = Instant::now();
-        let (gathering, work) = Gathering::start(&client, &addons, kind, id);
-        tokio::spawn(work);
-        let judge = |f: &_| worth(f, &history, &prefs, |_| true);
-        let heard = gathering.wait(Timing::default(), judge).await;
-        let waited = started.elapsed();
-        let all = gathering.wait_for_all().await;
+        let batch = cache.auto_batch(ask, &[], &history, spawn).await;
+        let chosen = started.elapsed();
+        let all = cache.gathering(&ask, spawn).wait_for_all().await;
         println!(
-            "\n{title}: {} of {} add-ons heard in {:.1} s (all in {:.1} s)",
-            heard.len(),
+            "\n{title}: chosen in {:.1} s, {} add-ons with sources in {:.1} s",
+            chosen.as_secs_f64(),
             all.len(),
-            waited.as_secs_f64(),
             started.elapsed().as_secs_f64()
         );
-        for (when, found) in [("at once", &heard), ("page open", &all)] {
-            for c in rank(found, &history, &prefs).iter().take(3) {
+        let labels = rank(&all, &history, &prefs);
+        for (when, order) in [("chosen", &batch.unwrap_or_default()), ("labels", &labels)] {
+            for c in order.iter().take(3) {
                 let t = traits(&c.stream);
                 let label: Vec<&str> = [&c.stream.name, &c.stream.title, &c.stream.description]
                     .into_iter()
@@ -61,8 +76,9 @@ async fn tonight() {
                     .flat_map(|l| l.lines())
                     .collect();
                 println!(
-                    "  {when:9} {:5.1} {}p{} {:?} {} {:?} | {}",
+                    "  {when} {:5.1} {}p (label {}p{}) {:?} {} {:?} | {}",
                     c.score,
+                    c.resolution,
                     t.resolution,
                     if t.vague { "?" } else { "" },
                     t.episodes.episodes,

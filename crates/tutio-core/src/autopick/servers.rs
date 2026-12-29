@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use super::traits::{Cache, has_word, is_torrent, traits};
+use super::traits::{Cache, cache_of, has_word, is_torrent};
 use super::{LANGUAGES, OTHER_DUBS};
 use crate::types::Stream;
 
@@ -158,7 +158,7 @@ pub fn servers(streams: &[&Stream]) -> Vec<Vec<String>> {
         .iter()
         .zip(streams)
         .map(|(own, s)| {
-            if is_torrent(s) || s.info_hash.is_some() || traits(s).cache != Cache::Unknown {
+            if is_torrent(s) || s.info_hash.is_some() || cache_of(s) != Cache::Unknown {
                 return Vec::new();
             }
             let mut own: Vec<&String> = own.iter().filter(|n| shared[n.as_str()] <= most).collect();

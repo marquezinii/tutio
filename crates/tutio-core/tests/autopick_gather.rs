@@ -4,13 +4,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tutio_core::autopick::check::check;
 use tutio_core::autopick::{
-    BrowserCaps, Found, Gathering, History, Prefs, Timing, Worth, good_enough,
+    BrowserCaps, Found, Gathering, History, Prefs, Timing, Verdict, Worth, good_enough,
 };
 use tutio_core::sources::{Ask, SourceCache};
 use tutio_core::types::Stream;
 use tutio_core::{Addon, AddonClient};
-use wiremock::matchers::{method, path, path_regex};
+use wiremock::matchers::{self, method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const MANIFEST: &str = r#"{
@@ -644,4 +645,321 @@ async fn a_login_page_is_not_the_internet() {
     assert!(client.any_answers(&[behind_it, down, fine]).await);
     // Nobody to ask: nothing says that the internet is gone.
     assert!(client.any_answers(&[]).await);
+}
+
+// ---- looking at the files first ----------------------------------------------------------
+
+/// The start of an MP4 of `secs` seconds with a picture of that size, its sound in Portuguese.
+fn film(secs: u32, width: u32, height: u32) -> Vec<u8> {
+    fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+        let mut out = (content.len() as u32 + 8).to_be_bytes().to_vec();
+        out.extend(kind);
+        out.extend(content);
+        out
+    }
+    let track = |handler: &[u8; 4], (w, h): (u32, u32), language: u16| {
+        let mut tkhd = vec![0; 76];
+        tkhd.extend((w << 16).to_be_bytes());
+        tkhd.extend((h << 16).to_be_bytes());
+        let mut mdhd = vec![0; 20];
+        mdhd.extend(language.to_be_bytes());
+        let mut hdlr = vec![0; 8];
+        hdlr.extend(handler);
+        let mdia = [boxed(b"mdhd", &mdhd), boxed(b"hdlr", &hdlr)].concat();
+        boxed(
+            b"trak",
+            &[boxed(b"tkhd", &tkhd), boxed(b"mdia", &mdia)].concat(),
+        )
+    };
+    let mut mvhd = vec![0; 12];
+    mvhd.extend(1u32.to_be_bytes());
+    mvhd.extend(secs.to_be_bytes());
+    let por = 0x10 << 10 | 0x0F << 5 | 0x12;
+    let moov = [
+        boxed(b"mvhd", &mvhd),
+        track(b"vide", (width, height), 0),
+        track(b"soun", (0, 0), por),
+    ]
+    .concat();
+    let mdat = boxed(b"mdat", &[7; 300_000]);
+    [boxed(b"ftyp", b"isom"), boxed(b"moov", &moov), mdat].concat()
+}
+
+/// A site of its own (a server) with one file at `/film`.
+async fn site(answer: ResponseTemplate) -> MockServer {
+    let s = MockServer::start().await;
+    Mock::given(path("/film"))
+        .respond_with(answer)
+        .mount(&s)
+        .await;
+    s
+}
+
+fn plays(secs: u32, width: u32, height: u32) -> ResponseTemplate {
+    ResponseTemplate::new(206).set_body_raw(film(secs, width, height), "video/mp4")
+}
+
+async fn seen_by(site: &MockServer) -> usize {
+    site.received_requests().await.unwrap().len()
+}
+
+/// An add-on with these sites' files, each under its label.
+async fn listing(client: &AddonClient, files: &[(&MockServer, &str)]) -> (MockServer, Addon) {
+    let streams: Vec<_> = files
+        .iter()
+        .map(|(site, label)| {
+            serde_json::json!({ "name": label, "url": format!("{}/film", site.uri()) })
+        })
+        .collect();
+    let streams = serde_json::to_string(&streams).unwrap();
+    addon(client, &streams, Duration::ZERO).await
+}
+
+fn film_of<'a>(client: &'a AddonClient, addons: &'a [Addon], prefs: &'a Prefs) -> Ask<'a> {
+    Ask {
+        client,
+        addons,
+        kind: "movie",
+        id: "tt1",
+        prefs,
+        browser: None,
+        timing: quick(),
+    }
+}
+
+fn at(site: &MockServer) -> String {
+    format!("{}/film", site.uri())
+}
+
+/// What real add-ons send: a dead link, a page and a notice of ten seconds, all with a better
+/// label than the one film that plays.
+#[tokio::test]
+async fn a_look_finds_the_one_that_plays() {
+    let client = AddonClient::default();
+    let gone = site(ResponseTemplate::new(403)).await;
+    let page = site(ResponseTemplate::new(200).set_body_raw("<html>login", "text/html")).await;
+    let notice = site(plays(10, 1920, 1080)).await;
+    let fine = site(plays(6000, 1280, 534)).await;
+    let files = [
+        (&gone, "Site 1080p WEB-DL"),
+        (&page, "Site 1080p BluRay"),
+        (&notice, "Site 1080p"),
+        (&fine, "Site 720p"),
+    ];
+    let (_a, a) = listing(&client, &files).await;
+    let (addons, prefs) = ([a], Prefs::default());
+    let batch = next_batch(&Arc::default(), film_of(&client, &addons, &prefs), &[]).await;
+    assert_eq!(batch[0], at(&fine));
+    assert_eq!(batch.len(), 4, "the others are still there, last");
+}
+
+/// The label says 1080p and the file is 720p: the one that really is 1080p goes first.
+#[tokio::test]
+async fn the_file_beats_its_label() {
+    let client = AddonClient::default();
+    let (lies, honest) = (
+        site(plays(6000, 1280, 720)).await,
+        site(plays(6000, 1920, 804)).await,
+    );
+    let files = [(&lies, "Site 1080p WEB-DL"), (&honest, "Site 1080p WEBRip")];
+    let (_a, a) = listing(&client, &files).await;
+    let (addons, prefs) = ([a], Prefs::default());
+    let batch = next_batch(&Arc::default(), film_of(&client, &addons, &prefs), &[]).await;
+    assert_eq!(batch[0], at(&honest));
+}
+
+/// A file seen to be all the person asked for ends the wait for an add-on that hangs.
+#[tokio::test]
+async fn a_sure_thing_ends_the_wait() {
+    let client = AddonClient::default();
+    let fine = site(plays(6000, 1920, 1080)).await;
+    let (_a, a) = listing(&client, &[(&fine, "Site 1080p WEB-DL")]).await;
+    let (_b, slow) = addon(&client, GOOD, Duration::from_secs(4)).await;
+    let (addons, prefs) = ([a, slow], Prefs::default());
+    let ask = Ask {
+        timing: Timing::default(),
+        ..film_of(&client, &addons, &prefs)
+    };
+    let started = Instant::now();
+    assert_eq!(next_batch(&Arc::default(), ask, &[]).await, [at(&fine)]);
+    // Before, the shortest wait was a whole second.
+    assert!(started.elapsed() < Duration::from_millis(900));
+}
+
+/// The budget: one viewer at a time per server, four files a title, none for a page that was
+/// only opened, none at the server the player is about to use, and none where one more request
+/// was already too many.
+#[tokio::test]
+async fn looks_are_few_and_one_at_a_time() {
+    let client = AddonClient::default();
+    let crowded = MockServer::start().await;
+    let slow = plays(6000, 1280, 720).set_delay(Duration::from_millis(400));
+    Mock::given(path_regex("^/"))
+        .respond_with(slow)
+        .mount(&crowded)
+        .await;
+    let streams: Vec<_> = (0..20)
+        .map(|i| serde_json::json!({ "name": "Site 1080p", "url": format!("{}/{i}", crowded.uri()) }))
+        .collect();
+    let streams = serde_json::to_string(&streams).unwrap();
+    let (_a, a) = addon(&client, &streams, Duration::ZERO).await;
+    let (addons, prefs) = ([a], Prefs::default());
+    let ask = film_of(&client, &addons, &prefs);
+    let cache: Arc<SourceCache> = Arc::default();
+    let page = cache.gathering(&ask, |work| {
+        tokio::spawn(work);
+    });
+    page.wait_for_all().await;
+    assert_eq!(seen_by(&crowded).await, 0, "a page opened is no play");
+    next_batch(&cache, ask, &[]).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let looks = seen_by(&crowded).await;
+    assert!((1..=4).contains(&looks), "{looks} looks");
+
+    let busy = MockServer::start().await;
+    Mock::given(path_regex("^/"))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&busy)
+        .await;
+    let streams = streams.replace(&crowded.uri(), &busy.uri());
+    let (_b, b) = addon(&client, &streams, Duration::ZERO).await;
+    let addons = [b];
+    let ask = film_of(&client, &addons, &prefs);
+    let batch = next_batch(&cache, ask, &[]).await;
+    assert_eq!(batch.len(), 12, "it says nothing of the sources");
+    next_batch(&cache, ask, &batch[..1]).await;
+    assert_eq!(seen_by(&busy).await, 1, "asked once, then left alone");
+}
+
+/// A debrid source is never looked at: asking may start a download on the person's account.
+#[tokio::test]
+async fn debrid_sources_are_left_alone() {
+    let client = AddonClient::default();
+    let (one, two) = (
+        site(plays(6000, 1920, 1080)).await,
+        site(plays(6000, 1920, 1080)).await,
+    );
+    let files = [
+        (&one, "[RD+] Site 1080p"),
+        (&two, "[RD download] Site 1080p"),
+    ];
+    let (_a, a) = listing(&client, &files).await;
+    let (addons, prefs) = ([a], Prefs::default());
+    let batch = next_batch(&Arc::default(), film_of(&client, &addons, &prefs), &[]).await;
+    assert_eq!(batch[0], at(&one));
+    assert_eq!(seen_by(&one).await + seen_by(&two).await, 0);
+}
+
+/// A server that nearly always played is not waited for, and one the player is on is not asked
+/// for a second film.
+#[tokio::test]
+async fn a_trusted_server_plays_at_once() {
+    let client = AddonClient::default();
+    // The second one later: of two that are all that was asked, the first seen to play is it.
+    let slow = |ms| plays(6000, 1920, 1080).set_delay(Duration::from_millis(ms));
+    let (one, two) = (site(slow(800)).await, site(slow(1600)).await);
+    let files = [(&one, "Site 1080p WEB-DL"), (&two, "Site 1080p")];
+    let (_a, a) = listing(&client, &files).await;
+    let mut history = History::default();
+    history.addons.insert(
+        tutio_core::autopick::addon_key(&a.transport_url, false),
+        tutio_core::autopick::AddonStat {
+            ok: 6.0,
+            fail: 0.0,
+            avg_ms: 2000.0,
+        },
+    );
+    let (addons, prefs) = ([a], Prefs::default());
+    let ask = film_of(&client, &addons, &prefs);
+    for (history, waits) in [(history, false), (History::default(), true)] {
+        let cache: Arc<SourceCache> = Arc::default();
+        let started = Instant::now();
+        let spawn = |work| {
+            tokio::spawn(work);
+        };
+        let batch = cache.auto_batch(ask, &[], &history, spawn).await.unwrap();
+        assert_eq!(batch[0].stream.url, Some(at(&one)));
+        assert_eq!(started.elapsed() > Duration::from_millis(500), waits);
+    }
+}
+
+/// Many files keep their header after the pictures: one more request, there, reads it. The
+/// headers an add-on asks for go along with both.
+#[tokio::test]
+async fn a_header_at_the_end_is_read_too() {
+    let whole = film(6000, 1920, 804);
+    // The same film as its server keeps it: the pictures (1 MB of them), then the header.
+    let start = [
+        &whole[..12],
+        &1_000_008u32.to_be_bytes(),
+        b"mdat",
+        &[7; 299_980],
+    ]
+    .concat();
+    let header = whole[12..whole.len() - 300_008].to_vec();
+    let at = 12 + 1_000_008;
+    let size = at + header.len();
+    let part = |from: usize, bytes: Vec<u8>| {
+        let range = format!("bytes {from}-{}/{size}", size - 1);
+        Mock::given(path("/film"))
+            .and(matchers::header("range", format!("bytes={from}-").as_str()))
+            .and(matchers::header("referer", "https://site.example/"))
+            .respond_with(
+                ResponseTemplate::new(206)
+                    .insert_header("content-range", range.as_str())
+                    .set_body_raw(bytes, "video/mp4"),
+            )
+    };
+    let server = MockServer::start().await;
+    part(0, start).mount(&server).await;
+    part(at, header).mount(&server).await;
+    let s = serde_json::from_value(serde_json::json!({
+        "url": format!("{}/film", server.uri()),
+        "behaviorHints": {
+            "proxyHeaders": { "request": { "Referer": "https://site.example/" } }
+        }
+    }))
+    .unwrap();
+    let seen = check(&AddonClient::default(), &s).await.unwrap();
+    assert_eq!(seen.verdict, Verdict::Plays);
+    assert_eq!((seen.facts.width, seen.facts.height), (1920, 804));
+    assert_eq!((seen.facts.secs, seen.size), (6000.0, size as u64));
+    assert_eq!(seen.facts.audio, ["por"]);
+    assert_eq!(seen_by(&server).await, 2);
+}
+
+/// Every way a source has of not being a film.
+#[tokio::test]
+async fn a_look_tells_what_is_no_film() {
+    let client = AddonClient::default();
+    let html = "<html>expired</html>";
+    let answers = [
+        (ResponseTemplate::new(404), Verdict::Dead),
+        (ResponseTemplate::new(429), Verdict::Busy),
+        (ResponseTemplate::new(503), Verdict::Busy),
+        (ResponseTemplate::new(200), Verdict::Dead),
+        (
+            ResponseTemplate::new(200).set_body_raw(html, "text/html"),
+            Verdict::Dead,
+        ),
+        // As one server answers: words, called a video.
+        (
+            ResponseTemplate::new(200).set_body_raw("Security error", "video/mp4"),
+            Verdict::Dead,
+        ),
+        (plays(10, 1920, 1080), Verdict::Dead),
+        (plays(6000, 1920, 1080), Verdict::Plays),
+    ];
+    for (i, (answer, verdict)) in answers.into_iter().enumerate() {
+        let server = site(answer).await;
+        let s = serde_json::from_value(serde_json::json!({ "url": at(&server) })).unwrap();
+        let seen = check(&client, &s).await.unwrap();
+        assert_eq!(seen.verdict, verdict, "answer {i}");
+    }
+    let nobody = serde_json::json!({ "url": "http://127.0.0.1:1/film" });
+    let seen = check(&client, &serde_json::from_value(nobody).unwrap()).await;
+    assert_eq!(seen.unwrap().verdict, Verdict::Silent, "or no network here");
+    let torrent = serde_json::json!({ "infoHash": "aa" });
+    let seen = check(&client, &serde_json::from_value(torrent).unwrap()).await;
+    assert!(seen.is_none());
 }

@@ -1,6 +1,7 @@
 //! Facts read from an add-on's free-form stream labels: resolution, seeders, size, and
 //! whether a link is a cinema recording or a torrent.
 
+use super::container::picture_class;
 use crate::types::{Stream, StreamSource, is_web_url};
 
 /// Facts read from an addon's free-form stream labels.
@@ -301,8 +302,12 @@ pub(super) fn playable(s: &Stream) -> bool {
 
 /// Reads a stream's labels (name, title, description, file name) into [`Traits`].
 pub fn traits(s: &Stream) -> Traits {
-    let text = label(s);
-    let (resolution, vague) = resolution(&text);
+    read(s, &label(s))
+}
+
+/// [`traits`], from the stream's [`label`].
+pub(super) fn read(s: &Stream, text: &str) -> Traits {
+    let (resolution, vague) = resolution(text);
     // `.ts` at the end of a file name is a container (MPEG-TS), not a telesync.
     let tags = text
         .split(|c: char| c.is_whitespace())
@@ -324,10 +329,10 @@ pub fn traits(s: &Stream) -> Traits {
         ]
         .iter()
         .any(|w| has_word(&tags, w));
-    let seeders = number_after(&text, "👤")
-        .or_else(|| number_after(&text, "👥"))
-        .or_else(|| number_after(&text, "seeders"))
-        .or_else(|| number_after(&text, "seeds"))
+    let seeders = number_after(text, "👤")
+        .or_else(|| number_after(text, "👥"))
+        .or_else(|| number_after(text, "seeders"))
+        .or_else(|| number_after(text, "seeds"))
         .map(|n| n as u32);
     // Zero is how some add-ons say "unknown": the label may still name the size.
     let size_gb = s
@@ -335,14 +340,14 @@ pub fn traits(s: &Stream) -> Traits {
         .video_size
         .filter(|&bytes| bytes > 0)
         .map(|b| b as f64 / 1e9)
-        .or_else(|| size_after(&text, "💾"))
+        .or_else(|| size_after(text, "💾"))
         .or_else(|| {
             text.split_once("📦")
                 .and_then(|(_, after)| loose_size(after))
         })
-        .or_else(|| loose_size(&text));
+        .or_else(|| loose_size(text));
     let torrent = is_torrent(s);
-    let any = |words: &[&str]| words.iter().any(|w| has_word(&text, w));
+    let any = |words: &[&str]| words.iter().any(|w| has_word(text, w));
     let hdr = any(&["hdr", "hdr10", "hdr10plus"]);
     Traits {
         resolution,
@@ -351,12 +356,9 @@ pub fn traits(s: &Stream) -> Traits {
         size_gb,
         low_quality,
         torrent,
-        cache: cache(
-            s.name.as_deref().unwrap_or_default(),
-            s.description.as_deref().unwrap_or_default(),
-        ),
+        cache: cache_of(s),
         source: release(&tags),
-        episodes: episode_tags(&text),
+        episodes: episode_tags(text),
         three_d: any(&["3d", "hsbs", "half-sbs", "h-sbs", "half-ou", "h-ou"]),
         av1: any(&["av1"]),
         dolby_vision_only: !hdr && any(&["dv", "dovi", "dolby vision", "dolbyvision"]),
@@ -370,15 +372,7 @@ pub fn traits(s: &Stream) -> Traits {
 /// Remastered 1080p"). True when it is only a word ([`Traits::vague`]).
 fn resolution(text: &str) -> (u32, bool) {
     if let Some((width, height)) = frame(text) {
-        // Wide films are cut in height, square pictures in width: the larger class is theirs.
-        let class = match (width, height) {
-            (3000.., _) | (_, 2000..) => 2160,
-            (2300.., _) | (_, 1300..) => 1440,
-            (1700.., _) | (_, 1000..) => 1080,
-            (1100.., _) | (_, 700..) => 720,
-            _ => 480,
-        };
-        return (class, false);
+        return (picture_class(width, height), false);
     }
     let any = |words: &[&str]| words.iter().any(|w| has_word(text, w));
     for usual in [2160, 1440, 1080, 720] {
@@ -488,6 +482,14 @@ fn last_number(text: &str) -> Option<f64> {
     format!("{int}.{decimals}").parse().ok()
 }
 
+/// [`Traits::cache`] alone.
+pub(super) fn cache_of(s: &Stream) -> Cache {
+    cache(
+        s.name.as_deref().unwrap_or_default(),
+        s.description.as_deref().unwrap_or_default(),
+    )
+}
+
 /// What a debrid addon says about its copy, in the link's name (the film's title is never
 /// there, so "Instant Family" can't read as cached). Formats, from each addon's source:
 /// - Torrentio, Jackettio: `[RD+] Torrentio` cached, `[RD download] Torrentio` not (codes RD,
@@ -532,6 +534,33 @@ fn cache(name: &str, description: &str) -> Cache {
 const DEBRID_CODES: &[&str] = &[
     "rd", "pm", "ad", "dl", "ed", "oc", "tb", "trb", "putio", "hw", "pp", "pkp", "db", "dbr", "dr",
 ];
+
+/// Whether a debrid service may be the one that answers for this link: by a mark of its copy, a
+/// service's code (`[RD] …`, with no word on the copy) or a service's name in the address. In
+/// doubt it is: asking for such a link may start a download on the person's account.
+pub(super) fn maybe_debrid(s: &Stream) -> bool {
+    let name = s.name.as_deref().unwrap_or_default().to_lowercase();
+    let coded = |code: &&str| {
+        let after = name.split(&format!("[{code}")).nth(1);
+        after.is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric()))
+    };
+    let named = |text: &str| {
+        let services = [
+            "debrid",
+            "premiumize",
+            "torbox",
+            "offcloud",
+            "put.io",
+            "putio",
+        ];
+        services.iter().any(|service| text.contains(service))
+    };
+    cache_of(s) != Cache::Unknown
+        || s.info_hash.is_some()
+        || DEBRID_CODES.iter().any(coded)
+        || named(&name)
+        || s.url.as_ref().is_some_and(|u| named(&u.to_lowercase()))
+}
 
 /// Whether the link is a torrent (played through the built-in engine).
 pub(super) fn is_torrent(s: &Stream) -> bool {

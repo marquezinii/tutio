@@ -281,6 +281,52 @@ fn the_corpus_prefers_v2() {
     assert!(new.share(Verdict::WrongEpisode) <= 0.01);
 }
 
+/// Looking at the files before choosing pays for itself where many web links are dead, as they
+/// really are: fewer failures in front of the person, no good evening lost, no longer a wait.
+#[test]
+fn a_look_saves_failures_where_many_are_dead() {
+    let corpus = world::generated_in(&world::Model::half_dead_web(), CORPUS, SEED);
+    // Only the evenings with something to look at.
+    let web = |s: &&Scenario| {
+        let mut links = s.addons.iter().flat_map(|a| &a.links);
+        links.any(|l| tutio_core::autopick::may_look(&l.stream))
+    };
+    let evenings: Vec<&Scenario> = corpus.iter().filter(web).collect();
+    println!(
+        "\n### Half of the web links dead ({} evenings with some)\n",
+        evenings.len()
+    );
+    println!("| choice | good | median s | p90 s | attempts | first one plays |");
+    println!("|---|---|---|---|---|---|");
+    let row = |name: &str, play: &dyn Fn(&Scenario) -> Session| {
+        let (mut t, mut at_once) = (Totals::default(), 0);
+        for s in &evenings {
+            let session = play(s);
+            at_once += (session.attempts == 1 && session.verdict == Verdict::Good) as usize;
+            t.add(s, &session);
+        }
+        println!(
+            "| {name} | {} | {:.1} | {:.1} | {:.2} | {} |",
+            pct(t.share(Verdict::Good)),
+            t.percentile(0.5),
+            t.percentile(0.9),
+            t.attempts as f64 / t.n as f64,
+            pct(at_once as f64 / t.n as f64),
+        );
+        t
+    };
+    let labels = row("labels alone", &|s| sim::play_unseen(s, 0));
+    let looked = row("the files looked at first", &|s| sim::play(s, Strategy::V2));
+    row("page open 6 s, labels alone", &|s| {
+        sim::play_unseen(s, 6000)
+    });
+    row("page open 6 s, looked at", &|s| {
+        sim::play_after(s, Strategy::V2, 6000)
+    });
+    assert!(looked.attempts < labels.attempts);
+    assert!(looked.share(Verdict::Good) + 0.01 >= labels.share(Verdict::Good));
+}
+
 /// Diagnosis: the evenings where v1 did well and today's choice did not, side by side.
 #[test]
 #[ignore = "diagnosis: run with --ignored --nocapture"]
@@ -426,6 +472,11 @@ fn alternatives() {
         serial.add(s, &sim::play(s, Strategy::V2));
     }
     rows.push(("v2, one link at a time".into(), serial));
+    let mut unseen = Totals::default();
+    for s in &corpus {
+        unseen.add(s, &sim::play_unseen(s, 0));
+    }
+    rows.push(("v2, labels alone, no file looked at first".into(), unseen));
     // Not a what-if: the title's page asks the addons as it opens.
     for ahead in [3000, 6000] {
         let mut t = Totals::default();

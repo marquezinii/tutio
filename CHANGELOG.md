@@ -4,6 +4,12 @@ What changed for people using Tutio, newest first. Only the latest releases are 
 version, with its files, is on [GitHub](https://github.com/marquezinii/tutio/releases). Version
 numbers are stamped by CI when a release is published.
 
+## Next release
+
+- **Automatic mode checks before it chooses.** Tutio looks at the start of the best files first, so it
+  skips the ones that don't open, the ten-second notices and the "1080p" that isn't. Fewer failed
+  tries before the film starts.
+
 ## December 27, 2026 (v1.1044243.2026)
 
 **Tutio is now in beta.** It is ready for every day; bug reports are as welcome as ever.

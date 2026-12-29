@@ -938,6 +938,15 @@ impl Default for Model {
 }
 
 impl Model {
+    /// Web add-ons as they were on 2026-12-29 in a Brazilian household (`docs/autopick.md`,
+    /// *Reading the file*): half of the web links opened didn't play.
+    pub fn half_dead_web() -> Self {
+        Self {
+            web: [0.50, 0.44, 0.06],
+            ..Self::default()
+        }
+    }
+
     /// A world where labels say much less: most uncached links unmarked, many wrong episodes
     /// and foreign dubs untagged, histories that no longer match the addons.
     pub fn harsh() -> Self {

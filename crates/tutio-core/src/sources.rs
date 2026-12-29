@@ -3,15 +3,20 @@
 //! and the reports that teach the ranking what plays here. The ranking itself is
 //! [`crate::autopick`]; this is what the apps' shell and the browser's commands share.
 
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use futures::FutureExt;
 
 use crate::Addon;
 use crate::addon::AddonClient;
 use crate::aggregate::AddonResult;
-use crate::autopick::{self, BrowserCaps, Candidate, Found, Gathering, History, Prefs, Timing};
+use crate::autopick::{
+    self, BrowserCaps, Candidate, Found, Gathering, History, Looks, Prefs, Sure, Timing,
+};
 use crate::error::{Error, Result};
-use crate::rt::BoxFuture;
+use crate::rt::{self, BoxFuture};
 use crate::store::Store;
 use crate::types::Stream;
 
@@ -24,6 +29,11 @@ const KEEP: usize = 8;
 /// At most this many sources go to the player at once; it asks again (without the ones it
 /// tried) when they all failed.
 pub const BATCH: usize = 12;
+/// Once the wait for the add-ons is over, how much longer the choice may wait for a look at a file
+/// ([`Looks`]). Over recorded evenings less found fewer that play, and more found no other
+/// (`docs/autopick.md`, *Reading the file*). Shorter than the player waits before it goes on down
+/// its old list (`REASK_MS`).
+const LOOK_FOR: Duration = Duration::from_millis(1200);
 
 /// What a title's gathering is kept by. The add-on list is part of it: one turned off must not
 /// keep serving sources.
@@ -68,6 +78,7 @@ impl Ask<'_> {
 pub struct SourceCache {
     /// By [`Ask::key`], the oldest first.
     entries: Mutex<Vec<(String, Arc<Gathering>)>>,
+    looks: Arc<Looks>,
     /// How long an add-on that failed is left alone before a later play asks it again.
     ask_again_after: Duration,
 }
@@ -82,6 +93,7 @@ impl SourceCache {
     pub fn asking_again_after(ask_again_after: Duration) -> Self {
         Self {
             entries: Mutex::default(),
+            looks: Arc::default(),
             ask_again_after,
         }
     }
@@ -151,22 +163,90 @@ impl SourceCache {
     /// waits for slower add-ons as [`Ask::timing`] says, and for every one while there is
     /// nothing left to try. With nothing to try at all and add-ons that never answered, it is
     /// an error (`sources_unanswered`): nobody said that there is no source.
+    ///
+    /// The files of the best few are looked at meanwhile, and one seen to be all the person
+    /// asked for ends every wait. When it returns, the next ones go on being looked at: should
+    /// the first fail, the next choice already knows.
     pub async fn auto_batch(
         &self,
         ask: Ask<'_>,
         exclude: &[String],
         history: &History,
-        spawn: impl FnOnce(BoxFuture<()>),
+        spawn: impl Fn(BoxFuture<()>),
     ) -> Result<Vec<Candidate>> {
-        let gathering = self.gathering(&ask, spawn);
-        let found = gathering
-            .wait(ask.timing, |f| {
-                autopick::worth(f, history, ask.prefs, |s| {
-                    !tried(s, exclude) && ask.plays(s)
-                })
+        let gathering = self.gathering(&ask, &spawn);
+        let judge = |f: &Found| {
+            autopick::worth(f, history, ask.prefs, |s| {
+                !tried(s, exclude) && ask.plays(s)
             })
-            .await;
-        let next = batch(&found, history, ask.prefs, exclude, ask.browser);
+        };
+        let mut history = History {
+            checks: self.looks.seen(),
+            ..history.clone()
+        };
+        let mut window = pin!(gathering.wait(ask.timing, judge).fuse());
+        // What the wait for the add-ons ended with, and until when a look is waited for.
+        let mut over = None;
+        let next = loop {
+            let answered = gathering.news();
+            let found = match &over {
+                Some((found, _)) => Vec::clone(found),
+                None => gathering.so_far(),
+            };
+            let next = batch(&found, &history, ask.prefs, exclude, ask.browser);
+            let sure = next
+                .first()
+                .map(|best| autopick::sure(best, &history, ask.prefs));
+            // Only a look that could change the choice is worth waiting for: at the best one when
+            // there is another to take its place, or at one that would pass it if its label
+            // proves true.
+            let unseen = next.len() > 1
+                && match sure {
+                    Some(Sure::Unseen) => true,
+                    Some(Sure::Enough) => self.looks.may_pass(&next, ask.prefs),
+                    _ => false,
+                };
+            let late = match &over {
+                Some((_, until)) => *until <= rt::Instant::now() || !unseen,
+                None => false,
+            };
+            if late || sure == Some(Sure::Settled) {
+                break next;
+            }
+            // In a browser nothing can be looked at.
+            if ask.browser.is_none() {
+                self.looks.look(ask.client, &next, None, &spawn);
+            }
+            let looked = self.looks.news();
+            // One may have ended while the list was being ordered.
+            let seen = self.looks.seen();
+            if seen != history.checks {
+                history.checks = seen;
+                continue;
+            }
+            if over.is_some() && self.looks.idle() {
+                // Its server is not to be asked now: the label's word will have to do.
+                break next;
+            }
+            match &over {
+                None => {
+                    futures::select! {
+                        found = window => over = Some((found, rt::Instant::now() + LOOK_FOR)),
+                        () = looked.fuse() => {}
+                        () = answered.fuse() => {}
+                    }
+                }
+                Some((_, until)) => {
+                    let _ = rt::timeout_at(*until, looked).await;
+                }
+            }
+            history.checks = self.looks.seen();
+        };
+        if let Some(best) = next.first().filter(|_| ask.browser.is_none()) {
+            self.looks.make_way(&best.stream);
+            self.looks
+                .look(ask.client, &next, Some(&best.stream), &spawn);
+        }
         if next.is_empty() && exclude.is_empty() && gathering.unanswered() {
             return Err(Error::Invalid("sources_unanswered".into()));
         }

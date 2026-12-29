@@ -246,6 +246,11 @@ The default way of playing: Tutio gathers every **Source**, ranks them and start
 moving on to the next by itself when one fails.
 _Avoid_: autoplay (that is the next-episode countdown), autopick (only the code module's name)
 
+**Look** (olhada no arquivo):
+**Automatic mode** asking for the first bytes of a web **Source**'s file before choosing, to know
+whether it plays and what it really is. Never shown to people as a word of ours.
+_Avoid_: probe, health check, ping
+
 **Manual mode** (fontes: manual):
 Playing by choosing a **Source** from the list, grouped by **Add-on**.
 _Avoid_: advanced mode

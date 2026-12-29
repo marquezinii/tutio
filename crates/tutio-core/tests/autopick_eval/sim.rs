@@ -4,9 +4,10 @@
 
 use std::collections::HashMap;
 
+use tutio_core::autopick::container::Facts;
 use tutio_core::autopick::{
-    self, AddonStat, Found, History, Prefs, Quality, SourceStat, Timing, Worth, addon_key,
-    source_key,
+    self, AddonStat, Candidate, Check, Found, History, Prefs, Quality, SourceStat, Sure, Timing,
+    Worth, addon_key, source_key,
 };
 use tutio_core::types::Stream;
 
@@ -22,7 +23,7 @@ pub enum Strategy {
     V1,
     /// Today's ranking, with the old gathering window and player: the ranking's share alone.
     V2RankOnly,
-    /// Everything as it is now: ranking, gathering, player.
+    /// Everything as it is now: ranking, gathering, looks at the files, player.
     V2,
 }
 
@@ -41,6 +42,10 @@ impl Strategy {
         self == Self::V2
     }
     fn new_window(self) -> bool {
+        self == Self::V2
+    }
+    /// Files are looked at before they are chosen.
+    fn looks(self) -> bool {
         self == Self::V2
     }
 }
@@ -347,9 +352,167 @@ pub fn play(s: &Scenario, strategy: Strategy) -> Session {
     play_after(s, strategy, 0)
 }
 
+/// The app's looks at the files before it chooses (`autopick::Looks`, and the loop around them
+/// in `SourceCache::auto_batch`), on the simulator's clock. Only plain web links are looked at;
+/// each addon is one server.
+struct Looks<'a> {
+    s: &'a Scenario,
+    truth: &'a HashMap<String, &'a Truth>,
+    /// By link key: when the look ends, on whose server, and what it says.
+    started: HashMap<String, (u64, String, Check)>,
+}
+
+impl<'a> Looks<'a> {
+    const AT_ONCE: usize = 2;
+    const A_TITLE: usize = 4;
+    const REACH: usize = 6;
+    const LOOK_FOR: u64 = 1200;
+
+    fn new(s: &'a Scenario, truth: &'a HashMap<String, &'a Truth>) -> Self {
+        Self {
+            s,
+            truth,
+            started: HashMap::new(),
+        }
+    }
+
+    /// How long a look takes and what it sees. It reads the picture and whether the link answers;
+    /// not the episode, the audio (rippers seldom write it) nor whether this device decodes it.
+    fn look(&self, stream: &Stream) -> (u64, Check) {
+        let t = self.truth[&source_key(stream)];
+        let undecodable = self.s.mobile && autopick::traits(stream).av1;
+        let (took, verdict) = match t.outcome {
+            Outcome::Plays(time) => (time / 2, autopick::Verdict::Plays),
+            Outcome::Fails(time) if undecodable => (time / 2, autopick::Verdict::Plays),
+            Outcome::Fails(time) => (time / 2, autopick::Verdict::Dead),
+            Outcome::Stalls => (8000, autopick::Verdict::Silent),
+            _ => (time_of(t) / 2, autopick::Verdict::Dead),
+        };
+        let facts = if verdict == autopick::Verdict::Plays {
+            Facts {
+                width: t.resolution * 16 / 9,
+                height: t.resolution,
+                secs: 5400.0,
+                audio: Vec::new(),
+            }
+        } else {
+            Facts::default()
+        };
+        let check = Check {
+            verdict,
+            facts,
+            size: 0,
+            kbps: 0,
+            first_ms: took as u32,
+        };
+        (took, check)
+    }
+
+    fn running(&self, now: u64) -> impl Iterator<Item = (&String, &(u64, String, Check))> {
+        self.started.iter().filter(move |(_, look)| look.0 > now)
+    }
+
+    fn start(&mut self, order: &[Candidate], playing: Option<&str>, now: u64) {
+        for c in order.iter().take(Self::REACH) {
+            if self.running(now).count() >= Self::AT_ONCE || self.started.len() >= Self::A_TITLE {
+                return;
+            }
+            let key = source_key(&c.stream);
+            let taken = playing == Some(c.addon_url.as_str())
+                || self.running(now).any(|(_, look)| look.1 == c.addon_url);
+            if !autopick::may_look(&c.stream) || taken || self.started.contains_key(&key) {
+                continue;
+            }
+            let (took, check) = self.look(&c.stream);
+            let look = (now + took, c.addon_url.clone(), check);
+            self.started.insert(key, look);
+        }
+    }
+
+    /// The choice asked for at `from`, with the wait for the addons over at `over` (or before):
+    /// when it is made, and the order to try.
+    fn choose(
+        &mut self,
+        prefs: &Prefs,
+        history: &History,
+        tried: &[String],
+        from: u64,
+        over: u64,
+    ) -> (u64, Vec<(String, Stream)>) {
+        let mut now = from;
+        let mut history = history.clone();
+        let next = loop {
+            let heard: Vec<usize> = (0..self.s.addons.len())
+                .filter(|i| self.s.addons[*i].answer_ms <= now.min(over))
+                .filter(|i| self.s.addons[*i].answer_ms <= request_timeout(Strategy::V2))
+                .collect();
+            let ended = self.started.iter().filter(|(_, look)| look.0 <= now);
+            history.checks = ended.map(|(k, look)| (k.clone(), look.2.clone())).collect();
+            let mut next = autopick::rank_left(&found(self.s, &heard), &history, prefs, |st| {
+                tried.contains(&source_key(st))
+            });
+            next.retain(|c| !tried.contains(&source_key(&c.stream)));
+            next.truncate(BATCH);
+            let sure = next
+                .first()
+                .map(|best| autopick::sure(best, &history, prefs));
+            let rival = |c: &Candidate| {
+                autopick::may_pass(c, &next[0], prefs)
+                    && self.running(now).any(|(k, _)| *k == source_key(&c.stream))
+            };
+            let unseen = next.len() > 1
+                && match sure {
+                    Some(Sure::Unseen) => true,
+                    Some(Sure::Enough) => next.iter().skip(1).take(Self::REACH).any(rival),
+                    _ => false,
+                };
+            let until = over + Self::LOOK_FOR;
+            if sure == Some(Sure::Settled) || (now >= over && (now >= until || !unseen)) {
+                break next;
+            }
+            self.start(&next, None, now);
+            let ends = self.running(now).map(|(_, look)| look.0).min();
+            if now >= over && ends.is_none() {
+                break next;
+            }
+            let answers = self.s.addons.iter().map(|a| a.answer_ms);
+            let answer = answers.filter(|t| *t > now && *t <= over).min();
+            let latest = if now < over { over } else { until };
+            now = latest
+                .min(ends.unwrap_or(latest))
+                .min(answer.unwrap_or(latest));
+        };
+        // Beside the player: the next ones, never at its server.
+        if let Some(best) = next.first() {
+            let playing = best.addon_url.clone();
+            self.started
+                .retain(|_, look| look.0 <= now || look.1 != playing);
+            self.start(&next, Some(&playing), now);
+        }
+        (
+            now,
+            next.into_iter().map(|c| (c.addon_url, c.stream)).collect(),
+        )
+    }
+}
+
+/// When a link ends, whichever way.
+fn time_of(t: &Truth) -> u64 {
+    end(t).0
+}
+
 /// The evening when the addons were asked `ahead` ms before play was pressed (the title's page
 /// was open).
 pub fn play_after(s: &Scenario, strategy: Strategy, ahead: u64) -> Session {
+    evening(s, strategy, ahead, strategy.looks())
+}
+
+/// Today's choice by labels and history alone, no file looked at first.
+pub fn play_unseen(s: &Scenario, ahead: u64) -> Session {
+    evening(s, Strategy::V2, ahead, false)
+}
+
+fn evening(s: &Scenario, strategy: Strategy, ahead: u64, looking: bool) -> Session {
     let prefs = prefs_v2(s);
     let (gather_ms, mut heard) = window(s, strategy, &prefs);
     if ahead > gather_ms {
@@ -361,12 +524,35 @@ pub fn play_after(s: &Scenario, strategy: Strategy, ahead: u64) -> Session {
     let truth = truths(s);
     let mut history = history_v2(s);
     let mut ms = gather_ms.saturating_sub(ahead);
+    let mut looks = looking.then(|| Looks::new(s, &truth));
     let mut attempts = 0;
     let mut tried: Vec<String> = Vec::new();
     // Today's player asks for the best links left after every failure; the old one had a batch.
     let batches = if strategy.new_player() { MAX_TRIES } else { 1 };
     for batch in 0..batches {
-        let queue = if batch == 0 {
+        let queue = if let Some(looks) = &mut looks {
+            // Everything on the add-ons' clock, which starts `ahead` of the player's.
+            let from = ahead + ms * (batch > 0) as u64;
+            let mut over = if batch == 0 {
+                gather_ms.max(ahead)
+            } else {
+                from
+            };
+            let (mut at, mut queue) = looks.choose(&prefs, &history, &tried, from, over);
+            let last = s
+                .addons
+                .iter()
+                .map(|a| a.answer_ms)
+                .filter(|t| *t <= request_timeout(strategy));
+            let last = last.max().unwrap_or(0);
+            // As below: nothing left, and add-ons still asking.
+            if queue.is_empty() && last > at {
+                over = last;
+                (at, queue) = looks.choose(&prefs, &history, &tried, last, over);
+            }
+            ms = at.saturating_sub(ahead);
+            queue
+        } else if batch == 0 {
             order(s, strategy, &first, &history, &tried)
         } else {
             // The addons the window cut off kept answering meanwhile: their links joined.
