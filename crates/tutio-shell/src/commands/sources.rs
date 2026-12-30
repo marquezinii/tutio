@@ -111,7 +111,9 @@ pub async fn source_report(
         };
         let store = state.store.lock().unwrap();
         let picked = state.sources.picked(&store, &here, &ask, &source);
-        picked.map_err(err)?;
+        if let Err(e) = picked {
+            tracing::warn!(error = %e, "a pick by hand taught nothing");
+        }
     }
     let report = Report {
         source: &source,

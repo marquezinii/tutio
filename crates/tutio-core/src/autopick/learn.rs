@@ -9,7 +9,6 @@
 //! Everything is a record like an add-on's ([`AddonStat`]), kept by [`super::History`] on this
 //! device alone. Pure: no database, no network, no clock (`docs/autopick.md`, *What it learns*).
 
-use super::check::SLOW;
 use super::{AddonStat, Check, History, Prefs, Traits, Verdict, addon_key, server_key, traits};
 use crate::types::Stream;
 
@@ -30,6 +29,15 @@ impl Heard {
             ok: f64::from(ok),
             fail: f64::from(!ok),
             ms: if ok { ms } else { 0 },
+        }
+    }
+
+    /// Worth `share` of a play.
+    fn scaled(self, share: f64) -> Self {
+        Self {
+            ok: self.ok * share,
+            fail: self.fail * share,
+            ..self
         }
     }
 
@@ -80,7 +88,10 @@ impl Usually {
     }
 
     fn counting(self, ok: f64, fail: f64) -> f64 {
-        (ok + self.weight * self.holds) / (ok + fail + self.weight)
+        // `(ok + weight * holds) / (ok + fail + weight)`, written so that nothing seen is exactly
+        // what it usually is.
+        let moved = ok * (1.0 - self.holds) - fail * self.holds;
+        self.holds + moved / (ok + fail + self.weight)
     }
 }
 
@@ -89,6 +100,9 @@ impl Usually {
 const PASSES: Usually = Usually::new(0.95, 1.5);
 /// A network, or a server, sends film as fast as it goes by.
 const KEEPS_UP: Usually = Usually::new(0.92, 1.0);
+
+/// Whether a source plays, before anything was seen of it here.
+const UNKNOWN: f64 = 0.5;
 
 /// What a certainty lost or gained is worth in points, as for an add-on's record.
 const WORTH: f64 = 40.0;
@@ -195,6 +209,19 @@ impl History {
         keys.find_map(|k| self.addons.get(&on_network(network, &k)))
     }
 
+    /// How much of a play one more failure here says of the server. A network that never let it
+    /// through, when it plays on others, has one reason for it however often somebody tries: each
+    /// failure says half as much as the one before.
+    fn news(&self, via: Via<'_>) -> f64 {
+        let plays_elsewhere = self.plays(via).is_some_and(|plays| plays > UNKNOWN);
+        let here = self.on_this_network(via).copied().unwrap_or_default();
+        // Only a picture that came leaves a time.
+        if self.network.is_none() || !plays_elsewhere || here.avg_ms > 0.0 {
+            return 1.0;
+        }
+        0.5f64.powf(1.0 + here.ok + here.fail)
+    }
+
     fn decodes(&self, format: Format, mobile: bool) -> f64 {
         format.usually(mobile).with(self.addons.get(format.key()))
     }
@@ -294,9 +321,11 @@ pub(super) fn kbps(t: &Traits, resolution: u32, prefs: &Prefs, check: Option<&Ch
 }
 
 /// By the size on the label, for a file that lasts `secs`. The size of a pack says nothing of one
-/// `episode`'s.
+/// `episode`'s: a torrent that names no episode is one, and so is a copy of it on a debrid
+/// service, which names its season.
 fn label_kbps(t: &Traits, episode: bool, secs: f64) -> Option<u32> {
-    let pack = episode && t.torrent && t.episodes.episodes.is_empty();
+    let whole = t.torrent || !t.episodes.seasons.is_empty();
+    let pack = episode && whole && t.episodes.episodes.is_empty();
     let gb = t.size_gb.filter(|_| !pack && secs >= 60.0)?;
     Some((gb * 8.0 * 1024.0 * 1024.0 / secs) as u32)
 }
@@ -342,14 +371,15 @@ pub fn start_lessons(
     let (origin, passed, all) = match start {
         Start::Played(ms) => (Some(Heard::of(true, ms)), Heard::of(true, ms), 1.0),
         Start::Failed => {
-            let plays = history.plays(via).unwrap_or(0.5);
+            let plays = history.plays(via).unwrap_or(UNKNOWN);
             // Without a network's name there is nothing to tell it from the server.
             let passes = history
                 .network
                 .as_ref()
                 .map_or(1.0, |_| history.passes(via));
             let all = plays * passes * decoded;
-            (Some(blame(plays, all)), blame(passes, all), all)
+            let origin = blame(plays, all).scaled(history.news(via));
+            (Some(origin), blame(passes, all), all)
         }
         // The file came: its server and the network did their part.
         Start::Undecoded => (None, Heard::default(), decoded),
@@ -446,8 +476,9 @@ fn pace_lessons(history: &History, via: Via<'_>, kbps: u32, kept_up: bool) -> Ve
 
 /// What a look at a file teaches ([`Check`]) when the player never came to that source: whether
 /// its server answers, and how fast. This is how an add-on that failed here last week shows that
-/// it works again, without anybody having to sit through the try. Half a play's worth: a look is
-/// no player.
+/// it works again, without anybody having to sit through the try. Half a play's worth, and what
+/// goes well only takes back what went wrong before: a file that opens may still never play, or
+/// start fast and stop later, so a look alone makes no add-on trusted and no network fast.
 pub fn look_lessons(history: &History, via: Via<'_>, check: &Check) -> Vec<(String, Heard)> {
     let start = match check.verdict {
         Verdict::Plays => Start::Played(0),
@@ -456,14 +487,24 @@ pub fn look_lessons(history: &History, via: Via<'_>, check: &Check) -> Vec<(Stri
         Verdict::Busy | Verdict::Silent => return Vec::new(),
     };
     let mut lessons = start_lessons(history, via, &Traits::default(), false, start);
+    if check.verdict == Verdict::Plays {
+        // The nearer to what nobody knows, the smaller the step: it never goes past it.
+        let short = |plays: f64| ((UNKNOWN - plays) * 10.0).clamp(0.0, 1.0);
+        let server = history.plays(via).map_or(0.0, short);
+        let network = f64::from(history.passes(via) < PASSES.holds);
+        for (key, heard) in &mut lessons {
+            let on_network = key.starts_with(NETWORK_MARK);
+            *heard = heard.scaled(if on_network { network } else { server });
+        }
+        lessons.retain(|(_, heard)| heard.ok > 0.0);
+    }
     if let (Some(kbps), Some(pace)) = (check.needs_kbps(), check.pace())
-        && !(1.0..SLOW).contains(&pace)
+        && pace < 1.0
     {
-        lessons.extend(pace_lessons(history, via, kbps, pace >= SLOW));
+        lessons.extend(pace_lessons(history, via, kbps, false));
     }
     for (_, heard) in &mut lessons {
-        heard.ok *= 0.5;
-        heard.fail *= 0.5;
+        *heard = heard.scaled(0.5);
     }
     lessons
 }
@@ -508,6 +549,7 @@ mod tests {
         let t = read("AV1 2160p DV");
         for history in [History::default(), on("home")] {
             assert_eq!(history.points(WEB, &t, 2160, 20_000, true), 0.0);
+            assert_eq!(history.points(WEB, &read("1080p"), 1080, 5000, false), 0.0);
             assert_eq!(history.avg_ms(WEB), 0.0);
             assert_eq!(history.chance(WEB), None);
         }
@@ -537,6 +579,32 @@ mod tests {
         }
         let home = history.chance(WEB).unwrap();
         assert!(before - home < 0.15, "{home}, {before} before");
+    }
+
+    /// However long the stay: a hotel that never let the add-on through says little of it.
+    #[test]
+    fn a_bad_network_does_not_spoil_home() {
+        let mut history = on("home");
+        for _ in 0..12 {
+            start(&mut history, WEB, "1080p", Start::Played(2000));
+        }
+        let before = history.chance(WEB).unwrap();
+        history.network = Some("hotel".into());
+        for failures in 1..=20 {
+            start(&mut history, WEB, "1080p", Start::Failed);
+            history.network = Some("home".into());
+            let home = history.chance(WEB).unwrap();
+            assert!(home > before - 0.1, "{home} after {failures}");
+            history.network = Some("hotel".into());
+        }
+        assert!(history.chance(WEB).unwrap() < 0.4);
+        // Where it did play, its failures are its own.
+        history.network = Some("home".into());
+        for _ in 0..6 {
+            start(&mut history, WEB, "1080p", Start::Failed);
+        }
+        let broken = history.chance(WEB).unwrap();
+        assert!(broken < 0.6, "{broken}");
     }
 
     /// The first failure of an add-on nobody knows is mostly its own.
@@ -639,6 +707,39 @@ mod tests {
         }
     }
 
+    /// Files that open and never play: a look can't speak louder than the player. Nor does it
+    /// make an add-on trusted that never played here, or a network fast.
+    #[test]
+    fn a_look_is_no_player() {
+        let fine = Check {
+            verdict: Verdict::Plays,
+            facts: super::super::container::Facts {
+                secs: 6000.0,
+                ..Default::default()
+            },
+            size: 6_000_000_000,
+            kbps: 90_000,
+            first_ms: 300,
+        };
+        let look = |history: &mut History| {
+            let lessons = look_lessons(history, WEB, &fine);
+            hear(history, lessons);
+        };
+        let mut never = on("home");
+        let mut unknown = on("home");
+        for _ in 0..12 {
+            start(&mut never, WEB, "1080p", Start::Failed);
+            for _ in 0..3 {
+                look(&mut never);
+                look(&mut unknown);
+            }
+        }
+        let chance = never.chance(WEB).unwrap();
+        assert!(chance <= 0.5, "{chance}");
+        assert!(unknown.chance(WEB).is_none_or(|plays| plays <= 0.5));
+        assert_eq!(unknown.points(WEB, &read("1080p"), 1080, 8000, false), 0.0);
+    }
+
     /// Two hours in 12 GB, an episode in 1 GB; a season's size is nobody's.
     #[test]
     fn a_pace_is_read_from_the_size_and_the_length() {
@@ -657,6 +758,16 @@ mod tests {
         assert!((14_000..15_500).contains(&of("Film 1080p 💾 12 GB", &film)));
         assert!((5000..6000).contains(&of("Show S01E02 1080p 💾 1 GB", &episode)));
         assert_eq!(of("Show S01 1080p 💾 40 GB", &episode), usual_kbps(1080));
+        // A debrid copy of the pack, whose label is the pack's; an episode's own file.
+        let web = |label: &str| {
+            let s: Stream = serde_json::from_value(
+                serde_json::json!({ "title": label, "url": "https://a.example/1" }),
+            )
+            .unwrap();
+            kbps(&traits(&s), 1080, &episode, None)
+        };
+        assert_eq!(web("Show S01 1080p 💾 40 GB"), usual_kbps(1080));
+        assert!((5000..6000).contains(&web("Episode 2 1080p 💾 1 GB")));
         assert_eq!(of("Film 1080p", &film), usual_kbps(1080));
         assert_eq!((pace_of(0), pace_of(5000), pace_of(900_000)), (0, 2, 6));
     }

@@ -92,6 +92,15 @@ export const source = (file: string, filename = `${file}.wav`) => ({
   servers: [] as string[],
 });
 
+/** The film playing drops, as a `<video>` says it when the connection goes. */
+export const drop = (page: Page) =>
+  page.evaluate(() => {
+    const video = document.querySelector("video")!;
+    Object.defineProperty(video, "error", { configurable: true, value: { code: MediaError.MEDIA_ERR_NETWORK } });
+    video.dispatchEvent(new Event("error"));
+    delete (video as { error?: unknown }).error;
+  });
+
 /** An add-on's answer in the list of sources (`streams` answers a list of these). */
 export const sourcesOf = (addonName: string, data: object[], onlyInApp = 0) => ({
   result: { addonName, addonUrl: `https://${addonName.toLowerCase()}.example/manifest.json`, status: "ok", data },

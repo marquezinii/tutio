@@ -312,6 +312,8 @@
   const stalled = new StallWatch(() => {
     if (fallback && !exiting && !ending) failed(t("player.stalled"));
   });
+  // The source picked by hand that automatic mode was told of: once, however often it is reopened.
+  let pickTold = "";
   // How the source playing goes on, for automatic mode to learn what this network keeps up with.
   const run = new RunWatch();
   $effect(() => {
@@ -633,7 +635,8 @@
     const search = searches;
     // A clip came from somewhere: the internet answers.
     const [reached] = await Promise.all([clip || connected(), api.playerStop().catch(() => {})]);
-    if (reached && source && !reopen && blame !== "nobody") api.sourceReport(source, blame === "source" ? "too_big" : unshown ? "undecoded" : "failed");
+    // Waited for: the next choice counts with it.
+    if (reached && source && !reopen && blame !== "nobody") await api.sourceReport(source, blame === "source" ? "too_big" : unshown ? "undecoded" : "failed");
     // Left, or a button of the error screen already took over.
     if (exiting || search !== searches) return;
     if (!reached) {
@@ -671,7 +674,9 @@
     if (creditDue === null || !current) return;
     const played = creditFrom === null ? null : time - creditFrom;
     if (!pastClip(clipLimit(), duration, played)) return;
-    const byHand = request?.picked && request.stream && streamKey(request.stream) === streamKey(current.stream);
+    const key = streamKey(current.stream);
+    const byHand = request?.picked && request.stream && streamKey(request.stream) === key && pickTold !== key;
+    if (byHand) pickTold = key;
     api.sourceReport(current, "played", creditDue, request && byHand ? { kind: request.meta.type, id: request.videoId } : null);
     creditDue = null;
   }

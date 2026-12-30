@@ -33,7 +33,7 @@
 > **No mesmo dia, o modo automático passou a aprender** o que toca melhor para cada pessoa, em cada
 > aparelho e em cada rede, só com o que acontece ali: quem levou a culpa de uma falha (o servidor, a
 > rede ou o formato), que peso de filme a rede e o servidor aguentam sem parar, e o que a pessoa
-> escolhe à mão. Num simulador de temporadas inteiras, as noites boas foram de 64,8 % para 78,0 %, e
+> escolhe à mão. Num simulador de temporadas inteiras, as noites boas foram de 64,2 % para 76,0 %, e
 > fora de casa de 57,0 % para 72,0 %. São casas inventadas, com suposições nossas: falta ver em casas
 > de verdade (ver *What it learns*).
 
@@ -250,27 +250,38 @@ somebody who picked small files by hand every night was offered the big one agai
 |---|---|---|---|
 | What plays **on each network** | A play or a failure there | Network and add-on (or server) | Up to about 40 points down; also in how likely it plays, which decides the waits |
 | Which **formats** this device shows (AV1, 10-bit HEVC, Dolby Vision alone, 4K) | A picture, or none | Device | Starts where the fixed points of a phone were, and moves with what happens |
-| How **heavy a film** the network and the server keep up with | Stops for data while it played; the speed seen in a look | Network and server, by steps of twice the data | 40 points for each, a certainty lost or gained |
-| Whether a **server** works, without playing it | Files looked at and never played | Server | As a play, for half |
-| What this **person** likes better | A source picked by hand, against the one automatic mode would have played | Profile | 14 points at most, about a step of picture |
+| How **heavy a film** the network and the server keep up with | Stops for data while it played; a server seen in a look to be too slow for the file | Network and server, by steps of twice the data | 40 points for each, a certainty lost or gained |
+| Whether a **server** works, without playing it | Files looked at and never played | Server | As a failure, for half; one that opens only takes back what failed before |
+| What this **person** likes better | A source picked by hand, against the one automatic mode would have played | Profile | 14 points at most between two sources, about a step of picture; nothing for one that fails |
 
 **Sharing the blame** (`learn.rs` `start_lessons`). A source shows its picture when its server works
 *and* the network lets it through *and* the device decodes it. When it plays, all of them did. When
 it doesn't, only one had to fail, and each takes the share of the failure that its record so far
-makes likely: `(1 − holds) / (1 − all of them hold)`. Three add-ons' torrents failing on one Wi-Fi
-pull that Wi-Fi's record down and leave the add-ons nearly as they were at home. A player that says
-it couldn't decode the file clears the server and the network at once.
+makes likely: `(1 − holds) / (1 − all of them hold)`. The network's share goes on the add-on's
+record *on that network*. Where an add-on that plays elsewhere never played, all its failures have
+one reason, so each says half as much of the add-on itself as the one before (`news`): twenty in a
+row at a hotel cost it less than a tenth of its chance at home (0.89 → 0.83 or so), where before they
+halved it. Where it did play, a failure counts whole. A player that says it couldn't decode the file
+clears the server and the network at once.
+
+**What a look says** (`look_lessons`). A file that opens may still never play (a playlist whose
+pieces are refused), and a server that starts fast may stop later. So a look that goes well only
+takes back what failed before, up to what an unknown source is worth: it makes no add-on trusted and
+no network fast. One that goes badly counts, for half a play.
 
 **The pace** (`run_lessons`). How often the film stopped is counted while it plays: not before the
 picture, after a jump, in pause, without internet, nor when the film was going faster than 1×. Twice
 or more, for long enough to notice, is "didn't keep up"; three minutes nearly without a stop is "kept
 up". A network that keeps up with a heavy film keeps up with a lighter one, and one that doesn't
-with a light one won't with a heavier, so each evening teaches of more than its own film.
+with a light one won't with a heavier, so each evening teaches of more than its own film. A film left
+on another network than it started on teaches nothing: on which of them it stopped, nobody knows.
 
 **The habits** (`habits.rs`). Each pick by hand is one comparison between two sources (their
 picture, how big they are for it, torrent or not, the add-on, the person's own language) and moves a
 small Bayesian logistic regression kept per profile. It says how unsure it is: a first pick, that may have had any reason, is worth less than a
-step of picture. Nothing is learned when both agree, or when the pick doesn't play.
+step of picture. Nothing is learned when both agree, or when the pick doesn't play, and a source that
+comes back after the internet did is still one pick. What somebody likes gains less when it plays
+less than half of the time here, and nothing under a third.
 
 **Without evidence every one of these is worth exactly 0**: a new device, network or profile ranks
 as it did before, and the 400 evenings below come out the same (95.0 % good). Records halve in 30
@@ -279,6 +290,8 @@ days without news, habits in 90; a network unseen for 400 days is forgotten.
 **Where it stays.** On the device: never synced, never in a backup. A network goes by a hash of what
 the system calls it (Windows' id of the network; on Android the router's addresses, since its name
 would need the location permission; mobile data is one network), never by its name or its address.
+Two routers with the same address and nothing else to tell them apart are one network to Tutio, and
+somebody with the database in hand could check a usual router address against the hash.
 A browser doesn't say which network it is on, so there the network part of it all is left out.
 **Reset source history** in Settings erases everything, and leaving the account does too.
 
@@ -286,30 +299,30 @@ A browser doesn't say which network it is on, so there the network part of it al
 
 `crates/tutio-core/tests/autopick_season/` makes up 150 households (45 % on phones, away from home
 on 40 % of the evenings, and the computers on 5 %; two to five add-ons, whose servers break and mend; three networks, that let through
-less or more; a taste of their own in 60 %) and lets each watch 60 evenings with the real ranking and
+less or more; on 15 % of the web servers what is dead opens to a look all the same; a taste of their
+own in 60 %) and lets each watch 60 evenings with the real ranking and
 the real lessons. A good evening: the first source tried plays, never stops for data, and nobody
 would rather have had another that was there.
 
 | evenings 11 to 60 | good | first source plays | stops for data | would rather have another |
 |---|---|---|---|---|
-| as before | 64.8 % | 90.8 % | 10.0 % | 31.7 % |
-| **everything** | **78.0 %** | **93.2 %** | **4.0 %** | **19.8 %** |
-| without the networks | 77.8 % | 92.7 % | 4.1 % | 19.4 % |
-| without the formats | 77.6 % | 92.7 % | 3.9 % | 19.7 % |
-| without the pace | 72.7 % | 93.1 % | 10.6 % | 18.8 % |
-| without the looks | 76.8 % | 92.2 % | 4.5 % | 19.4 % |
-| without the habits | 70.7 % | 93.4 % | 4.0 % | 31.6 % |
-| *away from home*, as before | 57.0 % | 84.5 % | 18.8 % | 25.7 % |
-| *away from home*, **everything** | **72.0 %** | **87.3 %** | **8.9 %** | 14.6 % |
-| *away from home*, without the networks | 71.2 % | 86.9 % | 11.1 % | 12.2 % |
+| as before | 64.2 % | 90.0 % | 9.9 % | 31.9 % |
+| **everything** | **76.0 %** | **92.0 %** | **3.9 %** | **21.2 %** |
+| without the networks | 74.4 % | 91.7 % | 4.3 % | 23.8 % |
+| without the formats | 75.4 % | 91.3 % | 3.9 % | 21.3 % |
+| without the pace | 70.8 % | 92.0 % | 9.7 % | 21.8 % |
+| without the looks | 74.5 % | 91.3 % | 4.5 % | 22.4 % |
+| without the habits | 69.0 % | 91.9 % | 3.9 % | 32.6 % |
+| *away from home*, as before | 56.3 % | 84.1 % | 19.1 % | 26.2 % |
+| *away from home*, **everything** | **71.1 %** | **87.0 %** | **8.9 %** | **15.9 %** |
+| *away from home*, without the networks | 67.9 % | 86.7 % | 11.1 % | 18.8 % |
 
-In the first ten evenings good ones already go from 63.5 % to 68.7 %. Five other sets of 150
-households agree: from between 63.7 and 69.5 % to between 79.5 and 82.3 %, and away from home from
-between 56.1 and 61.7 % to between 73.7 and 77.9 %.
+In the first ten evenings good ones already go from 62.6 % to 66.3 %. Five other sets of 150
+households agree: from between 63.4 and 68.2 % to between 76.5 and 79.1 %, and away from home from
+between 55.5 and 60.7 % to between 71.7 and 74.8 %.
 
-Most of it is the pace and the habits. Telling networks apart is worth little on the whole, and most
-of what it is worth shows away from home. The looks pay only beside the pace: alone they bring
-heavier films, and more stops.
+Most of it is the pace and the habits. Telling networks apart is worth a point and a half on
+the whole, and three away from home; so are the looks, and two there.
 
 **What this can't show.** Every number about these households is an assumption of ours: how many
 servers break, how fast networks are, that 60 % of people have a taste and pick by hand on four
@@ -326,6 +339,8 @@ each other's way.
 | One record per network for all torrents, and one for all web sources | Nothing over the record by add-on |
 | The pace of the slower of the two (network, server) instead of both added | Fewer good evenings |
 | Points only against a pace, never for it | Up to 2 points more stops away from home |
+| Looks that go well counted like plays, and make a network fast | No more good evenings (75.5 %), the first source plays less often (91.4 %), and an add-on whose files open and never play came to be trusted |
+| Habits worth up to 14 points on each source, so 28 between two | One more good evening in a hundred, but a habit outweighed two steps of picture |
 | Habits twice as quick to form | One more good evening in a hundred, but a single pick outweighed a step of picture |
 
 ## Limits of the architecture

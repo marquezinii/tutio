@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from "@playwright/test";
-import { EPISODES, FILMS, MOVIE, pause, playSeries, position, saved, series, source, toCredits, upNext, watch, webVersion, type Core } from "./web";
+import { drop, EPISODES, FILMS, MOVIE, pause, playSeries, position, saved, series, source, toCredits, upNext, watch, webVersion, type Core } from "./web";
 
 // The player screen in the web version (e2e/web.ts), on films a real `<video>` plays.
 
@@ -454,14 +454,6 @@ test.describe("where the film was left", () => {
   });
 });
 
-/** The film playing drops, as a `<video>` says it when the connection goes. */
-const drop = (page: Page) =>
-  page.evaluate(() => {
-    const video = document.querySelector("video")!;
-    Object.defineProperty(video, "error", { configurable: true, value: { code: MediaError.MEDIA_ERR_NETWORK } });
-    video.dispatchEvent(new Event("error"));
-    delete (video as { error?: unknown }).error;
-  });
 const blamed = (core: Core) => core.asked.filter((a) => a.cmd === "source_report" && a.args.went !== "played");
 
 test.describe("when a source fails", () => {
@@ -481,6 +473,24 @@ test.describe("when a source fails", () => {
     await expect(pause(page)).toBeVisible();
     await expect.poll(() => position(page)).toBeGreaterThan(300);
     expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/a.wav`);
+  });
+
+  // The report takes a moment: it asks the system which network this is.
+  test("the next choice waits until the failure is written down", async ({ page, context }) => {
+    const core = await webVersion(context, { "b.wav": {} });
+    let written = false;
+    const knew: boolean[] = [];
+    core.answers.source_report = async () => {
+      await new Promise((done) => setTimeout(done, 400));
+      written = true;
+    };
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => {
+      if (exclude.length) knew.push(written);
+      return exclude.length ? [source("b.wav")] : [source("gone")];
+    };
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    expect(knew).toEqual([true]);
   });
 
   // A Wi-Fi with nothing behind it (a login page, a dead line) still says that it is online.

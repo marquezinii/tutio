@@ -64,6 +64,9 @@ enum Kind {
 
 struct Server {
     name: String,
+    /// What is dead there opens all the same: a look sees a film, the player gets nowhere (a
+    /// playlist whose pieces are refused).
+    pretends: bool,
     health: f64,
     mbps: f64,
     ms: f64,
@@ -90,6 +93,8 @@ pub enum Likes {
 #[derive(Debug, Clone)]
 pub struct Truth {
     pub ends: Ends,
+    /// It opens, whatever the player makes of it.
+    pub opens: bool,
     pub ms: u64,
     /// It plays, and stops for data every few minutes.
     pub stutters: bool,
@@ -164,6 +169,8 @@ pub fn household(seed: u64, evenings: usize) -> Household {
         [0.97, 0.99, 0.90, 0.95].map(|p| rng.chance(p))
     };
     let mut addons: Vec<AddOn> = Vec::new();
+    // Drawn apart, so that everything else stays as it was without them.
+    let mut pretenders = Rng(seed ^ 0xA5A5_5A5A);
     for i in 0..rng.count(2, 5) {
         let kind = [Kind::Web, Kind::Torrents, Kind::Debrid][rng.weighted(&[0.55, 0.25, 0.20])];
         let many = if kind == Kind::Web {
@@ -175,6 +182,7 @@ pub fn household(seed: u64, evenings: usize) -> Household {
         let servers = (0..many)
             .map(|s| Server {
                 name: SERVERS[(first + s) % SERVERS.len()].to_owned(),
+                pretends: pretenders.chance(0.15),
                 health: if kind == Kind::Web { health(rng) } else { 0.95 },
                 mbps: if rng.chance(0.15) {
                     rng.range(0.5, 3.0)
@@ -357,6 +365,7 @@ fn answers(
             stream: serde_json::from_value(stream).unwrap(),
             truth: Truth {
                 ends,
+                opens: ends != Ends::Dead || (through && server.pretends),
                 ms,
                 stutters: mbps > comes,
                 resolution,

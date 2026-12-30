@@ -102,6 +102,47 @@ describe("how a source goes on", () => {
     expect(run.take(at)).toEqual({ secs: 120, waits: 0, waited: 0 });
   });
 
+  it("a_pause_in_the_middle_of_a_wait_is_still_one_wait_on_Android", () => {
+    play(60);
+    run.buffering(true, at);
+    // Pausing, its player says that it waits no more; going on, that it does again.
+    run.hold("paused", true, at + 11_000);
+    run.buffering(false, at + 11_000);
+    run.hold("paused", false, at + 30_000);
+    run.buffering(true, at + 30_000);
+    run.buffering(false, at + 41_000);
+    at += 41_000;
+    expect(run.take(at)).toEqual({ secs: 60, waits: 1, waited: 22 });
+
+    // One that ended while paused is over: the next is another.
+    run.shown(at);
+    play(60);
+    run.buffering(true, at);
+    run.hold("paused", true, at + 4000);
+    run.buffering(false, at + 4000);
+    at += 60_000;
+    run.hold("paused", false, at);
+    play(60);
+    wait(4);
+    expect(run.take(at)).toEqual({ secs: 120, waits: 2, waited: 8 });
+  });
+
+  it("a_pause_does_not_make_a_jumps_wait_count", () => {
+    for (const android of [false, true]) {
+      run.shown(at);
+      play(60);
+      run.jumped(at);
+      run.buffering(true, at);
+      run.hold("paused", true, at + 2000);
+      if (android) run.buffering(false, at + 2000);
+      run.hold("paused", false, at + 8000);
+      if (android) run.buffering(true, at + 8000);
+      run.buffering(false, at + 14_000);
+      at += 14_000;
+      expect(run.take(at)).toEqual({ secs: 60, waits: 0, waited: 0 });
+    }
+  });
+
   it("a_stop_at_twice_the_speed_says_nothing_of_the_film_and_none_at_all_does", () => {
     play(60, 2);
     wait(4);

@@ -1,5 +1,5 @@
 import { devices, expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { EPISODES as FILMS, pause, series, silent, source, sourcesOf, tell, toCredits, webVersion, type Core } from "./web";
+import { drop, EPISODES as FILMS, pause, series, silent, source, sourcesOf, tell, toCredits, webVersion, type Core } from "./web";
 
 // The page of a movie or series: what it shows of the title, and the way to its sources.
 // The titles come from a small fixed Cinemeta (`about` changes what it says of one).
@@ -758,6 +758,24 @@ test.describe("the list of sources", () => {
     const { secs, length } = told("source_ran")[0].watched as { secs: number; length: number };
     expect(secs).toBeGreaterThan(0.5);
     expect(length).toBeGreaterThan(60);
+  });
+
+  test("a source picked by hand that comes back with the internet is still one pick", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.mp4": {}, "b.mp4": {} });
+    core.answers.meta = FILM;
+    core.answers.player_prefs_get = { sourceMode: "manual" };
+    core.answers.streams = [sourcesOf("Films", [link("a.mp4", "First"), link("b.mp4", "Second")])];
+    const picks = () => core.asked.filter((a) => a.cmd === "source_report").map((a) => !!a.args.pickedFor);
+    await page.goto(`/detail/movie/${MOVIE.id}`);
+    await pick(page, /^Second/).click();
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(picks).toEqual([true]);
+    await context.setOffline(true);
+    await drop(page);
+    await expect(page.getByRole("alert")).toContainText("internet");
+    await context.setOffline(false);
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(picks).toEqual([true, false]);
   });
 
   test("add-ons that didn't answer are asked again, by the person or when the internet is back", async ({ page, context }) => {

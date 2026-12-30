@@ -682,9 +682,14 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     if let Some(l) = from.source_stat {
         points += 8.0 * l.ok.min(1.0) - 25.0 * l.fail.min(2.0);
     }
-    let habit = from.learned.map_or(0.0, |(history, _)| {
+    let habit = from.learned.map_or(0.0, |(history, servers)| {
+        let via = Via {
+            addon_url: from.addon_url,
+            torrent: t.torrent,
+            servers,
+        };
         let look = habits::look(&t, resolution, language >= 14.0, from.addon_url, prefs);
-        history.habits.points(&look)
+        history.habits.points(&look, history.chance(via))
     });
     let binge = prefs
         .binge

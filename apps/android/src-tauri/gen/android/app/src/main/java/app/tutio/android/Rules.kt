@@ -15,6 +15,7 @@ internal object NetworkRules {
    * What tells this network from the others, without the location permission its Wi-Fi name would
    * need: what it goes over ([ways]), its gateways and its DNS servers (by address), and the domain
    * its router gives. Mobile data is one network wherever it is, whatever the addresses of the day.
+   * Two routers with the same address and nothing else to tell them apart are one network here.
    * Null: no network. It never leaves the phone, and is kept hashed (`sources::network_name`).
    */
   fun name(ways: Set<String>, gateways: List<String>, dns: List<String>, domains: String?): String? {

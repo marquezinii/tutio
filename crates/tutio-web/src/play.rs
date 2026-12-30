@@ -207,7 +207,9 @@ impl Web {
             };
             let store = self.store.lock().unwrap();
             let picked = self.sources.picked(&store, &here, &ask, &source);
-            picked.map_err(err)?;
+            if let Err(e) = picked {
+                tracing::warn!(error = %e, "a pick by hand taught nothing");
+            }
         }
         let report = Report {
             source: &source,

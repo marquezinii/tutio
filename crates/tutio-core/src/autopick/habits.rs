@@ -49,11 +49,11 @@ pub struct Habits {
 /// What a source is, as far as somebody choosing by hand sees it.
 pub(super) type Look = Vec<(String, f64)>;
 
-/// Points for a leaning, and the most that all of them together give or take: about a step of
-/// the picture, so that a habit moves the choice among sources that play, and never to one that
-/// doesn't.
+/// Points for a leaning, and the most that all of them together give or take: between two
+/// sources twice that, about a step of the picture, so that a habit moves the choice among
+/// sources that play.
 const WORTH: f64 = 12.0;
-const LIMIT: f64 = 14.0;
+const LIMIT: f64 = 7.0;
 
 pub(super) fn look(
     t: &Traits,
@@ -95,11 +95,17 @@ impl Habits {
         look.iter().map(of).sum()
     }
 
-    pub(super) fn points(&self, look: &Look) -> f64 {
+    /// `plays`: how often such a source plays here, when that is known. Liked or not, one that
+    /// seldom does is no choice: under half of the time it gains less, under a third nothing.
+    pub(super) fn points(&self, look: &Look, plays: Option<f64>) -> f64 {
         if self.leanings.is_empty() {
             return 0.0;
         }
-        (WORTH * self.liking(look)).clamp(-LIMIT, LIMIT)
+        let points = (WORTH * self.liking(look)).clamp(-LIMIT, LIMIT);
+        match plays {
+            Some(plays) if points > 0.0 => points * (plays * 5.0 - 1.5).clamp(0.0, 1.0),
+            _ => points,
+        }
     }
 
     /// `picked` was chosen over `other`: the leanings that changes, as they are now.
@@ -153,17 +159,17 @@ mod tests {
         let web = of(&[("picture:1080", 1.0), ("addon:a", 1.0)]);
         let p2p = of(&[("picture:1080", 1.0), ("addon:b", 1.0), ("torrent", 1.0)]);
         let mut habits = Habits::default();
-        assert_eq!(habits.points(&web), 0.0);
+        assert_eq!(habits.points(&web, None), 0.0);
         picks(&mut habits, &web, &p2p, 1);
-        let once = habits.points(&web) - habits.points(&p2p);
+        let once = habits.points(&web, None) - habits.points(&p2p, None);
         assert!(once > 3.0 && once < 14.0, "one pick is a hint: {once}");
         picks(&mut habits, &web, &p2p, 5);
-        assert!(habits.points(&web) - habits.points(&p2p) > once);
+        assert!(habits.points(&web, None) - habits.points(&p2p, None) > once);
         // The picture was the same: no opinion on it.
         assert!(!habits.leanings.contains_key("picture:1080"));
         // Changing one's mind works, and sooner than it took.
         picks(&mut habits, &p2p, &web, 6);
-        assert!(habits.points(&p2p) > habits.points(&web) - 3.0);
+        assert!(habits.points(&p2p, None) > habits.points(&web, None) - 3.0);
     }
 
     /// However often: a habit moves the choice by about a step of the picture at most.
@@ -173,10 +179,8 @@ mod tests {
         let heavy = of(&[("heavy", 2.0), ("addon:b", 1.0)]);
         let mut habits = Habits::default();
         picks(&mut habits, &light, &heavy, 200);
-        assert_eq!(
-            (habits.points(&light), habits.points(&heavy)),
-            (LIMIT, -LIMIT)
-        );
+        let apart = habits.points(&light, None) - habits.points(&heavy, None);
+        assert!((10.0..=14.0).contains(&apart), "{apart}");
         for l in habits.leanings.values() {
             assert!(l.mean.is_finite() && l.var > 0.0 && l.var <= UNSURE);
         }

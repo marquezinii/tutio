@@ -84,6 +84,8 @@ pub struct SourceCache {
     /// nothing gathers.
     listed: Mutex<(String, Vec<Found>)>,
     looks: Arc<Looks>,
+    /// The source whose picture came last ([`autopick::source_key`]), and on which network.
+    playing: Mutex<Option<(String, Option<String>)>>,
     /// How long an add-on that failed is left alone before a later play asks it again.
     ask_again_after: Duration,
 }
@@ -100,6 +102,7 @@ impl SourceCache {
             entries: Mutex::default(),
             listed: Mutex::default(),
             looks: Arc::default(),
+            playing: Mutex::default(),
             ask_again_after,
         }
     }
@@ -111,6 +114,7 @@ impl SourceCache {
         self.entries.lock().unwrap().clear();
         *self.listed.lock().unwrap() = Default::default();
         self.looks.clear();
+        *self.playing.lock().unwrap() = None;
     }
 
     /// The title's gathering: the one under way or done lately, else a new one, whose requests
@@ -254,6 +258,7 @@ impl SourceCache {
             // Another one opens now, maybe one of them.
             return Ok(());
         }
+        *self.playing.lock().unwrap() = Some((key, here.network.clone()));
         for (whose, check) in self.looks.untold() {
             let via = Via {
                 addon_url: &whose.addon_url,
@@ -266,7 +271,8 @@ impl SourceCache {
     }
 
     /// The player left a source that had played: whether this network and its server kept up with
-    /// the film says which film they will keep up with (`autopick::learn`).
+    /// the film says which film they will keep up with (`autopick::learn`). Nothing when it was
+    /// left on another network than it started on: which of them it stopped on, nobody knows.
     pub fn ran(
         &self,
         store: &Store,
@@ -274,6 +280,10 @@ impl SourceCache {
         source: &Candidate,
         watched: &Watched,
     ) -> Result<()> {
+        let on = (autopick::source_key(&source.stream), here.network.clone());
+        if self.playing.lock().unwrap().as_ref() != Some(&on) {
+            return Ok(());
+        }
         let source = self.named(source);
         let Some(via) = via(&source) else {
             return Ok(());
@@ -454,8 +464,9 @@ pub struct Here {
 }
 
 /// What this device calls the network that its system describes as `raw` (an id of the
-/// system's, or its gateway and transport): the same one each time, and telling nothing of it to
-/// whoever reads the database.
+/// system's, or its gateway and transport): the same one each time. A hash, so that the database
+/// names no network; whoever reads it can still try a usual address (`192.168.1.1`) against it, and
+/// a salt, that would have to be kept beside it, would change nothing.
 pub fn network_name(raw: &str) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(raw.as_bytes());
@@ -815,6 +826,77 @@ mod tests {
         assert!(first(&ana).ends_with("/hd"));
     }
 
+    /// However often somebody picked an add-on by hand: once it fails, the one that may play goes
+    /// first.
+    #[test]
+    fn a_habit_never_brings_back_what_fails() {
+        let store = Store::open_in_memory().unwrap();
+        let prefs = Prefs::default();
+        let (theirs, other) = (web("theirs", "Site 1080p"), web("other", "Page 1080p"));
+        let first = || {
+            let found = [("a", &theirs), ("b", &other)].map(|(url, stream)| Found {
+                addon_url: url.into(),
+                addon_name: url.into(),
+                position: usize::from(url == "a"),
+                streams: vec![stream.clone()],
+            });
+            let next = batch(&found, &history(&store, &here()), &prefs, &[], None);
+            next[0].stream.url.clone().unwrap()
+        };
+        assert!(first().ends_with("/other"));
+        for _ in 0..20 {
+            let known = history(&store, &here());
+            let changed = autopick::habits_after(&known, &prefs, ("a", &theirs), ("b", &other));
+            store.save_source_habits(here().profile, &changed).unwrap();
+        }
+        assert!(first().ends_with("/theirs"));
+        // Other files of it, so that only the add-on's record speaks.
+        for n in 0..6 {
+            let file = source("a", web(&format!("file{n}"), "Site 1080p"), &[]);
+            tell(&store, &file, Went::Failed);
+        }
+        assert!(first().ends_with("/other"));
+    }
+
+    /// A film left on another network than it played on says nothing of either.
+    #[test]
+    fn a_run_counts_for_the_network_it_was_on() {
+        let store = Store::open_in_memory().unwrap();
+        let cache = SourceCache::default();
+        let on = |network: &str| Here {
+            network: Some(network_name(network)),
+            ..here()
+        };
+        let film = source("a", web("film", "Site 1080p\n💾 8 GB"), &[]);
+        let report = Report {
+            source: &film,
+            went: Went::Played,
+            ms: 900,
+        };
+        let stopping = Watched {
+            length: 6900.0,
+            secs: 3000.0,
+            waits: 6,
+            waited: 120.0,
+            ..Default::default()
+        };
+        let paces = || {
+            let known = history(&store, &here()).addons;
+            known.keys().filter(|k| k.contains('^')).count()
+        };
+        cache.report(&store, &on("mobile data"), &report).unwrap();
+        cache.ran(&store, &on("home"), &film, &stopping).unwrap();
+        assert_eq!(paces(), 0);
+        cache.report(&store, &on("mobile data"), &report).unwrap();
+        cache.ran(&store, &here(), &film, &stopping).unwrap();
+        assert_eq!(paces(), 0, "gone offline by the end");
+        cache.report(&store, &on("mobile data"), &report).unwrap();
+        cache
+            .ran(&store, &on("mobile data"), &film, &stopping)
+            .unwrap();
+        assert_eq!(paces(), 2, "the network's and the add-on's");
+    }
+
     /// The list doesn't name the server of a source, and one picked there that is slow says so of
     /// its own server, not of every other behind the add-on.
     #[test]
@@ -891,6 +973,12 @@ mod tests {
                 waited: 20.0 * waits as f64,
             };
             let heavy = source("a", list[0].clone(), &[]);
+            let report = Report {
+                source: &heavy,
+                went: Went::Played,
+                ms: 900,
+            };
+            cache.report(&store, here, &report).unwrap();
             cache.ran(&store, here, &heavy, &watched).unwrap();
         };
         for _ in 0..3 {

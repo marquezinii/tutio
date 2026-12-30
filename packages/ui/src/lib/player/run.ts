@@ -21,10 +21,11 @@ export class RunWatch {
   private showing = false;
   private empty = false;
   private held = new Set<"paused" | "offline">();
-  // Since when the film stands still for want of data, and whether this wait was counted already
-  // (a pause in the middle of one doesn't make it two).
+  // Since when the film stands still for want of data.
   private since: number | null = null;
-  private counted = false;
+  // Whose the wait is, until the film moves on: counted already (a pause in the middle of one
+  // doesn't make it two), or a jump's, however long it takes.
+  private wait: "counted" | "jump" | null = null;
   private jumpedAt = -Infinity;
   private pos: number | null = null;
   private speed = 1;
@@ -35,12 +36,15 @@ export class RunWatch {
   shown(now = performance.now()): void {
     this.showing = true;
     this.jumpedAt = now;
+    this.wait = "jump";
   }
 
   /** The film is at `pos` seconds; `running`: neither paused nor waiting for data. */
   moved(pos: number, running: boolean, speed = 1, now = performance.now()): void {
     this.speed = speed;
-    if (this.pos !== null && Math.abs(pos - this.pos) > LEAP) this.jumped(now);
+    const step = this.pos === null ? 0 : pos - this.pos;
+    if (Math.abs(step) > LEAP) this.jumped(now);
+    else if (running && !this.empty && step > 0) this.wait = null;
     this.pos = pos;
     this.played.moved(pos, running, speed, now);
   }
@@ -49,13 +53,14 @@ export class RunWatch {
   jumped(now = performance.now()): void {
     this.jumpedAt = now;
     this.stop(now);
-    this.count(now);
+    this.wait = "jump";
   }
 
   /** The player waits for data, or has it again. */
   buffering(on: boolean, now = performance.now()): void {
     this.empty = on;
-    if (!on) this.counted = false;
+    // Android says so as well when somebody pauses in the middle of a wait.
+    if (!on && !this.held.has("paused")) this.wait = null;
     this.played.rest();
     this.count(now);
   }
@@ -75,7 +80,8 @@ export class RunWatch {
     const { secs } = this.played;
     this.played.drop();
     this.waits = this.waited = 0;
-    this.showing = this.empty = this.counted = this.rushed = false;
+    this.showing = this.empty = this.rushed = false;
+    this.wait = null;
     this.jumpedAt = -Infinity;
     this.pos = null;
     return secs > 0 && !rushed ? { secs, waits, waited } : null;
@@ -84,10 +90,12 @@ export class RunWatch {
   private count(now = performance.now()): void {
     const waiting = this.showing && this.empty && !this.held.size;
     if (!waiting) return this.stop(now);
-    if (this.since !== null || now - this.jumpedAt < JUMP_MS) return;
+    if (this.wait === null) {
+      this.wait = now - this.jumpedAt < JUMP_MS ? "jump" : "counted";
+      if (this.wait === "counted") this.waits++;
+    }
+    if (this.since !== null || this.wait === "jump") return;
     this.since = now;
-    if (!this.counted) this.waits++;
-    this.counted = true;
     if (this.speed > 1) this.rushed = true;
   }
 
