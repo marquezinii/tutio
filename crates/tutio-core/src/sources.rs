@@ -104,10 +104,13 @@ impl SourceCache {
         }
     }
 
-    /// Forget what was gathered (the add-on list changed, or Settings cleared the history).
+    /// Forgets what was gathered and seen: Settings cleared the history, or the account left this
+    /// device. Asked while the store that forgets is still locked, so that no [`Self::report`]
+    /// writes in between what was seen of the add-ons of before (their addresses may carry keys).
     pub fn clear(&self) {
         self.entries.lock().unwrap().clear();
         *self.listed.lock().unwrap() = Default::default();
+        self.looks.clear();
     }
 
     /// The title's gathering: the one under way or done lately, else a new one, whose requests

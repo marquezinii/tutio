@@ -8,9 +8,9 @@ use tutio_core::autopick::check::check;
 use tutio_core::autopick::{
     BrowserCaps, Found, Gathering, History, Prefs, Timing, Verdict, Worth, good_enough,
 };
-use tutio_core::sources::{Ask, SourceCache};
+use tutio_core::sources::{self, Ask, Here, Report, SourceCache, Went};
 use tutio_core::types::Stream;
-use tutio_core::{Addon, AddonClient};
+use tutio_core::{Addon, AddonClient, Store};
 use wiremock::matchers::{self, method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -766,6 +766,43 @@ async fn the_file_beats_its_label() {
     let (addons, prefs) = ([a], Prefs::default());
     let batch = next_batch(&Arc::default(), film_of(&client, &addons, &prefs), &[]).await;
     assert_eq!(batch[0], at(&honest));
+}
+
+/// What was seen of an add-on's files goes on its record with the next play. Once whoever watched
+/// signed out or cleared the history, none of it does: its address may carry their key.
+#[tokio::test]
+async fn what_was_seen_before_the_history_was_cleared_is_never_written() {
+    let client = AddonClient::default();
+    let (gone, fine) = (
+        site(ResponseTemplate::new(403)).await,
+        site(plays(6000, 1280, 534)).await,
+    );
+    let files = [(&gone, "Site 1080p WEB-DL"), (&fine, "Site 720p")];
+    let (_a, a) = listing(&client, &files).await;
+    let (addons, prefs) = ([a], Prefs::default());
+    for cleared in [false, true] {
+        let (cache, store) = (
+            Arc::<SourceCache>::default(),
+            Store::open_in_memory().unwrap(),
+        );
+        next_batch(&cache, film_of(&client, &addons, &prefs), &[]).await;
+        if cleared {
+            cache.clear();
+        }
+        let next = serde_json::json!({
+            "stream": { "url": "https://next.example/film" }, "addonUrl": "https://next.example",
+            "addonName": "Next", "score": 0.0, "resolution": 0
+        });
+        let report = Report {
+            source: &serde_json::from_value(next).unwrap(),
+            went: Went::Played,
+            ms: 900,
+        };
+        cache.report(&store, &Here::default(), &report).unwrap();
+        let known = sources::history(&store, &Here::default()).addons;
+        let old = known.keys().any(|k| k.contains(&addons[0].transport_url));
+        assert_eq!(old, !cleared, "{:?}", known.keys());
+    }
 }
 
 /// A file seen to be all the person asked for ends the wait for an add-on that hangs.

@@ -228,12 +228,9 @@ impl Web {
     }
 
     pub(crate) fn source_stats_clear(&self) -> Result<(), String> {
+        let store = self.store.lock().unwrap();
         self.sources.clear();
-        self.store
-            .lock()
-            .unwrap()
-            .clear_source_history()
-            .map_err(err)
+        store.clear_source_history().map_err(err)
     }
 
     /// The subtitles for the title playing: the source's own first, then the subtitle add-ons',

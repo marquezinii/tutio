@@ -184,6 +184,15 @@ impl Looks {
             .collect()
     }
 
+    /// Forgets what was seen and whose it was, and stops the looks under way. The servers that
+    /// asked to be left alone still are.
+    pub fn clear(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.seen.clear();
+        state.whose.clear();
+        state.running.clear();
+    }
+
     /// Whether no look is under way.
     pub fn idle(&self) -> bool {
         self.state.lock().unwrap().running.is_empty()

@@ -139,11 +139,7 @@ pub async fn source_ran(
 
 #[tauri::command]
 pub fn source_stats_clear(state: Shared<'_>) -> CmdResult<()> {
+    let store = state.store.lock().unwrap();
     state.sources.clear();
-    state
-        .store
-        .lock()
-        .unwrap()
-        .clear_source_history()
-        .map_err(err)
+    store.clear_source_history().map_err(err)
 }

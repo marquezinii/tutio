@@ -399,6 +399,7 @@ impl Web {
         // Before anything here can fail: what is still in flight must not take the placeholder
         // for the previous account's database.
         self.era.set(self.era.get() + 1);
+        self.sources.clear();
         *self.session.lock().unwrap() = None;
         *self.status.lock().unwrap() = SyncStatus::default();
         *self.profile.lock().unwrap() = first;

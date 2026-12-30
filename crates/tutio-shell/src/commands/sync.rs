@@ -422,15 +422,12 @@ pub async fn sync_sign_out(
         .map(|n| n.trim().to_owned())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "Me".into());
-    state
-        .store
-        .lock()
-        .unwrap()
-        .forget_account(
-            &name,
-            &[tutio_core::CINEMETA_URL, tutio_core::OPENSUBTITLES_URL],
-        )
-        .map_err(err)?;
+    {
+        let store = state.store.lock().unwrap();
+        let stock = [tutio_core::CINEMETA_URL, tutio_core::OPENSUBTITLES_URL];
+        store.forget_account(&name, &stock).map_err(err)?;
+        state.sources.clear();
+    }
     // Only now: the saved one went with the data, and had this failed, the device is still that
     // account's, for signing out again to finish.
     *state.sync_session.lock().unwrap() = None;
