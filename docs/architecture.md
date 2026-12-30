@@ -78,7 +78,7 @@ flowchart TB
 | Rule | Checked by |
 |---|---|
 | Crates depend only along the arrows above; no Tauri in core, stream or player | `scripts/architecture.test.mjs` `crates_depend_only_along_allowed_edges` (CI's tooling job runs it whenever a file it reads changes: `tooling_filter_covers_what_these_checks_read`) |
-| Inside the core, `store` never uses `sync` or `import`; `keys` and `clock` use nothing; `autopick`'s ranking and its reader of file headers use only `types` (no network, no database, no clock: `gather.rs`, `check.rs` and `looks.rs` do the asking) | `core_modules_without_cycles` |
+| Inside the core, `store` never uses `sync` or `import`; `keys` and `clock` use nothing; `autopick`'s ranking, what it learns (`learn.rs`, `habits.rs`) and its reader of file headers use only `types` (no network, no database, no clock: `gather.rs`, `check.rs` and `looks.rs` do the asking) | `core_modules_without_cycles` |
 | In the shell, the state (`state.rs`, `player.rs`) never uses a command module; commands use the state | `app_state_does_not_use_commands` |
 | The core builds for browsers (`wasm32-unknown-unknown`); outside unit tests it takes its clocks and timers from `rt` and `clock`, never from `std::time::Instant`, `SystemTime` or tokio (they compile for wasm and trap there) | CI's `core-wasm` job (clippy for wasm32, `tests/wasm.rs` in Node); `crates/tutio-core/tests/no_native_only_time.rs` |
 | Both apps build the same interface under the same content security policy | `both_apps_share_build_and_csp` |

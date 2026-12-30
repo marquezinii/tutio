@@ -526,7 +526,7 @@ export default {
   "settings.qualityBest": "Beste verfügbare (4K wenn möglich)",
   "settings.qualityHd": "Datensparmodus (720p)",
   "settings.clearSourceHistory": "Quellenverlauf zurücksetzen",
-  "settings.sourceHistoryHint": "Tutio merkt sich, welche Add-ons auf diesem Gerät gut laufen.",
+  "settings.sourceHistoryHint": "Tutio lernt, welche Quellen auf diesem Gerät und mit dieser Verbindung gut laufen und was du selbst auswählst. Nichts davon verlässt das Gerät.",
   "settings.sourceHistoryCleared": "Quellenverlauf gelöscht.",
   "settings.familyAddonsText": "Alle Profile nutzen dieselben Add-ons: einmal installieren, und alle haben sie.",
   "settings.addonLockedBy": "Die Add-ons verwaltet {main}.",

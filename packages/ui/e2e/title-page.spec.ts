@@ -731,6 +731,35 @@ test.describe("the list of sources", () => {
     await expect(sources(page)).toContainText("Choose an episode");
   });
 
+  // What automatic mode learns from (docs/autopick.md, "What it learns").
+  test("a source picked by hand is told as such, and how it went on once it is left", async ({ page, context }) => {
+    const core = await webVersion(context, { "a.mp4": {}, "b.mp4": {} });
+    core.answers.meta = FILM;
+    core.answers.player_prefs_get = { sourceMode: "manual" };
+    core.answers.streams = [sourcesOf("Films", [link("a.mp4", "First"), link("b.mp4", "Second")])];
+    const told = (cmd: string) => core.asked.filter((a) => a.cmd === cmd).map((a) => a.args);
+    await page.goto(`/detail/movie/${MOVIE.id}`);
+    await pick(page, /^Second/).click();
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(() => told("source_report")).toHaveLength(1);
+    expect(told("source_report")[0]).toMatchObject({
+      source: { stream: { name: "Second" } },
+      went: "played",
+      pickedFor: { kind: "movie", id: MOVIE.id },
+    });
+    await page.waitForTimeout(1500);
+    expect(told("source_ran")).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => told("source_ran")).toHaveLength(1);
+    expect(told("source_ran")[0]).toMatchObject({
+      source: { stream: { name: "Second" } },
+      watched: { episode: false, waits: 0, waited: 0 },
+    });
+    const { secs, length } = told("source_ran")[0].watched as { secs: number; length: number };
+    expect(secs).toBeGreaterThan(0.5);
+    expect(length).toBeGreaterThan(60);
+  });
+
   test("add-ons that didn't answer are asked again, by the person or when the internet is back", async ({ page, context }) => {
     const core = await manual(context, FILM);
     core.answers.streams = [silent("Films"), silent("Others")];

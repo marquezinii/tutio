@@ -207,6 +207,7 @@ impl Store {
                 "tracker_accounts",
                 "taste_marks",
                 "taste_pool",
+                "source_habits",
             ]) {
                 self.conn
                     .execute(&format!("DELETE FROM {table} WHERE profile_id = ?1"), [id])?;

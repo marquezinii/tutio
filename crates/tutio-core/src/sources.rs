@@ -8,10 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::FutureExt;
+use serde::{Deserialize, Serialize};
 
 use crate::Addon;
 use crate::addon::AddonClient;
-use crate::aggregate::AddonResult;
+use crate::aggregate::{AddonResult, Outcome};
+use crate::autopick::learn::{self, Run, Start, Via};
 use crate::autopick::{
     self, BrowserCaps, Candidate, Found, Gathering, History, Looks, Prefs, Sure, Timing,
 };
@@ -78,6 +80,9 @@ impl Ask<'_> {
 pub struct SourceCache {
     /// By [`Ask::key`], the oldest first.
     entries: Mutex<Vec<(String, Arc<Gathering>)>>,
+    /// The sources in the list last opened by hand, and of which title ([`Ask::key`]): there
+    /// nothing gathers.
+    listed: Mutex<(String, Vec<Found>)>,
     looks: Arc<Looks>,
     /// How long an add-on that failed is left alone before a later play asks it again.
     ask_again_after: Duration,
@@ -93,6 +98,7 @@ impl SourceCache {
     pub fn asking_again_after(ask_again_after: Duration) -> Self {
         Self {
             entries: Mutex::default(),
+            listed: Mutex::default(),
             looks: Arc::default(),
             ask_again_after,
         }
@@ -101,6 +107,7 @@ impl SourceCache {
     /// Forget what was gathered (the add-on list changed, or Settings cleared the history).
     pub fn clear(&self) {
         self.entries.lock().unwrap().clear();
+        *self.listed.lock().unwrap() = Default::default();
     }
 
     /// The title's gathering: the one under way or done lately, else a new one, whose requests
@@ -157,6 +164,145 @@ impl SourceCache {
             }
         }
         (answers, left)
+    }
+
+    /// An add-on's answer in the list of sources somebody opened: what a pick there is compared
+    /// with ([`Self::picked`]).
+    pub fn list(&self, addons: &[Addon], kind: &str, id: &str, answer: &AddonResult<Vec<Stream>>) {
+        let Outcome::Ok { data } = &answer.outcome else {
+            return;
+        };
+        let key = key(addons, kind, id);
+        let mut listed = self.listed.lock().unwrap();
+        if listed.0 != key {
+            *listed = (key, Vec::new());
+        }
+        let place = |a: &Addon| a.transport_url == answer.addon_url;
+        let Some(position) = addons.iter().position(place) else {
+            return;
+        };
+        listed.1.retain(|f| f.addon_url != answer.addon_url);
+        listed.1.push(Found {
+            addon_url: answer.addon_url.clone(),
+            addon_name: answer.addon_name.clone(),
+            position,
+            streams: data.clone(),
+        });
+    }
+
+    /// Somebody picked `stream` by hand for the title, and it plays: automatic mode learns what
+    /// it would have played in its place, and why that wasn't it (`autopick::habits`). Nothing
+    /// when both agree, or when the other sources are no longer known. Asked before the pick's own
+    /// [`Self::report`], which would speak for it; one that failed earlier tonight is out of the
+    /// comparison by its record.
+    pub fn picked(
+        &self,
+        store: &Store,
+        here: &Here,
+        ask: &Ask<'_>,
+        source: &Candidate,
+    ) -> Result<()> {
+        let key = ask.key();
+        let entries = self.entries.lock().unwrap();
+        let gathered = entries.iter().find(|(k, _)| *k == key);
+        let mut found = gathered.map(|(_, g)| g.so_far()).unwrap_or_default();
+        drop(entries);
+        if found.is_empty() {
+            let listed = self.listed.lock().unwrap();
+            if listed.0 == key {
+                found.clone_from(&listed.1);
+            }
+        }
+        let mut history = history(store, here);
+        history.checks = self.looks.seen();
+        let own = batch(&found, &history, ask.prefs, &[], ask.browser);
+        let same = autopick::source_key(&source.stream);
+        let Some(own) = own.first() else {
+            return Ok(());
+        };
+        if same.is_empty() || autopick::source_key(&own.stream) == same {
+            return Ok(());
+        }
+        let of = |c: &Candidate| (c.addon_url.clone(), c.stream.clone());
+        let (picked, own) = (of(source), of(own));
+        let changed = autopick::habits_after(
+            &history,
+            ask.prefs,
+            (&picked.0, &picked.1),
+            (&own.0, &own.1),
+        );
+        store.save_source_habits(here.profile, &changed)
+    }
+
+    /// The player reports how an attempt went, and what was seen meanwhile of the sources it
+    /// never came to is told with it: this is what makes automatic mode learn.
+    pub fn report(&self, store: &Store, here: &Here, report: &Report<'_>) -> Result<()> {
+        let key = autopick::source_key(&report.source.stream);
+        let named = self.named(report.source);
+        let report = Report {
+            source: &named,
+            ..*report
+        };
+        self.looks.told(&key);
+        let played = report.went == Went::Played;
+        store.record_source_attempt(&key, played)?;
+        report.teach(store, here)?;
+        if !played {
+            // Another one opens now, maybe one of them.
+            return Ok(());
+        }
+        for (whose, check) in self.looks.untold() {
+            let via = Via {
+                addon_url: &whose.addon_url,
+                torrent: false,
+                servers: &whose.servers,
+            };
+            store.record_heard(&learn::look_lessons(&history(store, here), via, &check))?;
+        }
+        Ok(())
+    }
+
+    /// The player left a source that had played: whether this network and its server kept up with
+    /// the film says which film they will keep up with (`autopick::learn`).
+    pub fn ran(
+        &self,
+        store: &Store,
+        here: &Here,
+        source: &Candidate,
+        watched: &Watched,
+    ) -> Result<()> {
+        let source = self.named(source);
+        let Some(via) = via(&source) else {
+            return Ok(());
+        };
+        let run = Run {
+            secs: watched.secs,
+            waits: watched.waits,
+            waited: watched.waited,
+            ..Run::of(&source.stream, watched.episode, watched.length)
+        };
+        store.record_heard(&learn::run_lessons(&history(store, here), via, run))
+    }
+
+    /// `source` with the names of the server behind its add-on. One picked by hand comes without
+    /// them: only its neighbours in the add-on's answer tell them.
+    fn named(&self, source: &Candidate) -> Candidate {
+        let mut named = source.clone();
+        let key = autopick::source_key(&source.stream);
+        if !source.servers.is_empty() || key.is_empty() {
+            return named;
+        }
+        let among = |found: &[Found]| {
+            let mut own = found.iter().filter(|f| f.addon_url == source.addon_url);
+            own.find_map(|f| autopick::server_names(f, &key))
+        };
+        let listed = among(&self.listed.lock().unwrap().1);
+        let names = listed.or_else(|| {
+            let entries = self.entries.lock().unwrap();
+            entries.iter().rev().find_map(|(_, g)| among(&g.so_far()))
+        });
+        named.servers = names.unwrap_or_default();
+        named
     }
 
     /// Automatic mode's next [`batch`] for the title, without the sources in `exclude`: it
@@ -294,54 +440,105 @@ pub fn batch(
     next
 }
 
+/// Who watches, on what and over which network: what automatic mode learns is kept apart by them.
+#[derive(Debug, Clone, Default)]
+pub struct Here {
+    pub profile: i64,
+    /// This device's network ([`network_name`]); `None` when it can't be told (a browser).
+    pub network: Option<String>,
+    /// A phone or tablet.
+    pub mobile: bool,
+}
+
+/// What this device calls the network that its system describes as `raw` (an id of the
+/// system's, or its gateway and transport): the same one each time, and telling nothing of it to
+/// whoever reads the database.
+pub fn network_name(raw: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(raw.as_bytes());
+    hash[..6].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// What played here before, for the ranking; nothing when it can't be read (logged).
-pub fn history(store: &Store) -> History {
-    store.source_history().unwrap_or_else(|e| {
+pub fn history(store: &Store, here: &Here) -> History {
+    let history = store.source_history(here.profile).unwrap_or_else(|e| {
         tracing::warn!(error = %e, "source history unreadable, ranking without it");
         History::default()
-    })
+    });
+    History {
+        network: here.network.clone(),
+        ..history
+    }
+}
+
+/// How the player's try at a source went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Went {
+    Played,
+    Failed,
+    /// Its file came, and this device can't show it.
+    Undecoded,
+    /// It doesn't fit on this device: only the file is to blame.
+    TooBig,
+}
+
+/// The title a source was picked by hand for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickedFor {
+    pub kind: String,
+    pub id: String,
 }
 
 /// How one attempt went.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct Report<'a> {
-    pub addon_url: &'a str,
-    pub ok: bool,
-    /// Time to picture, when it played.
+    pub source: &'a Candidate,
+    pub went: Went,
+    /// Time to picture, when it played and somebody was there to see it (else 0).
     pub ms: u64,
-    /// Which kind of source it was, so an add-on's torrents and direct sources are judged
-    /// apart.
-    pub torrent: Option<bool>,
-    /// The source's key (`streamKey`), so one that failed is tried after the others next time.
-    pub source_key: Option<&'a str>,
-    /// [`Candidate::servers`], so a server behind the add-on is judged apart from the others.
-    pub servers: &'a [String],
 }
 
-/// The player reports how each attempt went; this is what makes automatic mode learn.
-pub fn report(store: &Store, r: Report<'_>) -> Result<()> {
-    if let Some(key) = r.source_key.filter(|k| !k.is_empty()) {
-        store.record_source_attempt(key, r.ok)?;
+impl Report<'_> {
+    fn teach(&self, store: &Store, here: &Here) -> Result<()> {
+        let start = match self.went {
+            Went::Played => Start::Played(self.ms),
+            Went::Failed => Start::Failed,
+            Went::Undecoded => Start::Undecoded,
+            Went::TooBig => return Ok(()),
+        };
+        let Some(via) = via(self.source) else {
+            return Ok(());
+        };
+        let traits = autopick::traits(&self.source.stream);
+        let known = history(store, here);
+        let lessons = learn::start_lessons(&known, via, &traits, here.mobile, start);
+        store.record_heard(&lessons)
     }
-    if r.addon_url.is_empty() {
-        return Ok(());
-    }
-    let Some(torrent) = r.torrent else {
-        return store.record_addon_attempt(r.addon_url, r.ok, r.ms);
-    };
-    // A server already known to be failing says nothing new about the add-on.
-    let known = !r.ok
-        && history(store)
-            .server(r.addon_url, torrent, r.servers)
-            .is_some_and(|s| s.fail >= 0.5 && s.fail > s.ok);
-    for name in r.servers {
-        let key = autopick::server_key(r.addon_url, torrent, name);
-        store.record_addon_attempt(&key, r.ok, r.ms)?;
-    }
-    if known {
-        return Ok(());
-    }
-    store.record_addon_attempt(&autopick::addon_key(r.addon_url, torrent), r.ok, r.ms)
+}
+
+/// Whose record a source counts for; nobody's when no add-on is known behind it (a source saved
+/// with the progress).
+fn via(source: &Candidate) -> Option<Via<'_>> {
+    (!source.addon_url.is_empty()).then(|| Via {
+        addon_url: &source.addon_url,
+        torrent: autopick::traits(&source.stream).torrent,
+        servers: &source.servers,
+    })
+}
+
+/// How a source that played went on, as the player counted it.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watched {
+    /// An episode, whose size a season's pack doesn't say.
+    pub episode: bool,
+    /// How long the file lasts, in seconds, and how long of it was watched.
+    pub length: f64,
+    pub secs: f64,
+    /// How often it stopped for data, and for how many seconds in all: not after a jump.
+    pub waits: u32,
+    pub waited: f64,
 }
 
 #[cfg(test)]
@@ -435,16 +632,16 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let mut tried: Vec<String> = Vec::new();
         while !tried.iter().any(|t| t.contains("fine")) {
-            let next = batch(&found, &history(&store), &Prefs::default(), &tried, None);
+            let next = batch(
+                &found,
+                &history(&store, &here()),
+                &Prefs::default(),
+                &tried,
+                None,
+            );
             let key = autopick::source_key(&next[0].stream);
             // The report sinks the link itself: the next one of its add-on takes its place.
-            let failed = Report {
-                addon_url: &next[0].addon_url,
-                torrent: Some(false),
-                source_key: Some(&key),
-                ..Default::default()
-            };
-            report(&store, failed).unwrap();
+            tell(&store, &next[0], Went::Failed);
             tried.push(key);
         }
         assert!(tried.len() <= 5, "{} tries", tried.len());
@@ -474,22 +671,19 @@ mod tests {
     #[test]
     fn reports_teach_both_the_source_and_its_add_on() {
         let store = Store::open_in_memory().unwrap();
-        let failed = Report {
-            addon_url: "https://a/manifest.json",
-            torrent: Some(true),
-            source_key: Some("abc:1"),
-            ..Default::default()
-        };
-        report(&store, failed).unwrap();
-        let unnamed = Report {
-            ok: true,
-            ms: 10,
-            source_key: Some(""),
-            ..Default::default()
-        };
-        report(&store, unnamed).unwrap();
-        let history = history(&store);
-        assert!(history.sources.contains_key("abc:1"));
+        tell(
+            &store,
+            &source("https://a/manifest.json", p2p("abc"), &[]),
+            Went::Failed,
+        );
+        // A file too big for this device speaks of nobody else, and one with no add-on known
+        // behind it only of itself.
+        tell(&store, &source("https://b", p2p("def"), &[]), Went::TooBig);
+        tell(&store, &source("", p2p("123"), &[]), Went::Played);
+        let history = history(&store, &here());
+        for key in ["abc:1", "def:1", "123:1"] {
+            assert!(history.sources.contains_key(key), "{key}");
+        }
         assert!(
             history
                 .addons
@@ -503,29 +697,209 @@ mod tests {
     fn a_broken_server_counts_once_against_its_add_on() {
         let store = Store::open_in_memory().unwrap();
         let servers = ["myembed".to_owned()];
-        let attempt = |ok: bool, servers: &[String]| {
-            let r = Report {
-                addon_url: "a",
-                ok,
-                ms: 900,
-                torrent: Some(false),
-                servers,
-                ..Default::default()
-            };
-            report(&store, r).unwrap();
-            history(&store)
+        let attempt = |went: Went, servers: &[String]| {
+            tell(&store, &source("a", web("x", "Site 1080p"), servers), went);
+            history(&store, &here())
         };
-        attempt(false, &servers);
-        attempt(false, &servers);
-        let h = attempt(false, &servers);
+        attempt(Went::Failed, &servers);
+        attempt(Went::Failed, &servers);
+        let h = attempt(Went::Failed, &servers);
         assert!((h.addon("a", false).unwrap().fail - 1.0).abs() < 1e-6);
         assert!(h.server("a", false, &servers).unwrap().fail > 2.5);
         // Another server's failure is news; so is the broken one playing again.
-        let h = attempt(false, &["argon".to_owned()]);
+        let h = attempt(Went::Failed, &["argon".to_owned()]);
         assert!(h.addon("a", false).unwrap().fail > 1.8);
-        let h = attempt(true, &servers);
+        let h = attempt(Went::Played, &servers);
         assert!((h.addon("a", false).unwrap().ok - 1.0).abs() < 1e-6);
         // Clearing forgets them; time does too.
         assert!(h.server("a", true, &servers).is_none());
+    }
+
+    fn source(addon_url: &str, stream: Stream, servers: &[String]) -> Candidate {
+        Candidate {
+            stream,
+            addon_url: addon_url.into(),
+            addon_name: addon_url.into(),
+            score: 0.0,
+            resolution: 0,
+            servers: servers.to_vec(),
+        }
+    }
+
+    fn tell(store: &Store, source: &Candidate, went: Went) {
+        let report = Report {
+            source,
+            went,
+            ms: 900,
+        };
+        SourceCache::default()
+            .report(store, &here(), &report)
+            .unwrap();
+    }
+
+    fn here() -> Here {
+        Here {
+            profile: crate::store::SEEDED_PROFILE,
+            ..Here::default()
+        }
+    }
+
+    fn p2p(hash: &str) -> Stream {
+        serde_json::from_value(serde_json::json!({ "infoHash": hash, "fileIdx": 1 })).unwrap()
+    }
+
+    fn web(name: &str, label: &str) -> Stream {
+        serde_json::from_value(
+            serde_json::json!({ "name": label, "url": format!("https://site.example/{name}") }),
+        )
+        .unwrap()
+    }
+
+    fn addon(url: &str) -> Addon {
+        Addon {
+            transport_url: url.into(),
+            manifest: serde_json::from_value(serde_json::json!({ "id": url, "name": url }))
+                .unwrap(),
+            enabled: true,
+        }
+    }
+
+    /// Whoever keeps taking the 4K by hand gets it without asking, and nobody else does.
+    #[test]
+    fn a_pick_by_hand_teaches_whoever_picked() {
+        let store = Store::open_in_memory().unwrap();
+        let other = store.create_profile("Ana", "#fff", None).unwrap().id;
+        let cache = SourceCache::default();
+        let client = AddonClient::default();
+        let addons = [addon("a")];
+        let prefs = Prefs::default();
+        let list = [web("hd", "Site 1080p"), web("uhd", "Site 2160p")];
+        let first = |here: &Here| {
+            let found = Found {
+                addon_url: "a".into(),
+                addon_name: "a".into(),
+                position: 0,
+                streams: list.to_vec(),
+            };
+            let next = batch(&[found], &history(&store, here), &prefs, &[], None);
+            next[0].stream.url.clone().unwrap()
+        };
+        assert!(first(&here()).ends_with("/hd"));
+        let uhd = source("a", list[1].clone(), &[]);
+        for (evening, id) in ["tt1", "tt2", "tt3", "tt4"].into_iter().enumerate() {
+            let ask = Ask {
+                client: &client,
+                addons: &addons,
+                kind: "movie",
+                id,
+                prefs: &prefs,
+                browser: None,
+                timing: Timing::default(),
+            };
+            // Nothing is known of what else there was: nothing to learn from.
+            cache.picked(&store, &here(), &ask, &uhd).unwrap();
+            let learned = !history(&store, &here()).habits.leanings.is_empty();
+            assert_eq!(learned, evening > 0);
+            let answer = AddonResult::new(&addons[0], Ok(list.to_vec()));
+            cache.list(&addons, "movie", id, &answer);
+            cache.picked(&store, &here(), &ask, &uhd).unwrap();
+        }
+        assert!(first(&here()).ends_with("/uhd"));
+        let ana = Here {
+            profile: other,
+            ..here()
+        };
+        assert!(first(&ana).ends_with("/hd"));
+    }
+
+    /// The list doesn't name the server of a source, and one picked there that is slow says so of
+    /// its own server, not of every other behind the add-on.
+    #[test]
+    fn a_pick_by_hand_counts_for_its_own_server() {
+        let store = Store::open_in_memory().unwrap();
+        let cache = SourceCache::default();
+        let addons = [addon("a")];
+        let list = [
+            web("1", "Site 1080p\n⚙️ Nyx"),
+            web("2", "Site 1080p\n⚙️ Orion"),
+        ];
+        let answer = AddonResult::new(&addons[0], Ok(list.to_vec()));
+        cache.list(&addons, "movie", "tt1", &answer);
+        let picked = source("a", list[1].clone(), &[]);
+        let report = Report {
+            source: &picked,
+            went: Went::Played,
+            ms: 900,
+        };
+        cache.report(&store, &here(), &report).unwrap();
+        let watched = Watched {
+            length: 6000.0,
+            secs: 300.0,
+            waits: 4,
+            waited: 40.0,
+            ..Default::default()
+        };
+        cache.ran(&store, &here(), &picked, &watched).unwrap();
+        let known = history(&store, &here()).addons;
+        assert!(known.contains_key(&autopick::server_key("a", false, "orion")));
+        assert!(known.keys().all(|k| !k.contains("nyx")), "{known:?}");
+        let slow: Vec<_> = known.keys().filter(|k| k.contains('^')).collect();
+        assert!(
+            !slow.is_empty() && slow.iter().all(|k| k.contains("orion")),
+            "{slow:?}"
+        );
+    }
+
+    /// Film that stops for data on the phone's network plays lighter there, and only there.
+    #[test]
+    fn a_slow_network_gets_lighter_film() {
+        let store = Store::open_in_memory().unwrap();
+        let cache = SourceCache::default();
+        let on = |network: &str| Here {
+            network: Some(network_name(network)),
+            ..here()
+        };
+        let list = [
+            web("heavy", "Site 1080p\n💾 8 GB"),
+            web("light", "Site 720p\n💾 1.6 GB"),
+        ];
+        let first = |here: &Here| {
+            let found = Found {
+                addon_url: "a".into(),
+                addon_name: "a".into(),
+                position: 0,
+                streams: list.to_vec(),
+            };
+            let next = batch(
+                &[found],
+                &history(&store, here),
+                &Prefs::default(),
+                &[],
+                None,
+            );
+            next[0].stream.url.clone().unwrap()
+        };
+        let ran_on = |here: &Here, waits: u32| {
+            let watched = Watched {
+                episode: false,
+                length: 6900.0,
+                secs: 3000.0,
+                waits,
+                waited: 20.0 * waits as f64,
+            };
+            let heavy = source("a", list[0].clone(), &[]);
+            cache.ran(&store, here, &heavy, &watched).unwrap();
+        };
+        for _ in 0..3 {
+            ran_on(&on("home"), 0);
+        }
+        assert!(first(&on("mobile data")).ends_with("/heavy"));
+        for _ in 0..3 {
+            ran_on(&on("mobile data"), 5);
+        }
+        assert!(first(&on("mobile data")).ends_with("/light"));
+        assert!(first(&on("home")).ends_with("/heavy"));
+        assert_ne!(network_name("home"), network_name("mobile data"));
+        assert_eq!(network_name("home").len(), 12);
     }
 }

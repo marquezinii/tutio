@@ -29,6 +29,13 @@
 > antes de escolher (no máximo 4 por título, nunca debrid), e os pontos dos torrents seguem quantos
 > abrem de verdade. Nas mesmas noites, a primeira fonte tentada passou a tocar em 16 de 20, contra
 > 9, e a mediana até a imagem caiu de 17,5 para 12,2 s (ver *Reading the file*).
+>
+> **No mesmo dia, o modo automático passou a aprender** o que toca melhor para cada pessoa, em cada
+> aparelho e em cada rede, só com o que acontece ali: quem levou a culpa de uma falha (o servidor, a
+> rede ou o formato), que peso de filme a rede e o servidor aguentam sem parar, e o que a pessoa
+> escolhe à mão. Num simulador de temporadas inteiras, as noites boas foram de 64,8 % para 78,0 %, e
+> fora de casa de 57,0 % para 72,0 %. São casas inventadas, com suposições nossas: falta ver em casas
+> de verdade (ver *What it learns*).
 
 ## How it works
 
@@ -56,16 +63,21 @@ play ─► gather (every addon at once) ─► rank ─► player tries the bes
   a source comes from, `gather.rs` asks the add-ons (one gathering per title, shared by its page
   and the player), `mod.rs` scores and orders, `browser.rs` says which sources a browser plays (the web version).
   `looks.rs` decides which files are looked at and keeps to the budget, `check.rs` makes the
-  request, `container.rs` reads the bytes (*Reading the file*).
+  request, `container.rs` reads the bytes (*Reading the file*). `learn.rs` turns each play into
+  records of the server, the network, the format and the pace, and `habits.rs` the sources picked
+  by hand into leanings (*What it learns*).
 - `crates/tutio-core/src/sources.rs`: the gathering cache, the batch the player tries and the
   attempt reports; `crates/tutio-core/src/player_prefs.rs`: the person's preferences.
   `crates/tutio-shell/src/commands/sources.rs` (the apps) and `crates/tutio-web` (the browser)
-  are the commands (`auto_sources`, `prefetch_sources`, `source_report`) over them.
+  are the commands (`auto_sources`, `prefetch_sources`, `source_report`, `source_ran`) over them.
+  Each app says which network it is on (`tutio_shell::Platform::network`).
 - `crates/tutio-core/src/store/cache.rs`: the history (`source_stats` per add-on and kind of source,
-  `link_stats` per source, both faded with time).
+  server, network, format and pace, `link_stats` per source, `source_habits` per profile, all faded
+  with time).
 - `packages/ui/src/routes/player/+page.svelte`: the attempts, timeouts and reports;
   `packages/ui/src/lib/player/attempt.ts`: when a source that showed its picture can be credited
-  to its add-on (`pastClip`, `isPlaylist`).
+  to its add-on (`pastClip`, `isPlaylist`); `packages/ui/src/lib/player/run.ts`: how often a source
+  that plays stopped for data.
 
 ## What the 2026-12-19 round changed
 
@@ -183,8 +195,9 @@ looked at, so a failure already knows where to go.
 per server, two in all, four a title, never at the server the player is on, none for ten minutes at
 a server that said "too many requests". Never a source a debrid service may answer for: asking may
 start a download on the person's account. Never in a browser, where a page can't read other sites'
-files. Nothing seen is stored or leaves the device. It holds three minutes, and twenty seconds when
-nobody answered: that may have been this device's own network.
+files. What was seen of a file isn't stored: it holds three minutes, and twenty seconds when nobody
+answered, which may have been this device's own network. Only whether its server answered, and how
+fast, goes on that server's record (*What it learns*). None of it leaves the device.
 
 > **A warning for whoever measures again.** One add-on took this round's few hundred requests in
 > minutes for an attack and shut the household's address out. Record once, work offline, and ask real
@@ -226,6 +239,95 @@ the wait as "all that was asked", and a web 1080p seen to play passed a healthy 
 | Three looks at once, or six and more a title | No better than two and four |
 | Waiting less than 1.2 s, or more | At 0.8 s and below fewer first sources play; up to 2.5 s about the same |
 
+## What it learns (2026-12-29)
+
+Until this round a device kept one count of plays and failures per add-on, per server behind it and
+per source. A failure on a hotel's Wi-Fi made an add-on worse at home, a phone that can't show a
+format blamed whoever sent it, a film that stopped every few minutes counted as a success, and
+somebody who picked small files by hand every night was offered the big one again.
+
+| What is learned | From what | Kept by | In the ranking |
+|---|---|---|---|
+| What plays **on each network** | A play or a failure there | Network and add-on (or server) | Up to about 40 points down; also in how likely it plays, which decides the waits |
+| Which **formats** this device shows (AV1, 10-bit HEVC, Dolby Vision alone, 4K) | A picture, or none | Device | Starts where the fixed points of a phone were, and moves with what happens |
+| How **heavy a film** the network and the server keep up with | Stops for data while it played; the speed seen in a look | Network and server, by steps of twice the data | 40 points for each, a certainty lost or gained |
+| Whether a **server** works, without playing it | Files looked at and never played | Server | As a play, for half |
+| What this **person** likes better | A source picked by hand, against the one automatic mode would have played | Profile | 14 points at most, about a step of picture |
+
+**Sharing the blame** (`learn.rs` `start_lessons`). A source shows its picture when its server works
+*and* the network lets it through *and* the device decodes it. When it plays, all of them did. When
+it doesn't, only one had to fail, and each takes the share of the failure that its record so far
+makes likely: `(1 − holds) / (1 − all of them hold)`. Three add-ons' torrents failing on one Wi-Fi
+pull that Wi-Fi's record down and leave the add-ons nearly as they were at home. A player that says
+it couldn't decode the file clears the server and the network at once.
+
+**The pace** (`run_lessons`). How often the film stopped is counted while it plays: not before the
+picture, after a jump, in pause, without internet, nor when the film was going faster than 1×. Twice
+or more, for long enough to notice, is "didn't keep up"; three minutes nearly without a stop is "kept
+up". A network that keeps up with a heavy film keeps up with a lighter one, and one that doesn't
+with a light one won't with a heavier, so each evening teaches of more than its own film.
+
+**The habits** (`habits.rs`). Each pick by hand is one comparison between two sources (their
+picture, how big they are for it, torrent or not, the add-on, the person's own language) and moves a
+small Bayesian logistic regression kept per profile. It says how unsure it is: a first pick, that may have had any reason, is worth less than a
+step of picture. Nothing is learned when both agree, or when the pick doesn't play.
+
+**Without evidence every one of these is worth exactly 0**: a new device, network or profile ranks
+as it did before, and the 400 evenings below come out the same (95.0 % good). Records halve in 30
+days without news, habits in 90; a network unseen for 400 days is forgotten.
+
+**Where it stays.** On the device: never synced, never in a backup. A network goes by a hash of what
+the system calls it (Windows' id of the network; on Android the router's addresses, since its name
+would need the location permission; mobile data is one network), never by its name or its address.
+A browser doesn't say which network it is on, so there the network part of it all is left out.
+**Reset source history** in Settings erases everything, and leaving the account does too.
+
+### What it is worth
+
+`crates/tutio-core/tests/autopick_season/` makes up 150 households (45 % on phones, away from home
+on 40 % of the evenings, and the computers on 5 %; two to five add-ons, whose servers break and mend; three networks, that let through
+less or more; a taste of their own in 60 %) and lets each watch 60 evenings with the real ranking and
+the real lessons. A good evening: the first source tried plays, never stops for data, and nobody
+would rather have had another that was there.
+
+| evenings 11 to 60 | good | first source plays | stops for data | would rather have another |
+|---|---|---|---|---|
+| as before | 64.8 % | 90.8 % | 10.0 % | 31.7 % |
+| **everything** | **78.0 %** | **93.2 %** | **4.0 %** | **19.8 %** |
+| without the networks | 77.8 % | 92.7 % | 4.1 % | 19.4 % |
+| without the formats | 77.6 % | 92.7 % | 3.9 % | 19.7 % |
+| without the pace | 72.7 % | 93.1 % | 10.6 % | 18.8 % |
+| without the looks | 76.8 % | 92.2 % | 4.5 % | 19.4 % |
+| without the habits | 70.7 % | 93.4 % | 4.0 % | 31.6 % |
+| *away from home*, as before | 57.0 % | 84.5 % | 18.8 % | 25.7 % |
+| *away from home*, **everything** | **72.0 %** | **87.3 %** | **8.9 %** | 14.6 % |
+| *away from home*, without the networks | 71.2 % | 86.9 % | 11.1 % | 12.2 % |
+
+In the first ten evenings good ones already go from 63.5 % to 68.7 %. Five other sets of 150
+households agree: from between 63.7 and 69.5 % to between 79.5 and 82.3 %, and away from home from
+between 56.1 and 61.7 % to between 73.7 and 77.9 %.
+
+Most of it is the pace and the habits. Telling networks apart is worth little on the whole, and most
+of what it is worth shows away from home. The looks pay only beside the pace: alone they bring
+heavier films, and more stops.
+
+**What this can't show.** Every number about these households is an assumption of ours: how many
+servers break, how fast networks are, that 60 % of people have a taste and pick by hand on four
+evenings in ten when they aren't given it. Somebody who never picks by hand gains nothing from the
+habits. The weights were chosen on households of this same world. What it does show is that each
+part learns what it should from what the player really tells it, and that together they don't get in
+each other's way.
+
+**Tried and left out:**
+
+| Idea | What it measured |
+|---|---|
+| Watching for a server that suddenly changed (Bayesian change detection) | Nothing over counting each older play a tenth less, which was there |
+| One record per network for all torrents, and one for all web sources | Nothing over the record by add-on |
+| The pace of the slower of the two (network, server) instead of both added | Fewer good evenings |
+| Points only against a pace, never for it | Up to 2 points more stops away from home |
+| Habits twice as quick to form | One more good evening in a hundred, but a single pick outweighed a step of picture |
+
 ## Limits of the architecture
 
 What the design can't do, fixed or not:
@@ -247,9 +349,9 @@ What the design can't do, fixed or not:
    while it looks for the metadata, so a torrent with no peer at all still costs the 40 s
    connection timeout. *Mitigated*: the points of a torrent with few seeders say how rarely those
    open. *Remains* once it is tried.
-5. **"A picture appeared" is the only success signal.** A source that stalls an hour in, or plays
-   the wrong audio without saying so, still counts as a success here. *Mitigated* for clips, and
-   for the person watching: 30 s with nothing arriving mid-film moves automatic mode on to the
+5. **"A picture appeared" is nearly the only success signal.** A source that plays the wrong audio
+   without saying so still counts as a success here. *Mitigated* for clips, for a film that keeps
+   stopping (its pace is learned, see *What it learns*), and for the person watching: 30 s with nothing arriving mid-film moves automatic mode on to the
    next source, from the same second (`ui/lib/player/stall.ts`, R-PLAY-14). *Remains* for the audio.
 6. **One window for the whole gathering.** The first choice never sees what comes after the
    window. *Mitigated*: the title's page starts the gathering before play is pressed (as the
@@ -259,7 +361,8 @@ What the design can't do, fixed or not:
    20 s, about 33 s when one fails late and its second try hangs), and a choice with nothing
    left waits for the add-ons still asking.
 7. **Local history only.** By design (the product never tracks anyone): each device learns
-   alone, from a few attempts a week. Records fade so a bad week doesn't stick.
+   alone, from a few attempts a week. Records fade so a bad week doesn't stick. *Mitigated*: each
+   attempt now teaches of everything the source depended on, and files looked at teach as well.
 
 ## Alternatives compared
 
@@ -268,8 +371,8 @@ What the design can't do, fixed or not:
 | Play the first source (Nuvio's "first source", Stremio's order) | Nothing to tune | Measured below: 57 % good evenings | Rejected |
 | Hard tiers (filter, then sort by a fixed tuple) | Easy to explain | No trade-offs: a cached 720p can't beat an uncached 4K unless the tuple says so, and every new signal reshuffles the tuple | Rejected; the hard filters it would keep (wrong episode, size, words) are filters already |
 | **Weighted score over parsed traits (kept)** | Trade-offs between signals; each one explainable and testable | Weights by judgement | Kept, with an evaluation gate |
-| Learned ranker (regression or boosted trees) | Weights from data | Needs labelled outcomes from many people: central telemetry, which the product rules out; one device's data is too thin | Not now. Local online learning is what the history already does |
-| Multi-armed bandit per add-on (Thompson sampling) | Principled exploration | Exploring means picking sources expected to fail, in front of someone who pressed play | Rejected; time fading gives a recovered add-on its chance instead |
+| Learned ranker (regression or boosted trees) | Weights from data | Needs labelled outcomes from many people: central telemetry, which the product rules out; one device's data is too thin | Not for the whole ranking. Its small parts that one device can learn do learn (*What it learns*), around the same weighted score |
+| Multi-armed bandit per add-on (Thompson sampling) | Principled exploration | Exploring means picking sources expected to fail, in front of someone who pressed play | Rejected; time fading gives a recovered add-on its chance, and looks at files explore without anybody waiting |
 | Try several sources at once (race) | Lower tail time | Measured below: more connections (with debrid, each one can start a download on the person's account) and worse picks (first picture wins) | Rejected |
 | **Hedged start** (the next source joins after N s without a picture) | Most of the race's tail gain, few extra connections | The engine must pre-open a second source | **Recommended next step** |
 | User rules (Nuvio's regex mode) | Power users | Configuration; Tutio is automatic by default | Only the existing exclude words |
@@ -478,10 +581,20 @@ are slow in debug builds):
 When a change moves the numbers on purpose, update the tables here and, if it raises them, the
 floors in `main.rs`. Never edit `v1.rs`: it is the baseline.
 
+```
+cargo test --release -p tutio-core --test autopick_season -- --ignored --nocapture
+```
+
+prints the tables of *What it learns* (under a minute). The regular run plays 36 households and
+fails when what is learned stops paying: 8 points more good evenings, 5 more away from home, no
+more failures, and fewer stops and wishes for another source.
+
 ## Next steps
 
 1. **Watching with it**: the looks were measured on recorded evenings and tested against local
-   servers, not lived with. What to watch for: a server that dislikes the extra request.
+   servers, not lived with. What to watch for: a server that dislikes the extra request. The same
+   goes for what it learns, measured only on made-up households: whether the picks of a real one
+   move the choice the way they meant.
 2. **Hedged start**: when the source being tried shows nothing after 4 s, open the next one
    alongside (the torrent engine fetching its metadata, or a range request on a web source) and
    play whichever shows a picture first, preferring the better-ranked one when both arrive

@@ -216,6 +216,7 @@ pub async fn streams(
     ));
     while let Some(result) = results.next().await {
         count += 1;
+        state.sources.list(&addons, &kind, &id, &result);
         on_result.send(result).map_err(err)?;
     }
     Ok(count)

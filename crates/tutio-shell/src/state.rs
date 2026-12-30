@@ -7,7 +7,13 @@ use tokio::sync::RwLock;
 use tutio_core::{Addon, AddonClient, Store, keys};
 use tutio_stream::StreamEngine;
 
-use crate::player::{NewPlayer, SharedPlayer};
+use crate::player::{BoxFuture, NewPlayer, SharedPlayer};
+
+/// Which network this device is on ([`crate::Platform::network`]).
+pub type NetworkOf = fn(&AppHandle) -> BoxFuture<'static, Option<String>>;
+
+/// A network that takes longer to name itself goes unnamed: a play waits for the answer.
+const NETWORK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub struct AppState {
     pub store: Mutex<Store>,
@@ -59,6 +65,7 @@ pub struct AppState {
     cache_dir: PathBuf,
     /// Automatic mode's links gathered lately (the next episode's, prefetched).
     pub sources: Arc<tutio_core::sources::SourceCache>,
+    network: NetworkOf,
     /// Held while a PIN is checked, so two tries at once can't both count from the same
     /// record (the record itself is in the store: `tutio_core::store::PinTries`).
     pub pin_turn: Mutex<()>,
@@ -157,7 +164,11 @@ fn refresh_manifests(app: &AppHandle) {
 pub(crate) const DATABASE: &str = "tutio.db";
 
 impl AppState {
-    pub fn init(app: &AppHandle, new_player: NewPlayer) -> anyhow::Result<Self> {
+    pub fn init(
+        app: &AppHandle,
+        new_player: NewPlayer,
+        network: NetworkOf,
+    ) -> anyhow::Result<Self> {
         let data_dir = app.path().app_data_dir()?;
         std::fs::create_dir_all(&data_dir)?;
         let store = Store::open(data_dir.join(DATABASE))?;
@@ -199,6 +210,7 @@ impl AppState {
             started_at_volume: Default::default(),
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             sources: Default::default(),
+            network,
             pin_turn: Default::default(),
             trackers,
             tracker_sends: Arc::default(),
@@ -210,6 +222,17 @@ impl AppState {
             refresh_manifests(app);
         }
         Ok(state)
+    }
+
+    /// Who watches, on what and over which network: what automatic mode learns is kept by them.
+    pub async fn here(&self, app: &AppHandle) -> tutio_core::sources::Here {
+        let asked = tokio::time::timeout(NETWORK_WAIT, (self.network)(app)).await;
+        let network = asked.ok().flatten();
+        tutio_core::sources::Here {
+            profile: self.profile(),
+            network: network.map(|raw| tutio_core::sources::network_name(&raw)),
+            mobile: cfg!(target_os = "android"),
+        }
     }
 
     /// The default add-ons this device hasn't settled yet (`Store::pending_default_addons`).
@@ -536,6 +559,7 @@ impl AppState {
             started_at_volume: Default::default(),
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
+            network: |_| Box::pin(async { None }),
             pin_turn: Default::default(),
             trackers: Arc::new(tutio_core::trackers::Trackers::new(None, None)),
             tracker_sends: Arc::default(),

@@ -27,7 +27,7 @@
   import type { Playback } from "#lib/commands.ts";
   import { type Before, FINISHED, endOf, episodeToQueue, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
-  import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, reopens, samePlace, type SavedPlace, sourcesPage } from "#lib/player/attempt.ts";
+  import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, reopens, samePlace, type SavedPlace, sourcesPage, undecoded } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { autoSkipper } from "#lib/player/autoSkip.ts";
   import { countdown } from "#lib/player/countdown.ts";
@@ -35,6 +35,7 @@
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
   import { PlayedTime } from "#lib/player/played.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
+  import { RunWatch } from "#lib/player/run.ts";
   import { StallWatch } from "#lib/player/stall.ts";
   import { DubChoice, wantedRegion } from "#lib/player/audio.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
@@ -53,7 +54,7 @@
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
   import { bingeOf, isTorrentStream, placeholderLimit, queuePlayback, takePlayback, runtimeMinutes, streamKey } from "#lib/playback.svelte.ts";
-  import type { Candidate, Chapter, PlayerEvent, Progress, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
+  import type { Candidate, Chapter, Meta, PlayerEvent, Progress, SkipSegment, SoundMode, TitleCast, Video } from "#lib/types.ts";
 
   interface Track {
     id: number;
@@ -267,7 +268,7 @@
   // Bumped by every search for the next source: one overtaken by a later one plays nothing.
   let searches = 0;
   // The title's length from its page ("45 min"): tells a "downloading…" clip from the episode.
-  let runtimeMins: number | undefined;
+  let runtimeMins = runtimeMinutes((request?.meta as Partial<Meta> | undefined)?.runtime);
   // The next episode's links were gathered ahead (once, in automatic mode).
   let prefetched = false;
   // Since when the torrent being tried has had no peer at all (before its first picture).
@@ -311,7 +312,12 @@
   const stalled = new StallWatch(() => {
     if (fallback && !exiting && !ending) failed(t("player.stalled"));
   });
-  $effect(() => stalled.hold("offline", !net.online));
+  // How the source playing goes on, for automatic mode to learn what this network keeps up with.
+  const run = new RunWatch();
+  $effect(() => {
+    stalled.hold("offline", !net.online);
+    run.hold("offline", !net.online);
+  });
   onBack(mindTorrent);
   // Android lets the screen go dark while nothing plays. Not while a source is being found: the
   // phone would lock, and the film (or the next episode, that nobody touched) open paused.
@@ -324,6 +330,14 @@
   function stopClocks() {
     disarm();
     stalled.reset();
+    void tellRun();
+  }
+  /** Told once for each source, and only of the title: not of a clip in its place, nor of a live
+   * channel, which has no size to judge by. */
+  async function tellRun() {
+    const ran = run.take();
+    if (!ran || !request || !current || creditDue !== null || LIVE_TYPES.has(request.meta.type)) return;
+    await api.sourceRan(current, { episode: !!request.video, length: duration, ...ran });
   }
   const dub = new DubChoice(request?.dub);
 
@@ -436,7 +450,7 @@
       // With nothing at hand this may take as long as the add-ons do: not under the last error.
       if (!queue.length) message = t("player.finding");
       searchFailure = "";
-      const asked = api.autoSources(request.meta.type, request.videoId, [...tried, ...skipped], request.binge ?? null).catch((e) => {
+      const asked = api.autoSources(request.meta.type, request.videoId, [...tried, ...skipped], request.binge ?? null, runtimeMins ?? null).catch((e) => {
         searchFailure = errorTextOr(e, "err.unexpected");
         return [];
       });
@@ -584,8 +598,10 @@
     dropped?: boolean;
     /** Who the failure speaks of: the add-on behind the source too, the source alone, nobody. */
     blame?: "addon" | "source" | "nobody";
+    /** The file came and this device can't show it: its format is to blame first. */
+    unshown?: boolean;
   }
-  async function failed(reason: string, { clip = false, dropped = false, blame = "addon" }: Failure = {}) {
+  async function failed(reason: string, { clip = false, dropped = false, blame = "addon", unshown = false }: Failure = {}) {
     stopClocks();
     if (exiting || !request || failedAttempt === attempt) return;
     failedAttempt = attempt;
@@ -617,7 +633,7 @@
     const search = searches;
     // A clip came from somewhere: the internet answers.
     const [reached] = await Promise.all([clip || connected(), api.playerStop().catch(() => {})]);
-    if (reached && source && !reopen && blame !== "nobody") api.sourceReport(blame === "source" ? "" : source.addonUrl, false, 0, isTorrent(source), key, blame === "source" ? [] : source.servers);
+    if (reached && source && !reopen && blame !== "nobody") api.sourceReport(source, blame === "source" ? "too_big" : unshown ? "undecoded" : "failed");
     // Left, or a button of the error screen already took over.
     if (exiting || search !== searches) return;
     if (!reached) {
@@ -637,6 +653,7 @@
     shownAt = Date.now();
     disarm();
     stalled.hold("opening", false);
+    run.shown();
     // Opened again after a drop: its add-on had its credit. 0: played, in a time nobody knows.
     creditDue = again ? null : away ? 0 : Date.now() - attemptStart;
     creditFrom = null;
@@ -654,7 +671,8 @@
     if (creditDue === null || !current) return;
     const played = creditFrom === null ? null : time - creditFrom;
     if (!pastClip(clipLimit(), duration, played)) return;
-    api.sourceReport(current.addonUrl, true, creditDue, isTorrent(current), streamKey(current.stream), current.servers);
+    const byHand = request?.picked && request.stream && streamKey(request.stream) === streamKey(current.stream);
+    api.sourceReport(current, "played", creditDue, request && byHand ? { kind: request.meta.type, id: request.videoId } : null);
     creditDue = null;
   }
 
@@ -900,7 +918,7 @@
         if (e.reason === "error") {
           // The engines' own words, in English and in codes, are for whoever looks into it.
           console.warn("player:", e.error);
-          failed(t(gotPicture ? "player.stalled" : "err.no_playable_source"), { dropped: gotPicture });
+          failed(t(gotPicture ? "player.stalled" : "err.no_playable_source"), { dropped: gotPicture, unshown: !gotPicture && undecoded(e.error ?? "") });
         } else if (e.reason === "eof" && gotPicture) {
           ended();
         }
@@ -921,6 +939,7 @@
             time = e.value;
             if (gotPicture) playedFrom ??= e.value;
             playedTime.moved(e.value, status === "playing" && !paused, speed);
+            run.moved(e.value, status === "playing" && !paused, speed);
             if (creditDue !== null) {
               creditFrom ??= e.value;
               settleCredit();
@@ -951,6 +970,7 @@
           case "pause":
             paused = !!e.value;
             stalled.hold("paused", paused);
+            run.hold("paused", paused);
             playedTime.rest();
             tellDiscord();
             if (paused) {
@@ -962,6 +982,7 @@
             if (typeof e.value !== "boolean") break;
             // Before the picture too: a player that starts out waiting doesn't say it again.
             stalled.buffering(e.value);
+            run.buffering(e.value);
             playedTime.rest();
             if (status !== "error" && gotPicture) status = e.value ? "buffering" : "playing";
             break;
@@ -1464,7 +1485,10 @@
     flash("info", String(e).includes("player_busy") ? errorText(e) : t("player.changeFailed"), 2500);
   }
   const command = (...args: (string | number)[]) => {
-    if (args[0] === "seek") stalled.moved();
+    if (args[0] === "seek") {
+      stalled.moved();
+      run.jumped();
+    }
     sendToPlayer(api.playerCommand(...args), playerFailed);
   };
   /** Not before the first picture: a film paused while it loads never shows one, and the wait for
@@ -1722,7 +1746,7 @@
     }
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
     // Closing the window (X, Alt+F4) mid-playback still records the exact position.
-    const unclose = win && !isAndroid ? saveBeforeClosing(win, () => saveProgress(true, "stopped")) : undefined;
+    const unclose = win && !isAndroid ? saveBeforeClosing(win, () => Promise.all([saveProgress(true, "stopped"), tellRun()])) : undefined;
     // A browser's tab waits for nobody: the place is saved as it goes out of sight (a phone may
     // end it there), and as it closes, sent too, if there is still time.
     const hiding = () => {
@@ -1731,6 +1755,7 @@
     const closing = () => {
       saveProgress(true, "stopped");
       api.syncNow().catch(() => {});
+      void tellRun();
     };
     // The worker goes with the tab: without this moment (60 ms were enough) it never got to the
     // save. A listener of its own, because what `closing` asked for leaves once that one is over.

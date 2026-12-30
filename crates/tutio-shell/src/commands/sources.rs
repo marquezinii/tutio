@@ -1,8 +1,9 @@
 //! Automatic mode: every addon's links for a title, ranked best-first for this person and
 //! device, and the reports that teach the ranking what plays here.
 
-use tutio_core::autopick::{self, Binge, Prefs, Timing};
-use tutio_core::sources::{self, Ask};
+use tauri::AppHandle;
+use tutio_core::autopick::{Binge, Candidate, Prefs, Timing};
+use tutio_core::sources::{self, Ask, PickedFor, Report, Watched, Went};
 
 use super::playback::prefs::player_prefs;
 use super::{CmdResult, err};
@@ -20,17 +21,21 @@ fn in_background(work: tutio_core::rt::BoxFuture<()>) {
 
 /// Automatic mode: every addon's streams for `id`, ranked best-first for this person and
 /// device. Links in `exclude` (already tried) are left out. `binge`: the link the previous
-/// episode played from, so the next one prefers the same release.
+/// episode played from, so the next one prefers the same release. `minutes`: how long the title
+/// lasts, when its page said.
 #[tauri::command]
 pub async fn auto_sources(
+    app: AppHandle,
     state: Shared<'_>,
     kind: String,
     id: String,
     exclude: Option<Vec<String>>,
     binge: Option<Binge>,
-) -> CmdResult<Vec<autopick::Candidate>> {
+    minutes: Option<f64>,
+) -> CmdResult<Vec<Candidate>> {
     state.check_kids_title(&kind, &id).await?;
-    let prefs = prefs_for(&state, &id, binge);
+    let mut prefs = prefs_for(&state, &id, binge);
+    prefs.secs = minutes.map(|m| m * 60.0);
     let addons = state.enabled_addons().await;
     let ask = Ask {
         client: &state.client,
@@ -41,7 +46,8 @@ pub async fn auto_sources(
         browser: None,
         timing: Timing::default(),
     };
-    let history = sources::history(&state.store.lock().unwrap());
+    let here = state.here(&app).await;
+    let history = sources::history(&state.store.lock().unwrap(), &here);
     let exclude = exclude.unwrap_or_default();
     state
         .sources
@@ -78,30 +84,57 @@ pub async fn prefetch_sources(state: Shared<'_>, kind: String, id: String) -> Cm
     Ok(gathering.wait_for_all().await.len())
 }
 
-/// The player reports how each attempt went; this is what makes automatic mode learn.
-/// `torrent`: which kind of source it was, so an add-on's torrents and direct sources are
-/// judged apart. `source_key`: the source's key (`streamKey`), so one that failed is tried after
-/// the others next time. `servers`: the candidate's, so one server behind the add-on is judged
-/// apart from the others.
+/// The player reports how each attempt went; this is what makes automatic mode learn. `ms`: time
+/// to picture, when it played. `picked_for`: the title, when the person picked this source by
+/// hand for it: what they like better than automatic mode's own choice is learned too.
 #[tauri::command]
-pub fn source_report(
+pub async fn source_report(
+    app: AppHandle,
     state: Shared<'_>,
-    addon_url: String,
-    ok: bool,
+    source: Candidate,
+    went: Went,
     ms: u64,
-    torrent: Option<bool>,
-    source_key: Option<String>,
-    servers: Option<Vec<String>>,
+    picked_for: Option<PickedFor>,
 ) -> CmdResult<()> {
-    let report = sources::Report {
-        addon_url: &addon_url,
-        ok,
+    let here = state.here(&app).await;
+    if let Some(title) = picked_for.filter(|_| went == Went::Played) {
+        let prefs = prefs_for(&state, &title.id, None);
+        let addons = state.enabled_addons().await;
+        let ask = Ask {
+            client: &state.client,
+            addons: &addons,
+            kind: &title.kind,
+            id: &title.id,
+            prefs: &prefs,
+            browser: None,
+            timing: Timing::default(),
+        };
+        let store = state.store.lock().unwrap();
+        let picked = state.sources.picked(&store, &here, &ask, &source);
+        picked.map_err(err)?;
+    }
+    let report = Report {
+        source: &source,
+        went,
         ms,
-        torrent,
-        source_key: source_key.as_deref(),
-        servers: servers.as_deref().unwrap_or_default(),
     };
-    sources::report(&state.store.lock().unwrap(), report).map_err(err)
+    let store = state.store.lock().unwrap();
+    state.sources.report(&store, &here, &report).map_err(err)
+}
+
+/// The player left a source that had played: how it went on teaches how heavy a film this
+/// network and the source's server keep up with.
+#[tauri::command]
+pub async fn source_ran(
+    app: AppHandle,
+    state: Shared<'_>,
+    source: Candidate,
+    watched: Watched,
+) -> CmdResult<()> {
+    let here = state.here(&app).await;
+    let store = state.store.lock().unwrap();
+    let told = state.sources.ran(&store, &here, &source, &watched);
+    told.map_err(err)
 }
 
 #[tauri::command]

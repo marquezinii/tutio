@@ -494,6 +494,26 @@ export interface Candidate {
   servers: string[];
 }
 
+/** How the player's try at a source went; `undecoded`: this device can't show it; `too_big`: it
+ * doesn't fit on it. */
+export type Went = "played" | "failed" | "undecoded" | "too_big";
+
+/** The title a source was picked by hand for. */
+export interface PickedFor {
+  kind: string;
+  id: string;
+}
+
+/** How a source that played went on (seconds): `length` of the file, `secs` of it watched, how
+ * often it stopped to wait for data and for how long in all. */
+export interface Watched {
+  episode: boolean;
+  length: number;
+  secs: number;
+  waits: number;
+  waited: number;
+}
+
 export interface AddonsAccess {
   editable: boolean;
   locked: boolean;

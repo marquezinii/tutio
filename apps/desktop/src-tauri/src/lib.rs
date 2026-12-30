@@ -8,6 +8,7 @@ mod installs;
 mod links;
 mod media;
 mod minimized;
+mod network;
 mod pace;
 mod place;
 mod player;
@@ -53,6 +54,7 @@ pub fn run() {
             on_start: asleep::watch,
             open_window: place::open_window,
             in_foreground: tutio_shell::always_in_foreground,
+            network: network::current,
         },
     );
 }

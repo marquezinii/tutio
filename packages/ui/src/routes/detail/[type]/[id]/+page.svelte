@@ -542,7 +542,7 @@
     }
     const title = film ?? meta;
     const videoId = selected?.id ?? title.id;
-    queuePlayback({ stream, addonUrl, addonName, meta: title, video: selected ?? undefined, videoId });
+    queuePlayback({ stream, addonUrl, addonName, picked: true, meta: title, video: selected ?? undefined, videoId });
     goto("/player");
   }
 

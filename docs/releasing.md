@@ -23,6 +23,7 @@
   app (opened again without internet too) and the account page's sign-in at 360 px. Before the
   release: the Windows app over the new libmpv, a film played after a broken source, and Android's
   signed build installed over the public one, with its library and profile kept.
+- **With the next release**: the web app and the site (its help says what automatic mode learns from).
 - **Still to try, with a real account**: a password changed with an emailed code, a closed tab that
   leaves the list of devices, and the account page's other screens over the live server (they pass
   over the local stack). Also an update of the installed web app from one deploy to the next.

@@ -10,6 +10,7 @@ export type BlockedOut = "permission" | "autoblocker" | "restricted" | "confirm"
 export type BusyOut = "checking" | "downloading";
 export type CalendarEpisodeOut = { metaId: string; metaType: string; name: string; poster: string | null; videoId: string; season: number | null; episode: number | null; title: string | null; released: string; releasedAt: number; seen: boolean };
 export type CalendarOut = { episodes: CalendarEpisodeOut[]; followed: number; missing: number; newEpisodes: string[] };
+export type CandidateIn = { stream: StreamIn; addonUrl: string; addonName: string; score: number; resolution: number; servers?: string[] };
 export type CandidateOut = { stream: StreamOut; addonUrl: string; addonName: string; score: number; resolution: number; servers: string[] };
 export type CastMemberOut = { id: number; name: string; character: string | null; photo: string | null };
 export type CastOfOut = "title" | "season";
@@ -60,6 +61,7 @@ export type PageOut = { knows: KnowsOut; known: number; best: MatchOut[]; rows: 
 export type PersonCreditOut = { id: string; kind: string; tmdbId: number; name: string; poster: string | null; year: string | null };
 export type PersonOut = { id: number; name: string; photo: string | null; bio: string | null; department: string | null; birthday: string | null; deathday: string | null; placeOfBirth: string | null; credits: PersonCreditOut[] };
 export type PickOut = { place: PlaceOut; meta: MetaPreviewOut; reason: ReasonOut; shares: string[]; minutes: number | null };
+export type PickedForIn = { kind: string; id: string };
 export type PlaceOut = "safe" | "unfinished" | "saved" | "different" | "more";
 export type PlayRequestIn = { stream: StreamIn; resumeAt?: number | null; kind?: string | null; videoId?: string | null };
 export type PlaybackInfoOut = { url: string; infoHash: string | null; fileName: string | null };
@@ -98,6 +100,8 @@ export type UpdateStatusOut = { supported: boolean; busy: BusyOut | null; progre
 export type VideoOut = { id: string; title: string | null; released: string | null; season: number | null; episode: number | null; thumbnail: string | null; overview: string | null };
 export type ViewedTitleIn = { metaId: string; metaType: string; name: string; facts?: FactsIn };
 export type ViewingStatusOut = { on: boolean; empty: boolean; account: boolean };
+export type WatchedIn = { episode: boolean; length: number; secs: number; waits: number; waited: number };
+export type WentIn = "played" | "failed" | "undecoded" | "too_big";
 
 export type RustCommands = {
   addon_install: { args: { url: string }; ret: AddonOut };
@@ -111,7 +115,7 @@ export type RustCommands = {
   addons_list: { args: void; ret: AddonOut[] };
   addons_reorder: { args: { transportUrls: string[] }; ret: void };
   app_ready: { args: { stage: string }; ret: void };
-  auto_sources: { args: { kind: string; id: string; exclude?: string[] | null; binge?: BingeIn | null }; ret: CandidateOut[] };
+  auto_sources: { args: { kind: string; id: string; exclude?: string[] | null; binge?: BingeIn | null; minutes?: number | null }; ret: CandidateOut[] };
   backup_export: { args: void; ret: string };
   backup_import: { args: { json: string }; ret: ImportReportOut };
   board: { args: void; ret: CatalogRefOut[] };
@@ -171,7 +175,8 @@ export type RustCommands = {
   setting_get: { args: { key: string }; ret: string | null };
   setting_set: { args: { key: string; value: string }; ret: void };
   skip_segments: { args: { kind: string; videoId: string; chapters: ChapterIn[]; duration: number }; ret: SegmentOut[] };
-  source_report: { args: { addonUrl: string; ok: boolean; ms: number; torrent?: boolean | null; sourceKey?: string | null; servers?: string[] | null }; ret: void };
+  source_ran: { args: { source: CandidateIn; watched: WatchedIn }; ret: void };
+  source_report: { args: { source: CandidateIn; went: WentIn; ms: number; pickedFor?: PickedForIn | null }; ret: void };
   source_stats_clear: { args: void; ret: void };
   start_error: { args: void; ret: string | null };
   streams: { args: { kind: string; id: string; onResult: Channel<AddonResultOut<StreamOut[]>> }; ret: number };

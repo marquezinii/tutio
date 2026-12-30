@@ -525,7 +525,7 @@ export default {
   "settings.qualityBest": "La meilleure possible (4K si disponible)",
   "settings.qualityHd": "Économie de données (720p)",
   "settings.clearSourceHistory": "Réinitialiser l'historique des sources",
-  "settings.sourceHistoryHint": "Tutio retient quelles extensions fonctionnent bien sur cet appareil.",
+  "settings.sourceHistoryHint": "Tutio apprend quelles sources fonctionnent bien sur cet appareil et avec cette connexion, et ce que vous choisissez à la main. Rien de tout cela ne quitte l’appareil.",
   "settings.sourceHistoryCleared": "Historique des sources effacé.",
   "settings.familyAddonsText": "Tous les profils utilisent les mêmes extensions : installez-les une fois, elles servent à tous.",
   "settings.addonLockedBy": "Les extensions sont gérées par {main}.",

@@ -9,6 +9,23 @@ import androidx.media3.common.text.LanguageFeatureSpan
 import androidx.media3.common.util.Util
 import java.net.SocketTimeoutException
 
+/** Which network the phone is on, for the automatic choice of a source: each has its own record. */
+internal object NetworkRules {
+  /**
+   * What tells this network from the others, without the location permission its Wi-Fi name would
+   * need: what it goes over ([ways]), its gateways and its DNS servers (by address), and the domain
+   * its router gives. Mobile data is one network wherever it is, whatever the addresses of the day.
+   * Null: no network. It never leaves the phone, and is kept hashed (`sources::network_name`).
+   */
+  fun name(ways: Set<String>, gateways: List<String>, dns: List<String>, domains: String?): String? {
+    if (ways.isEmpty()) return null
+    if (ways == setOf("cell")) return "cell"
+    // An IPv6 address the provider lends changes by itself; a router's own (fe80::) doesn't.
+    val steady = (gateways + dns).map { it.substringBefore('%') }.filter { '.' in it || it.startsWith("fe80:") }
+    return (ways.sorted() + steady.distinct().sorted() + listOfNotNull(domains?.ifBlank { null })).joinToString("|")
+  }
+}
+
 /** The player's decisions that need nothing from Android, so plain JVM tests reach them. */
 internal object MediaRules {
   /** "spa", "es-ES" and "es" are one language; so are "por", "pob" and "pt-BR". [normalize] is

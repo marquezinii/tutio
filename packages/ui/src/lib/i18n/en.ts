@@ -532,7 +532,7 @@ export const en = {
   "settings.qualityBest": "Best available (4K when possible)",
   "settings.qualityHd": "Data saver (720p)",
   "settings.clearSourceHistory": "Reset source history",
-  "settings.sourceHistoryHint": "Tutio remembers which add-ons play well on this device.",
+  "settings.sourceHistoryHint": "Tutio learns which sources play well on this device and connection, and what you pick by hand. None of it leaves this device.",
   "settings.sourceHistoryCleared": "Source history cleared.",
   "settings.familyAddonsText": "Every profile uses the same add-ons: install one once and everyone has it.",
   "settings.addonLockedBy": "Add-ons are managed by {main}.",

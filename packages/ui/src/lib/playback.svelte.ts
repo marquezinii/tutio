@@ -14,6 +14,8 @@ interface PlaybackRequest {
   /** Addon that served `stream`, so its result counts toward that addon's history. */
   addonUrl?: string;
   addonName?: string;
+  /** `stream` was picked by hand in the list, just now: automatic mode learns from it. */
+  picked?: boolean;
   /** Start at 0 even if there is saved progress ("Watch" next to "Resume"). */
   fromStart?: boolean;
   /** Playback speed carried over from the previous episode (binge at 1.25×). Default 1. */

@@ -26,6 +26,10 @@ import type {
   Progress,
   Stream,
   TasteMark,
+  Candidate,
+  PickedFor,
+  Watched,
+  Went,
 } from "./types";
 
 /** True inside the desktop app; false when the UI is opened in a plain browser (dev preview). */
@@ -234,10 +238,11 @@ export const api = {
   calendar: (retry = false) => invoke("calendar", { retry }),
   /**
    * Automatic mode: every addon's links for `id`, best first, without the ones in `exclude`
-   * (already tried). `binge`: the link the previous episode played from.
+   * (already tried). `binge`: the link the previous episode played from. `minutes`: how long the
+   * title lasts, when its page said.
    */
-  autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null) =>
-    invoke("auto_sources", { kind: type, id, exclude, binge }),
+  autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null, minutes: number | null = null) =>
+    invoke("auto_sources", { kind: type, id, exclude, binge, minutes }),
   /** Whether anything answers out there; a check that can't be made says yes (nobody waits on it). */
   addonsAnswer: () => invoke("addons_answer").catch(() => true),
   /** Gather `id`'s links ahead of time (the title whose page is open, or the next episode during
@@ -245,12 +250,13 @@ export const api = {
   prefetchSources: (type: string, id: string) =>
     invoke("prefetch_sources", { kind: type, id }).catch(() => 0),
   /**
-   * How an attempt went, so automatic mode learns: per add-on and kind of source (`torrent`),
-   * per server behind it (`servers`, the candidate's) and per source (`sourceKey`, its
-   * `streamKey`).
+   * How an attempt went, so automatic mode learns (`tutio_core::autopick::learn`). `ms`: time to
+   * picture, when it played. `pickedFor`: the title, when the person picked this source by hand.
    */
-  sourceReport: (addonUrl: string, ok: boolean, ms = 0, torrent: boolean | null = null, sourceKey: string | null = null, servers: string[] | null = null) =>
-    invoke("source_report", { addonUrl, ok, ms: Math.max(0, Math.round(ms)), torrent, sourceKey, servers }).catch(() => {}),
+  sourceReport: (source: Candidate, went: Went, ms = 0, pickedFor: PickedFor | null = null) =>
+    invoke("source_report", { source, went, ms: Math.max(0, Math.round(ms)), pickedFor }).catch(() => {}),
+  /** How a source that played went on until it was left (`player/run.ts`). */
+  sourceRan: (source: Candidate, watched: Watched) => invoke("source_ran", { source, watched }).catch(() => {}),
   clearSourceStats: () => invoke("source_stats_clear"),
   addonsAccess: () => invoke("addons_editable"),
   search: (query: string) =>

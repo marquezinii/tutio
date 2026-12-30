@@ -9,6 +9,9 @@ numbers are stamped by CI when a release is published.
 - **Automatic mode checks before it chooses.** Tutio looks at the start of the best files first, so it
   skips the ones that don't open, the ten-second notices and the "1080p" that isn't. Fewer failed
   tries before the film starts.
+- **And it learns with you.** Which sources play well on each network and on this device, how heavy a
+  film they take without stopping, and what you pick by hand. It all stays on the device, and **Reset
+  source history** in Settings erases it.
 
 ## December 27, 2026 (v1.1044243.2026)
 

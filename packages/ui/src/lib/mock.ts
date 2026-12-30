@@ -496,6 +496,7 @@ const handlers: Handlers = {
     return { episodes, followed: followed.length, missing, newEpisodes };
   },
   source_report: () => {},
+  source_ran: () => {},
   source_stats_clear: () => {},
   streams: () => 0,
   // The backend's order, short (crates/tutio-core/src/relevance.rs): the first title of each

@@ -22,6 +22,8 @@ mod browser;
 pub mod check;
 pub mod container;
 mod gather;
+pub mod habits;
+pub mod learn;
 mod looks;
 mod servers;
 mod traits;
@@ -30,7 +32,8 @@ pub use browser::{BrowserCaps, Unplayable, browser_playable, browser_url_allowed
 use check::SLOW;
 pub use check::{Check, Verdict};
 pub use gather::{Gathering, Timing, Worth};
-pub use looks::{Looks, may_look};
+use learn::Via;
+pub use looks::{Looks, Whose, may_look};
 pub use servers::servers;
 pub use traits::{Cache, EpisodeFit, EpisodeTags, Release, Traits, traits};
 
@@ -105,6 +108,8 @@ pub struct Prefs {
     pub exclude_words: Vec<String>,
     /// The episode wanted, `(season, episode)`: links naming other episodes are never tried.
     pub episode: Option<(u32, u32)>,
+    /// How long the title lasts, when its page said.
+    pub secs: Option<f64>,
     pub binge: Option<Binge>,
     /// A phone or tablet: AV1, Dolby Vision and 10-bit HEVC often decode badly there.
     pub mobile: bool,
@@ -298,6 +303,11 @@ pub struct History {
     /// What a look at the file itself said ([`check`]), by [`source_key`]: this sitting's only,
     /// never stored.
     pub checks: HashMap<String, Check>,
+    /// The network this device is on, by a name that says nothing outside it; `None` when it
+    /// isn't known (a browser).
+    pub network: Option<String>,
+    /// What whoever watches picks by hand.
+    pub habits: habits::Habits,
 }
 
 impl History {
@@ -467,6 +477,9 @@ pub struct Origin<'a> {
     pub stat: Option<&'a AddonStat>,
     /// The record of the server behind the addon ([`History::server`]).
     pub server_stat: Option<&'a AddonStat>,
+    /// What this device learned besides those ([`learn`]), and the names the source's server
+    /// goes by there.
+    pub learned: Option<(&'a History, &'a [String])>,
     /// This very link's record.
     pub source_stat: Option<&'a SourceStat>,
     /// What a look at the file said, when there was one.
@@ -490,6 +503,8 @@ struct Parts {
     binge: f64,
     /// For a file seen to play.
     seen: f64,
+    /// For what the person picks by hand ([`habits`]).
+    habit: f64,
     /// Its picture's points ([`quality_points`]).
     tier: f64,
     /// Its audio's ([`language_points`]).
@@ -516,7 +531,8 @@ impl Parts {
     fn total(&self, top_tier: Option<f64>, unseen_tier: Option<f64>) -> f64 {
         let at = |top: Option<f64>| top.is_none_or(|top| self.tier >= top);
         let binge = if at(top_tier) { self.binge } else { 0.0 };
-        self.base + binge + if at(unseen_tier) { self.seen } else { 0.0 }
+        let seen = if at(unseen_tier) { self.seen } else { 0.0 };
+        self.base + self.habit + binge + seen
     }
 }
 
@@ -640,25 +656,36 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     // What it gains is kept apart: a web 1080p seen to play is still no 4K torrent.
     let looked = from.check.map_or(0.0, check_points);
     points += looked.min(0.0);
-    if from.stat.is_some() || from.server_stat.is_some() {
-        let addon = from.stat.copied().unwrap_or_default();
-        let server = from.server_stat.copied().unwrap_or_default();
-        // The server's own record, starting from what the addon as a whole suggests.
-        let rate = (server.ok + 2.0 * addon.rate()) / (server.ok + server.fail + 2.0);
+    if let Some(rate) = learn::rate(from.stat, from.server_stat) {
         points += (rate - 0.5) * 40.0;
-        let avg_ms = if server.avg_ms > 0.0 {
-            server.avg_ms
-        } else {
-            addon.avg_ms
+    }
+    let mut avg_ms = [from.server_stat, from.stat]
+        .into_iter()
+        .flatten()
+        .map(|r| r.avg_ms)
+        .find(|ms| *ms > 0.0)
+        .unwrap_or(0.0);
+    if let Some((history, servers)) = from.learned {
+        let via = Via {
+            addon_url: from.addon_url,
+            torrent: t.torrent,
+            servers,
         };
-        if avg_ms > 0.0 {
-            points += ((9000.0 - avg_ms) / 1000.0).clamp(-8.0, 8.0);
-        }
+        let kbps = learn::kbps(&t, resolution, prefs, from.check);
+        points += history.points(via, &t, resolution, kbps, prefs.mobile);
+        avg_ms = history.avg_ms(via);
+    }
+    if avg_ms > 0.0 {
+        points += ((9000.0 - avg_ms) / 1000.0).clamp(-8.0, 8.0);
     }
     // This very link, lately: one that just failed is tried after the others.
     if let Some(l) = from.source_stat {
         points += 8.0 * l.ok.min(1.0) - 25.0 * l.fail.min(2.0);
     }
+    let habit = from.learned.map_or(0.0, |(history, _)| {
+        let look = habits::look(&t, resolution, language >= 14.0, from.addon_url, prefs);
+        history.habits.points(&look)
+    });
     let binge = prefs
         .binge
         .as_ref()
@@ -668,6 +695,7 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     points -= from.position as f64 * 0.5;
     Some(Parts {
         base: points,
+        habit,
         binge,
         seen: looked.max(0.0),
         tier,
@@ -811,10 +839,12 @@ pub fn worth(
             return Worth::Nothing;
         };
         let torrent = is_torrent(s);
-        let fails = history
-            .server(&found.addon_url, torrent, names)
-            .or_else(|| history.addon(&found.addon_url, torrent))
-            .is_some_and(|st| st.rate() < 0.4);
+        let via = Via {
+            addon_url: &found.addon_url,
+            torrent,
+            servers: names,
+        };
+        let fails = history.chance(via).is_some_and(|plays| plays < 0.4);
         if p.total(None, None) < GOOD_ENOUGH || fails {
             return Worth::Usable;
         }
@@ -865,12 +895,14 @@ pub fn sure(best: &Candidate, history: &History, prefs: &Prefs) -> Sure {
             && parts(s, &from, prefs).is_some_and(|p| p.all_asked(prefs));
         return if all { Sure::Settled } else { Sure::Enough };
     }
-    let record = history
-        .server(&best.addon_url, false, &best.servers)
-        .or_else(|| history.addon(&best.addon_url, false));
+    let via = Via {
+        addon_url: &best.addon_url,
+        torrent: false,
+        servers: &best.servers,
+    };
     if !may_look(s) {
         Sure::Enough
-    } else if record.is_some_and(|r| r.rate() >= TRUSTED) {
+    } else if history.chance(via).is_some_and(|plays| plays >= TRUSTED) {
         Sure::Trusted
     } else {
         Sure::Unseen
@@ -883,6 +915,33 @@ pub fn may_pass(c: &Candidate, best: &Candidate, prefs: &Prefs) -> bool {
     // As in [`Parts::total`]: nothing seen makes up for a step of the picture.
     let a_step_below = !may_look(&best.stream) && tier(c) < tier(best);
     !a_step_below && c.score + SEEN > best.score
+}
+
+/// The names of the server behind the source called `key` ([`source_key`]) in an add-on's answer,
+/// as [`Candidate::servers`] has them.
+pub fn server_names(found: &Found, key: &str) -> Option<Vec<String>> {
+    let streams: Vec<&Stream> = found.streams.iter().take(MAX_PER_ADDON).collect();
+    let at = streams.iter().position(|s| source_key(s) == key)?;
+    Some(servers(&streams).swap_remove(at))
+}
+
+/// `picked` was chosen by hand where automatic mode would have played `other`: the leanings that
+/// changes ([`habits`]). Each comes with its add-on's address.
+pub fn habits_after(
+    history: &History,
+    prefs: &Prefs,
+    picked: (&str, &Stream),
+    other: (&str, &Stream),
+) -> Vec<(String, habits::Leaning)> {
+    let look = |(addon_url, s): (&str, &Stream)| {
+        let text = label(s);
+        let t = traits::read(s, &text);
+        let seen = history.checks.get(&source_key(s));
+        let resolution = seen.and_then(|c| c.facts.class()).unwrap_or(t.resolution);
+        let own = !prefs.lang_markers.is_empty() && language_points(&text, prefs) >= 14.0;
+        habits::look(&t, resolution, own, addon_url, prefs)
+    };
+    history.habits.after(&look(picked), &look(other))
 }
 
 /// Rank every playable stream best-first. Consecutive tries are spread across addons, so one
@@ -918,6 +977,7 @@ pub fn rank_left(
                 position: f.position,
                 stat: history.addon(&f.addon_url, is_torrent(s)),
                 server_stat: history.server(&f.addon_url, is_torrent(s), &names),
+                learned: Some((history, &names)),
                 source_stat: history.sources.get(&source_key(s)),
                 check: history.checks.get(&source_key(s)),
                 top_tier: None,

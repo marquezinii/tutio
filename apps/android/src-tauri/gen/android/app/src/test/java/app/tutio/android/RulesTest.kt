@@ -18,6 +18,7 @@ import java.net.SocketTimeoutException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,6 +37,22 @@ class RulesTest {
     assertEquals("eng", base("ENG"))
     assertNull(base(null))
     assertNull(base("  "))
+  }
+
+  @Test
+  fun a_network_is_known_by_what_stays_the_same_on_it() {
+    val wifi = setOf("wifi")
+    val home = NetworkRules.name(wifi, listOf("192.168.1.1", "fe80::1%wlan0"), listOf("192.168.1.1", "2804:14c:1::1"), null)
+    assertEquals("wifi|192.168.1.1|fe80::1", home)
+    // Another day: in another order, and with another address lent by the provider.
+    assertEquals(home, NetworkRules.name(wifi, listOf("fe80::1%wlan1", "192.168.1.1"), listOf("2804:14c:9::1", "192.168.1.1"), " "))
+    // Another router at the same usual address.
+    assertNotEquals(home, NetworkRules.name(wifi, listOf("192.168.1.1", "fe80::2%wlan0"), listOf("192.168.1.1"), null))
+    assertNotEquals(home, NetworkRules.name(setOf("wifi", "vpn"), listOf("192.168.1.1", "fe80::1%wlan0"), listOf("192.168.1.1"), null))
+    assertEquals("wifi|10.0.0.1|hotel.example", NetworkRules.name(wifi, listOf("10.0.0.1"), emptyList(), "hotel.example"))
+    // Mobile data is one network, wherever the phone is.
+    assertEquals("cell", NetworkRules.name(setOf("cell"), listOf("10.31.7.9"), listOf("8.8.8.8"), null))
+    assertNull(NetworkRules.name(emptySet(), emptyList(), emptyList(), null))
   }
 
   @Test

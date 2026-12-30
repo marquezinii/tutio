@@ -51,6 +51,7 @@ pub fn run() {
             on_start: init_tls,
             open_window: tutio_shell::open_as_configured,
             in_foreground: player::in_foreground,
+            network: updater::network,
         },
     );
 }

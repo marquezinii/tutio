@@ -86,6 +86,7 @@ pub const COMMANDS: &[&str] = &[
     "addons_answer",
     "prefetch_sources",
     "source_report",
+    "source_ran",
     "skip_segments",
     "meta",
     "search",
@@ -317,6 +318,7 @@ impl Web {
             "addons_answer" => ok(self.addons_answer().await),
             "prefetch_sources" => ok(self.prefetch_sources(a).await?),
             "source_report" => ok(self.source_report(a)?),
+            "source_ran" => ok(self.source_ran(a)?),
             "skip_segments" => ok(self.skip_segments(a).await?),
             "web_caps" => {
                 *self.caps.lock().unwrap() = arg(a, "caps")?;

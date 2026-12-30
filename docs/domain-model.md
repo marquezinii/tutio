@@ -55,7 +55,8 @@ confirmation to the viewer who saw the preview and stays out of the file.
 | Account setting | Its key (`account.*`) | |
 | Connected service | (profile, service: `trakt` or `simkl`), this device only (C-1) | Its seen marks waiting to be sent are keyed (profile, service, video id). A video goes out or comes in only with an IMDb or TMDB id (`trackers::Target`, C-5) |
 | Opinion of a title (Discover) | (profile, title id), this device only | The newest one counts; a title has one opinion at a time. Backups match profiles by name, like everything else in them |
-| Source record | Add-on address and kind (`autopick::addon_key`), and each source's own key (`autopick::source_key`) | Never leaves the device |
+| Source record | Add-on address and kind (`autopick::addon_key`), the same on one network (`@<network>\|…`), a format (`#av1`…), a pace (`…\|^<0..6>`), and each source's own key (`autopick::source_key`) | Never leaves the device. A network goes by a hash (`sources::network_name`), never by its name or address |
+| Habit | (profile, trait of a source: its picture, size, add-on…) | Learned only from sources picked by hand, never leaves the device. An account that takes a profile over takes its habits; an erased profile's go with it |
 
 ## Invariants and who enforces them
 
@@ -116,7 +117,8 @@ the concept doesn't exist in that layer.
 | Seen mark | `SeenMark`, `mark_seen`, `seen_marks_for` | `watched` (`item_id`, `marked_at`) | `watched` | `profiles[].watched` (`itemId`, `markedAt`) |
 | Viewing log ("Time watched") | `viewing::{Played, Viewing, ViewingTotals}`, `log_viewing`, `viewing_totals`; its switch is the field `viewing` of the profile's preferences | `viewing` (`day`, `b0`…`b7`, `finished`), `viewing_titles`; erased: tombstone kind `watched`, `viewing\|…` | `settings` row `account.viewing.<device>.<year>.<part>` (JSON, `viewing::pack`) | `profiles[].viewing` (`titles`, `days`) |
 | Source (last played) | `Progress.stream` | `progress.stream` | — (never) | `stream`, always empty |
-| Source history | `autopick::History`, `SourceStat`, `record_source_attempt`, `record_addon_attempt` | `source_stats` (per add-on and kind), `link_stats` (per source) | — (never) | — |
+| Source history | `autopick::History`, `SourceStat`, `learn::Heard`, `record_source_attempt`, `record_heard` | `source_stats` (per add-on and kind, server, network, format and pace), `link_stats` (per source) | — (never) | — |
+| Habits (what is picked by hand) | `habits::{Habits, Leaning}`, `save_source_habits` | `source_habits` (per profile and trait) | — (never) | — |
 | Deletion marker | `Store::tombstone` | `tombstones` (`kind`: `profile`, `addon`, `library`, `progress`, `watched`) | the row itself with `deleted = true` | — |
 | Connected service | `trackers::Service`, `TrackerAccount`, `TrackerInfo` (interface) | `tracker_accounts` (`profile_id`, `service`) | — (never) | — (never) |
 | Seen mark waiting for a service | `QueuedMark`, `queue_tracker_mark` | `tracker_queue` (`profile_id`, `service`, `item_id`) | — (never) | — (never) |

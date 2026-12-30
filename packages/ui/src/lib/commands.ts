@@ -41,6 +41,9 @@ import type {
   TitleCast,
   Tonight,
   Trailers,
+  PickedFor,
+  Watched,
+  Went,
 } from "./types";
 
 /** What the player is doing when it saves a position, for Trakt and SIMKL. */
@@ -201,13 +204,11 @@ export type Commands = {
   open_link: Cmd<{ url: string }, void>;
   app_ready: Cmd<{ stage: string }, void>;
   start_error: Cmd<None, string | null>;
-  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null }, Candidate[]>;
+  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null; minutes: number | null }, Candidate[]>;
   addons_answer: Cmd<None, boolean>;
   prefetch_sources: Cmd<{ kind: string; id: string }, number>;
-  source_report: Cmd<
-    { addonUrl: string; ok: boolean; ms: number; torrent: boolean | null; sourceKey: string | null; servers: string[] | null },
-    void
-  >;
+  source_report: Cmd<{ source: Candidate; went: Went; ms: number; pickedFor: PickedFor | null }, void>;
+  source_ran: Cmd<{ source: Candidate; watched: Watched }, void>;
   source_stats_clear: Cmd<None, void>;
   streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
   calendar: Cmd<{ retry: boolean }, Calendar>;
@@ -361,6 +362,7 @@ const names: { [K in CommandName]: true } = {
   addons_answer: true,
   prefetch_sources: true,
   source_report: true,
+  source_ran: true,
   source_stats_clear: true,
   streams: true,
   calendar: true,

@@ -523,7 +523,7 @@ export default {
   "settings.qualityBest": "Melhor disponível (4K quando der)",
   "settings.qualityHd": "Economia de dados (720p)",
   "settings.clearSourceHistory": "Zerar histórico das fontes",
-  "settings.sourceHistoryHint": "O Tutio lembra quais addons funcionam bem neste aparelho.",
+  "settings.sourceHistoryHint": "O Tutio aprende quais fontes tocam bem neste aparelho e nesta conexão, e o que você escolhe à mão. Nada disso sai do aparelho.",
   "settings.sourceHistoryCleared": "Histórico das fontes apagado.",
   "settings.familyAddonsText": "Todos os perfis usam os mesmos addons: instale uma vez e vale para todos.",
   "settings.addonLockedBy": "Os addons são gerenciados por {main}.",

@@ -49,6 +49,21 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
 
+/** What [NetworkRules.name] tells the network by. Outside the plugin, whose methods name no type that
+ * a phone's Android might not have. */
+private fun networkName(cm: ConnectivityManager?, caps: NetworkCapabilities?): String? {
+  if (cm == null || caps == null) return null
+  val ways = mapOf(
+    "cell" to NetworkCapabilities.TRANSPORT_CELLULAR,
+    "ethernet" to NetworkCapabilities.TRANSPORT_ETHERNET,
+    "vpn" to NetworkCapabilities.TRANSPORT_VPN,
+    "wifi" to NetworkCapabilities.TRANSPORT_WIFI,
+  ).filterValues { caps.hasTransport(it) }.keys
+  val link = cm.activeNetwork?.let { cm.getLinkProperties(it) }
+  val gateways = link?.routes.orEmpty().filter { it.isDefaultRoute }.mapNotNull { it.gateway?.hostAddress }
+  return NetworkRules.name(ways, gateways, link?.dnsServers.orEmpty().mapNotNull { it.hostAddress }, link?.domains)
+}
+
 @InvokeArg
 class StageArgs {
   lateinit var path: String
@@ -175,8 +190,9 @@ class UpdatePlugin(private var activity: Activity) : Plugin(activity) {
   }
 
   /**
-   * Whether downloading now could cost the person money. Wi-Fi behind a VPN counts as free
-   * (VPNs are marked metered by default since Android 10); no network at all counts as metered.
+   * `metered`: whether downloading now could cost the person money. Wi-Fi behind a VPN counts as
+   * free (VPNs are marked metered by default since Android 10); no network at all counts as
+   * metered. `name`: what tells this network from the others ([NetworkRules.name]).
    */
   @Command
   fun network(invoke: Invoke) {
@@ -190,6 +206,7 @@ class UpdatePlugin(private var activity: Activity) : Plugin(activity) {
       )
     val result = JSObject()
     result.put("metered", !free)
+    networkName(cm, caps)?.let { result.put("name", it) }
     invoke.resolve(result)
   }
 

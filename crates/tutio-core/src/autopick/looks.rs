@@ -51,6 +51,16 @@ struct State {
     waiting: Vec<oneshot::Sender<()>>,
     /// How many ended.
     ended: u64,
+    /// By [`source_key`]: whose the sources looked at are, until what was seen of them is told
+    /// ([`Looks::untold`]).
+    whose: HashMap<String, Whose>,
+}
+
+/// The add-on a source looked at came from, and the names of the server behind it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Whose {
+    pub addon_url: String,
+    pub servers: Vec<String>,
 }
 
 /// The server a source is on, when a look may tell something of it: a web address. Not a debrid
@@ -122,6 +132,11 @@ impl Looks {
             spent += 1;
             let (stop, stopped) = oneshot::channel();
             state.running.insert(key.clone(), (server.clone(), stop));
+            let whose = Whose {
+                addon_url: c.addon_url.clone(),
+                servers: c.servers.clone(),
+            };
+            state.whose.insert(key.clone(), whose);
             spawn(
                 self.clone()
                     .one(client.clone(), c.stream.clone(), key, server, stopped),
@@ -147,6 +162,26 @@ impl Looks {
         rest.iter()
             .take(REACH)
             .any(|c| state.running.contains_key(&source_key(&c.stream)) && may_pass(c, best, prefs))
+    }
+
+    /// The player opened the source called `key`: how that went says more than the look did.
+    pub fn told(&self, key: &str) {
+        self.state.lock().unwrap().whose.remove(key);
+    }
+
+    /// What was seen of sources the player never came to, each once: it says of their servers
+    /// what nobody had to sit through ([`super::learn::look_lessons`]).
+    pub fn untold(&self) -> Vec<(Whose, Check)> {
+        let mut state = self.state.lock().unwrap();
+        let State { seen, whose, .. } = &mut *state;
+        let over: Vec<String> = whose
+            .keys()
+            .filter(|k| seen.contains_key(*k))
+            .cloned()
+            .collect();
+        over.iter()
+            .filter_map(|k| Some((whose.remove(k)?, seen[k].1.clone())))
+            .collect()
     }
 
     /// Whether no look is under way.
@@ -183,6 +218,9 @@ impl Looks {
     fn end(&self, key: String, server: String, check: Option<Check>) {
         let mut state = self.state.lock().unwrap();
         state.ended += 1;
+        if check.is_none() {
+            state.whose.remove(&key);
+        }
         // One stopped on the way was taken out already, and has nothing to say.
         if state.running.remove(&key).is_some()
             && let Some(check) = check

@@ -49,6 +49,9 @@ pub struct Platform {
     /// Whether the app is on screen: background sync waits while it isn't (on a phone, a
     /// stopped app shouldn't use data or battery every two minutes).
     pub in_foreground: fn(&AppHandle) -> BoxFuture<'static, bool>,
+    /// Which network this device is on, in whatever words tell it from the others here (they stay
+    /// on the device, hashed): automatic mode learns apart what plays on each. `None`: unknown.
+    pub network: state::NetworkOf,
 }
 
 /// For platforms whose app is always "on screen" while it runs (desktop windows).
@@ -166,6 +169,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         on_start,
         open_window,
         in_foreground,
+        network,
     } = platform;
     let new_player = std::sync::Mutex::new(Some(new_player));
 
@@ -188,6 +192,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::sources::addons_answer,
             commands::sources::prefetch_sources,
             commands::sources::source_report,
+            commands::sources::source_ran,
             commands::sources::source_stats_clear,
             commands::addons::addons_editable,
             commands::browse::search,
@@ -296,7 +301,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             }
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");
             // Not `?`: an Err from setup becomes a panic inside Tauri, and the app would vanish.
-            let state = match state::AppState::init(app.handle(), new_player) {
+            let state = match state::AppState::init(app.handle(), new_player, network) {
                 Ok(state) => state,
                 // A phone has no message box: the page shows the reason (start_error) and
                 // every other command fails for want of the app state.

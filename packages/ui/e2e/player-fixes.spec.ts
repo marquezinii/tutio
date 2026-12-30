@@ -462,7 +462,7 @@ const drop = (page: Page) =>
     video.dispatchEvent(new Event("error"));
     delete (video as { error?: unknown }).error;
   });
-const blamed = (core: Core) => core.asked.filter((a) => a.cmd === "source_report" && a.args.ok === false);
+const blamed = (core: Core) => core.asked.filter((a) => a.cmd === "source_report" && a.args.went !== "played");
 
 test.describe("when a source fails", () => {
   test("without a network nothing is blamed or tried, and it goes on from there when it is back", async ({ page, context }) => {
@@ -535,8 +535,11 @@ test.describe("when a source fails", () => {
     await watch(page);
     await expect(pause(page)).toBeVisible();
     expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
-    expect(blamed(core).map((a) => a.args.sourceKey)).toEqual([`${FILMS}/black`]);
-    expect(core.asked.filter((a) => a.cmd === "source_report" && a.args.ok).map((a) => a.args.sourceKey)).not.toContain(`${FILMS}/black`);
+    const url = (a: Core["asked"][number]) => (a.args.source as ReturnType<typeof source>).stream.url;
+    // Its picture is to blame, not its add-on; and nobody picked either by hand.
+    expect(blamed(core).map((a) => [url(a), a.args.went])).toEqual([[`${FILMS}/black`, "undecoded"]]);
+    const played = core.asked.filter((a) => a.cmd === "source_report" && a.args.went === "played");
+    expect(played.map((a) => [url(a), a.args.pickedFor])).toEqual([[`${FILMS}/b.wav`, null]]);
   });
 
   // "No add-on has a source" would send the person to change add-ons that are only asleep.
@@ -571,7 +574,7 @@ test.describe("when a source fails", () => {
     await expect(pause(page)).toBeVisible({ timeout: 10_000 });
     expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/b.wav`);
     // The server behind the add-on takes the blame by name.
-    expect(blamed(core).map((a) => a.args.servers)).toEqual([["server a"]]);
+    expect(blamed(core).map((a) => (a.args.source as ReturnType<typeof of>).servers)).toEqual([["server a"]]);
   });
 
   // Asking again fails: what was left of the last answer is still there to try.

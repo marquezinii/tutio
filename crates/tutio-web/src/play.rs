@@ -13,7 +13,7 @@ use tutio_core::aggregate::{self, Outcome};
 use tutio_core::autopick::{self, Binge, BrowserCaps, Candidate, Prefs, Timing, Unplayable};
 use tutio_core::player_prefs::PlayerPrefs;
 use tutio_core::skip::{Chapter, Segment, SkipTimes};
-use tutio_core::sources::Ask;
+use tutio_core::sources::{Ask, Here, PickedFor, Report, Watched, Went};
 use tutio_core::subtitles::{self, SubsChoice};
 use tutio_core::types::{Stream, Subtitle};
 use tutio_core::{Addon, keys, sources, subtitle_files};
@@ -99,6 +99,7 @@ impl Web {
         let mut count = 0;
         while let Some(mut result) = results.next().await {
             count += 1;
+            self.sources.list(&addons, &kind, &id, &result);
             let mut only_in_app = 0;
             if let Outcome::Ok { data } = &mut result.outcome {
                 data.retain(|s| {
@@ -125,7 +126,9 @@ impl Web {
         self.tmdb
             .check_kids_title(&self.store, self.profile(), &kind, &id)
             .await?;
-        let prefs = self.source_prefs(&id, binge);
+        let minutes: Option<f64> = arg(a, "minutes")?;
+        let mut prefs = self.source_prefs(&id, binge);
+        prefs.secs = minutes.map(|m| m * 60.0);
         let (addons, caps) = (self.enabled_addons(), self.caps());
         let ask = Ask {
             client: &self.client,
@@ -136,7 +139,7 @@ impl Web {
             browser: Some(&caps),
             timing: Timing::default(),
         };
-        let history = sources::history(&self.store.lock().unwrap());
+        let history = sources::history(&self.store.lock().unwrap(), &self.here());
         let exclude = exclude.unwrap_or_default();
         self.sources
             .auto_batch(ask, &exclude, &history, |work| self.host.spawn(work))
@@ -173,22 +176,55 @@ impl Web {
         Ok(gathering.wait_for_all().await.len())
     }
 
+    /// Who watches: what automatic mode learns is kept by them. A page isn't told which network
+    /// it is on.
+    fn here(&self) -> Here {
+        Here {
+            profile: self.profile(),
+            network: None,
+            mobile: false,
+        }
+    }
+
+    /// The player reports how each attempt went, and for which title when the source was picked
+    /// by hand (`pickedFor`): this is what makes automatic mode learn.
     pub(crate) fn source_report(&self, a: &Value) -> Result<(), String> {
-        let addon_url: String = arg(a, "addonUrl")?;
-        let ok: bool = arg(a, "ok")?;
-        let ms: u64 = arg(a, "ms")?;
-        let torrent: Option<bool> = arg(a, "torrent")?;
-        let source_key: Option<String> = arg(a, "sourceKey")?;
-        let servers: Option<Vec<String>> = arg(a, "servers")?;
-        let report = sources::Report {
-            addon_url: &addon_url,
-            ok,
+        let source: Candidate = arg(a, "source")?;
+        let (went, ms): (Went, u64) = (arg(a, "went")?, arg(a, "ms")?);
+        let picked_for: Option<PickedFor> = arg(a, "pickedFor")?;
+        let here = self.here();
+        if let Some(title) = picked_for.filter(|_| went == Went::Played) {
+            let prefs = self.source_prefs(&title.id, None);
+            let (addons, caps) = (self.enabled_addons(), self.caps());
+            let ask = Ask {
+                client: &self.client,
+                addons: &addons,
+                kind: &title.kind,
+                id: &title.id,
+                prefs: &prefs,
+                browser: Some(&caps),
+                timing: Timing::default(),
+            };
+            let store = self.store.lock().unwrap();
+            let picked = self.sources.picked(&store, &here, &ask, &source);
+            picked.map_err(err)?;
+        }
+        let report = Report {
+            source: &source,
+            went,
             ms,
-            torrent,
-            source_key: source_key.as_deref(),
-            servers: servers.as_deref().unwrap_or_default(),
         };
-        sources::report(&self.store.lock().unwrap(), report).map_err(err)
+        let store = self.store.lock().unwrap();
+        self.sources.report(&store, &here, &report).map_err(err)
+    }
+
+    /// The player left a source that had played: how it went on teaches how heavy a film its
+    /// server keeps up with.
+    pub(crate) fn source_ran(&self, a: &Value) -> Result<(), String> {
+        let (source, watched): (Candidate, Watched) = (arg(a, "source")?, arg(a, "watched")?);
+        let store = self.store.lock().unwrap();
+        let told = self.sources.ran(&store, &self.here(), &source, &watched);
+        told.map_err(err)
     }
 
     pub(crate) fn source_stats_clear(&self) -> Result<(), String> {

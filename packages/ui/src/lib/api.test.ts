@@ -61,17 +61,23 @@ describe("arguments sent to the backend", () => {
   });
 
   it("source_reports_send_whole_non_negative_milliseconds_and_never_throw", async () => {
-    await api.sourceReport("https://a/manifest.json", true, 1234.6);
-    await api.sourceReport("https://a/manifest.json", false, -50);
-    await api.sourceReport("https://a/manifest.json", false);
-    await api.sourceReport("https://a/manifest.json", false, 0, true, "abc:1", ["nyx"]);
-    const report = (ok: boolean, ms: number, torrent: boolean | null = null, sourceKey: string | null = null, servers: string[] | null = null) => [
-      "source_report",
-      { addonUrl: "https://a/manifest.json", ok, ms, torrent, sourceKey, servers },
-    ];
-    expect(calls()).toEqual([report(true, 1235), report(false, 0), report(false, 0), report(false, 0, true, "abc:1", ["nyx"])]);
-    mockInvoke.mockRejectedValueOnce(new Error("store busy"));
-    await expect(api.sourceReport("x", true, 1)).resolves.toBeUndefined();
+    const source = { stream: { url: "https://x/f.mkv" }, addonUrl: "https://a/manifest.json", servers: ["nyx"] } as never;
+    const pickedFor = { kind: "movie", id: "tt1" };
+    const watched = { episode: false, length: 6000, secs: 300, waits: 0, waited: 0 };
+    await api.sourceReport(source, "played", 1234.6, pickedFor);
+    await api.sourceReport(source, "failed", -50);
+    await api.sourceReport(source, "too_big");
+    await api.sourceRan(source, watched);
+    expect(calls()).toEqual([
+      ["source_report", { source, went: "played", ms: 1235, pickedFor }],
+      ["source_report", { source, went: "failed", ms: 0, pickedFor: null }],
+      ["source_report", { source, went: "too_big", ms: 0, pickedFor: null }],
+      ["source_ran", { source, watched }],
+    ]);
+    mockInvoke.mockRejectedValue(new Error("store busy"));
+    await expect(api.sourceReport(source, "played", 1)).resolves.toBeUndefined();
+    await expect(api.sourceRan(source, watched)).resolves.toBeUndefined();
+    mockInvoke.mockReset();
   });
 
   it("missing_optional_values_are_sent_as_null", async () => {

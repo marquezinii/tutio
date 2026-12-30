@@ -1323,20 +1323,37 @@ async fn a_browser_is_offered_only_sources_it_plays() {
         .map(|c| c["stream"]["url"].as_str().unwrap())
         .collect();
     assert_eq!(urls, ["https://cdn.example.com/film-hevc.mkv"]);
-    // The report teaches the ranking, as in the apps.
+    // The reports teach the ranking, as in the apps: here the other source was picked by hand,
+    // and it plays without stopping.
+    let mut mp4 = batch[0].clone();
+    mp4["stream"]["url"] = json!("https://cdn.example.com/film.mp4");
     call(
         &web,
         "source_report",
-        json!({"addonUrl": "https://a", "ok": true, "ms": 900, "torrent": false, "sourceKey": "https://cdn.example.com/film.mp4"}),
+        json!({"source": mp4, "went": "played", "ms": 900, "pickedFor": {"kind": "movie", "id": "tt1"}}),
     )
     .await
     .unwrap();
-    let history = tutio_core::sources::history(&web.store.lock().unwrap());
+    let watched =
+        json!({"episode": false, "length": 6000.0, "secs": 6000.0, "waits": 0, "waited": 0.0});
+    call(
+        &web,
+        "source_ran",
+        json!({"source": mp4, "watched": watched}),
+    )
+    .await
+    .unwrap();
+    let here = tutio_core::sources::Here {
+        profile: web.profile(),
+        ..Default::default()
+    };
+    let history = tutio_core::sources::history(&web.store.lock().unwrap(), &here);
     assert!(
         history
             .sources
             .contains_key("https://cdn.example.com/film.mp4")
     );
+    assert!(!history.addons.is_empty());
 }
 
 /// The subtitles `web_subtitles` hands the page, in the order they came.

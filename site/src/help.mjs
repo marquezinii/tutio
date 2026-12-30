@@ -45,7 +45,7 @@ export const HELP = {
         id: "fontes",
         h: "Como o Tutio escolhe a fonte",
         body: `
-<p>Quando você aperta Assistir, o modo automático pergunta a todos os addons ao mesmo tempo e dá uma nota a cada fonte. Pesam, nesta ordem: a fonte poder funcionar (o episódio certo, um torrent com pares, nada de gravação de cinema), a qualidade e o idioma que você pediu, o que este aparelho já aprendeu com cada addon e cada fonte e, nas séries, continuar na mesma versão do episódio anterior.</p>
+<p>Quando você aperta Assistir, o modo automático pergunta a todos os addons ao mesmo tempo e dá uma nota a cada fonte. Pesam, nesta ordem: a fonte poder funcionar (o episódio certo, um torrent com pares, nada de gravação de cinema), a qualidade e o idioma que você pediu, o que este aparelho já aprendeu (com cada addon e cada fonte, na rede em que você está, e com as fontes que você escolhe à mão) e, nas séries, continuar na mesma versão do episódio anterior.</p>
 <p>Ele começa pela melhor. Se ela falhar, você vê <b>Essa fonte não funcionou. Tentando outra…</b> e ele passa para a próxima sem perguntar, anotando a falha.</p>
 <ul>
 <li>Para escolher uma vez, toque em <b>Escolher a fonte eu mesmo</b> na página do título.</li>
@@ -160,7 +160,7 @@ export const HELP = {
         id: "sources",
         h: "How Tutio picks the source",
         body: `
-<p>When you press Watch, automatic mode asks all your add-ons at once and scores every source. In this order, it weighs: whether the source can work (the right episode, a torrent with peers, no cinema recording), the quality and language you asked for, what this device has learned about each add-on and each source and, for series, staying with the release of the previous episode.</p>
+<p>When you press Watch, automatic mode asks all your add-ons at once and scores every source. In this order, it weighs: whether the source can work (the right episode, a torrent with peers, no cinema recording), the quality and language you asked for, what this device has learned (about each add-on and each source, on the network you are on, and from the sources you pick by hand) and, for series, staying with the release of the previous episode.</p>
 <p>It starts with the best. If that fails, you see <b>That source didn't work. Trying another…</b> and it moves to the next without asking, noting the failure.</p>
 <ul>
 <li>To pick once, tap <b>Pick a source myself</b> on the title's page.</li>

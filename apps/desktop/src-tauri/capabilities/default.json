@@ -94,6 +94,7 @@
     "allow-setting-set",
     "allow-skip-segments",
     "allow-source-report",
+    "allow-source-ran",
     "allow-source-stats-clear",
     "allow-start-error",
     "allow-streams",

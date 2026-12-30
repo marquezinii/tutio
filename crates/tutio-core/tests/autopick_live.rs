@@ -38,7 +38,7 @@ async fn tonight() {
         .collect();
     let language = store.setting("language").unwrap().unwrap_or("en".into());
     let player = PlayerPrefs::read(&store, 1);
-    let history = sources::history(&store);
+    let history = sources::history(&store, &sources::Here::default());
     let client = AddonClient::default();
     for title in titles.split_whitespace() {
         let (kind, id) = title.split_once('/').expect("type/id");

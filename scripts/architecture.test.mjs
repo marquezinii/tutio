@@ -40,7 +40,7 @@ const CARGO = [
   "apps/android/src-tauri/Cargo.toml",
 ];
 const CORE_LEAVES = ["crates/tutio-core/src/keys.rs", "crates/tutio-core/src/clock.rs"];
-const RANKING = ["mod", "traits", "container"].map((m) => `crates/tutio-core/src/autopick/${m}.rs`);
+const RANKING = ["mod", "traits", "container", "learn", "habits"].map((m) => `crates/tutio-core/src/autopick/${m}.rs`);
 const SHELL_STATE = [
   "crates/tutio-shell/src/state.rs",
   "crates/tutio-shell/src/player.rs",

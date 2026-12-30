@@ -47,6 +47,15 @@ export function reopens(shownMs: number | null, before: boolean): boolean {
 }
 
 /**
+ * Whether the player's `error` says that this device can't show what came: Android's own check and
+ * its decoders' errors (not one another app took away), or the browser's. Any other may be the
+ * source's.
+ */
+export function undecoded(error: string): boolean {
+  return /format_unsupported|ERROR_CODE_DECODER_INIT_FAILED|ERROR_CODE_DECODING_F|can't decode the picture|could not be decoded/.test(error);
+}
+
+/**
  * What the error screen says once no source is left, as a text's key; null leaves the last
  * failure's own words. `noRoom`: how many of the `tried` didn't fit on this device.
  */

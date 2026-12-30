@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candidate, Stream } from "../types";
-import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, reopens, samePlace, sourcesPage } from "./attempt";
+import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, reopens, samePlace, sourcesPage, undecoded } from "./attempt";
 
 const stream = (over: Partial<Stream> = {}): Stream => ({ sources: [], subtitles: [], behaviorHints: { notWebReady: false }, ...over });
 const candidate = (over: Partial<Candidate> = {}): Candidate => ({ stream: stream(), addonUrl: "https://a/manifest.json", addonName: "Add-on", score: 0, resolution: 0, servers: [], ...over });
@@ -166,5 +166,29 @@ describe("no source left", () => {
   it("one failure, or the engine's, speaks for itself", () => {
     expect(noneLeft(1, 1, false)).toBeNull();
     expect(noneLeft(8, 0, true)).toBeNull();
+  });
+});
+
+describe("undecoded", () => {
+  it("a_format_this_device_cant_show_is_told_from_a_source_that_broke", () => {
+    for (const error of [
+      "format_unsupported",
+      "ERROR_CODE_DECODER_INIT_FAILED: Decoder init failed: c2.android.av1.decoder",
+      "ERROR_CODE_DECODING_FORMAT_UNSUPPORTED: x",
+      "ERROR_CODE_DECODING_FAILED: x",
+      "this browser can't decode the picture",
+      "the video could not be decoded here",
+    ])
+      expect(undecoded(error), error).toBe(true);
+    for (const error of [
+      "",
+      "loading failed",
+      "ERROR_CODE_IO_BAD_HTTP_STATUS: Source error",
+      // Another app took the decoder away.
+      "ERROR_CODE_DECODING_RESOURCES_RECLAIMED: x",
+      // Also what a missing file says.
+      "this browser can't play this format",
+    ])
+      expect(undecoded(error), error).toBe(false);
   });
 });

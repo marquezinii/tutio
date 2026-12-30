@@ -45,7 +45,8 @@ are named only in `tutio_core::keys`.
 - Automatic source choice (`crates/tutio-core/src/autopick`, the player's attempts): `cargo test
   -p tutio-core --test autopick_eval -- --nocapture` plays the frozen old choice and today's on
   the same evenings and fails on a regression; update the tables in `docs/autopick.md` when the
-  numbers move on purpose. Never edit `tests/autopick_eval/v1.rs` (the baseline).
+  numbers move on purpose. Never edit `tests/autopick_eval/v1.rs` (the baseline). `--test
+  autopick_season` does the same for what it learns on a device (`autopick/learn.rs`, `habits.rs`).
 - Android: the Kotlin plugins' Android-free rules live in `Rules.kt`, tested on the JVM with
   `gradlew.bat :app:testUniversalDebugUnitTest` in `apps/android/src-tauri/gen/android`
   (PowerShell). The emulator smoke flow is `apps/android/maestro/smoke.yaml` (local only).

@@ -180,6 +180,7 @@ impl Store {
                AND NOT EXISTS (SELECT 1 FROM tracker_accounts a
                                WHERE a.profile_id = ?2 AND a.service = tracker_queue.service)",
             "UPDATE OR IGNORE taste_marks SET profile_id = ?1 WHERE profile_id = ?2",
+            "UPDATE OR IGNORE source_habits SET profile_id = ?1 WHERE profile_id = ?2",
         ] {
             self.conn.execute(sql, params![to, from])?;
         }
@@ -280,6 +281,8 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::autopick::habits::Leaning;
+    use crate::autopick::learn::Heard;
     use crate::store::SEEDED_PROFILE;
     use crate::sync::tests::progress;
 
@@ -339,7 +342,14 @@ mod tests {
         let mine = "https://mine/key=123/manifest.json";
         s.cache_put(&format!("meta|movie|tt9|{mine}"), "{}")
             .unwrap();
-        s.record_addon_attempt(mine, true, 1).unwrap();
+        let played = Heard::of(true, 1);
+        s.record_heard(&[(mine.to_owned(), played)]).unwrap();
+        let liked = Leaning {
+            mean: 1.0,
+            var: 0.5,
+        };
+        s.save_source_habits(SEEDED_PROFILE, &[(format!("addon:{mine}"), liked)])
+            .unwrap();
         s.record_source_attempt("link", true).unwrap();
         s.set_setting(
             keys::HOME,

@@ -261,6 +261,16 @@ async fn metered(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
+/// What tells the network the phone is on from the others (`tutio_shell::Platform::network`).
+/// `None`: there is none, or Kotlin didn't say.
+pub fn network(app: &AppHandle) -> BoxFuture<'static, Option<String>> {
+    let app = app.clone();
+    Box::pin(async move {
+        let answer = kotlin(&app, "network", json!({})).await.ok()?;
+        Some(answer.get("name")?.as_str()?.to_owned())
+    })
+}
+
 /// What Kotlin says keeps the staged update from installing by itself.
 fn blocked(state: &Value) -> Option<Blocked> {
     let said = state.get("blocked").filter(|v| !v.is_null())?;

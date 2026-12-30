@@ -415,6 +415,20 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (profile_id, meta_id)
     );
 "#,
+    // v25: what each profile picks by hand over automatic mode's choice (`autopick::habits`): how
+    // much it likes each trait of a source, and how unsure that is. Local only, like
+    // `source_stats`, which since then also holds what this device learned of its networks and of
+    // the formats it decodes (`autopick::learn` has their keys).
+    r#"
+    CREATE TABLE source_habits (
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        trait      TEXT NOT NULL,
+        mean       REAL NOT NULL,
+        var        REAL NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (profile_id, trait)
+    );
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).
