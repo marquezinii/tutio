@@ -34,7 +34,7 @@
 > aparelho e em cada rede, só com o que acontece ali: quem levou a culpa de uma falha (o servidor, a
 > rede ou o formato), que peso de filme a rede e o servidor aguentam sem parar, e o que a pessoa
 > escolhe à mão. Num simulador de temporadas inteiras, as noites boas foram de 64,2 % para 76,0 %, e
-> fora de casa de 57,0 % para 72,0 %. São casas inventadas, com suposições nossas: falta ver em casas
+> fora de casa de 56,3 % para 71,1 %. São casas inventadas, com suposições nossas: falta ver em casas
 > de verdade (ver *What it learns*).
 
 ## How it works
