@@ -95,6 +95,7 @@ export const HELP = {
         h: "Atualizações",
         body: `
 <p>O Tutio se atualiza sozinho. Ele procura versões novas pouco depois de abrir e depois a cada seis horas, baixa em segundo plano e confere a assinatura de cada versão antes de instalar. Nunca instala no meio de um vídeo: no Windows, instala quando você fecha o Tutio; no Android, quando ele vai para segundo plano.</p>
+<p>O app para Android está em pausa: continua funcionando, mas por enquanto só recebe uma versão nova se for para corrigir algo grave. No celular, o <a href="{webapp}">Tutio no navegador</a> recebe todas as novidades.</p>
 <p>No Android, as versões novas baixam pelo Wi‑Fi. Na primeira vez, o celular pode pedir permissão para o Tutio se atualizar: ative <b>Permitir desta fonte</b> na tela que abrir. Em celulares Samsung, se essa opção não ativar, o motivo pode ser o Bloqueador automático, em Configurações › Segurança e privacidade.</p>
 <p>Para procurar na hora, use <b>Procurar atualizações</b> em Ajustes › Atualizações.</p>`,
       },
@@ -210,6 +211,7 @@ export const HELP = {
         h: "Updates",
         body: `
 <p>Tutio updates itself. It looks for new versions shortly after it opens and every six hours after that, downloads in the background and checks each version's signature before installing. It never installs in the middle of a video: on Windows it installs when you close Tutio; on Android, when it goes to the background.</p>
+<p>The Android app is on pause: it keeps working, but for now gets a new version only to fix something serious. On a phone, <a href="{webapp}">Tutio in the browser</a> gets everything new.</p>
 <p>On Android, new versions download over Wi‑Fi. The first time, your phone may ask permission for Tutio to update itself: turn on <b>Allow from this source</b> on the screen that opens. On Samsung phones, if that switch won't turn on, Auto Blocker may be why, under Settings › Security and privacy.</p>
 <p>To check right away, use <b>Check for updates</b> in Settings › Updates.</p>`,
       },

@@ -244,19 +244,20 @@ h3 {
     background: rgba(245, 245, 245, 0.08);
   }
 }
-/* The visitor's device gets its own button first (the page's script sets data-os): Android its
-   download, a system without an app the browser version. */
-[data-os="android"] .cta .dl-droid,
-[data-os="android"] .platform.droid,
+/* The visitor's device gets its own button first (the page's script sets data-os): a system
+   without an app, or with one on pause (Android, whose app comes next), the browser version. */
+[data-os="android"] .cta .btn:not(.dl-win),
+[data-os="android"] .platform.web,
 [data-os="other"] .cta .dl-web,
 [data-os="other"] .platform.web {
   order: -1;
 }
 /* There the header's button already opens it. */
+[data-os="android"] .top [data-web-link],
 [data-os="other"] .top [data-web-link] {
   display: none;
 }
-[data-os="android"] .btn.dl-droid,
+[data-os="android"] .btn.dl-web,
 [data-os="other"] .btn.dl-web {
   background: var(--snow);
   color: var(--ink);
@@ -782,16 +783,16 @@ section {
 .platform .btn {
   justify-self: start;
 }
-/* The browser needs no download: one wide row under the two apps. */
-.platform.web {
+/* On pause: one wide row under the two that get everything new. */
+.platform.droid {
   grid-column: 1 / -1;
 }
 @media (min-width: 640px) {
-  .platform.web {
+  .platform.droid {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
   }
-  .platform.web p {
+  .platform.droid p {
     grid-column: 1 / -1;
     max-width: 68ch;
   }
@@ -1181,6 +1182,9 @@ footer a {
   [data-os="android"] .cta .dl-win,
   [data-os="other"] .cta .btn:not(.dl-web) {
     display: none;
+  }
+  [data-os="android"] .platform.win {
+    order: 1;
   }
 }
 @media (max-width: 480px) {

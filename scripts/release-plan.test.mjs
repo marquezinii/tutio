@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ciFilter } from "./ci-filters.mjs";
-import { SHARED, appPaths, plan } from "./release-plan.mjs";
+import { PAUSED, SHARED, appPaths, plan } from "./release-plan.mjs";
 
 const ships = (r) => ["desktop", "android", "tv"].filter((p) => r[p]);
 
@@ -31,14 +31,42 @@ const cli = (...args) =>
   execFileSync(process.execPath, [fileURLToPath(new URL("./release-plan.mjs", import.meta.url)), ...args], { encoding: "utf8" });
 
 test("an app's own folder ships only that app", () => {
-  assert.deepEqual(ships(plan({ files: ["apps/android/src-tauri/src/lib.rs"] })), ["android"]);
+  assert.deepEqual(ships(plan({ files: ["apps/android/src-tauri/src/lib.rs"], paused: [] })), ["android"]);
   assert.deepEqual(ships(plan({ files: ["apps/desktop/src-tauri/src/updater.rs"] })), ["desktop"]);
   assert.deepEqual(ships(plan({ files: ["crates/tutio-player/src/lib.rs"] })), ["desktop"]);
 });
 
 test("shared code ships every app that can be built", () => {
-  assert.deepEqual(ships(plan({ files: ["packages/ui/src/routes/+page.svelte"] })), ["desktop", "android"]);
-  assert.deepEqual(ships(plan({ files: ["Cargo.lock"] })), ["desktop", "android"]);
+  assert.deepEqual(ships(plan({ files: ["packages/ui/src/routes/+page.svelte"], paused: [] })), ["desktop", "android"]);
+  assert.deepEqual(ships(plan({ files: ["Cargo.lock"], paused: [] })), ["desktop", "android"]);
+});
+
+// An app on pause gets nothing by itself, neither from shared code nor from its own folder.
+test("an_app_on_pause_ships_only_when_somebody_names_it", () => {
+  const paused = ["android"];
+  const shared = plan({ files: ["packages/ui/x.ts"], paused });
+  assert.deepEqual(ships(shared), ["desktop"]);
+  assert.match(shared.why, /on pause: android/);
+  const own = plan({ files: { desktop: [], android: ["apps/android/src-tauri/src/lib.rs"], tv: [] }, paused });
+  assert.equal(own.any, false);
+  assert.match(own.why, /on pause: android/);
+  // Nothing of it changed: nothing to say about it.
+  assert.doesNotMatch(plan({ files: ["apps/desktop/x.rs"], paused }).why, /on pause/);
+  // A label or a tick in the form is somebody's decision.
+  assert.deepEqual(ships(plan({ files: ["packages/ui/x.ts"], labels: ["release:desktop", "release:android"], paused })), ["desktop", "android"]);
+  assert.deepEqual(ships(plan({ files: [], manual: ["android"], paused })), ["android"]);
+});
+
+// The pause is written twice: here for what ships, in ci.yml for what is built on every push.
+test("ci_pauses_the_same_apps", () => {
+  const ci = workflow("ci.yml").replace(/\r\n/g, "\n");
+  const flag = ci.match(/^ {2}ANDROID_PAUSED: "(true|false)"$/m);
+  assert.ok(flag, "no ANDROID_PAUSED in ci.yml");
+  assert.equal(flag[1] === "true", PAUSED.includes("android"));
+  // On pause its jobs run for its own files alone; off it, for every path it is built from.
+  const output = ci.match(/^ {6}android: (.*)$/m)[1];
+  assert.match(output, /filter\.outputs\.android-own == 'true' \|\| \(env\.ANDROID_PAUSED != 'true' && \(/);
+  assert.deepEqual(ciFilter("android-own"), ["apps/android/**", ".github/actions/android-apk/**", ".github/actions/android-sign/**"]);
 });
 
 test("docs, site and CI never ship by themselves", () => {
@@ -73,6 +101,7 @@ test("each app counts its changes from the release that last shipped it", () => 
   // ships android now, though nothing changed since that release.
   const r = plan({
     files: { desktop: [], android: ["apps/android/src-tauri/src/lib.rs"], tv: [] },
+    paused: [],
   });
   assert.deepEqual(ships(r), ["android"]);
   assert.match(r.why, /each app's last release/);
@@ -96,7 +125,7 @@ test("ci_filters_cover_every_path_an_app_is_built_from", () => {
 // On main every push may be released, and the release only checks that CI's run on that
 // commit succeeded. A job skipped by the path filters would let an app ship code no job ever
 // checked (for example a shell change merged with `sem-release`, then a desktop-only merge
-// shipping Android). On main every job runs.
+// shipping Android). On main every job runs, except those of an app on pause.
 test("main_pushes_run_every_job", () => {
   const outputs = workflow("ci.yml").split(/\r?\n/).filter((l) => /^ {6}(core|ui|desktop|android|tooling): \$\{\{/.test(l));
   assert.equal(outputs.length, 5);
@@ -129,7 +158,7 @@ test("skip_release_quoted_in_a_body_ships_anyway", () => {
   const ui = ["packages/ui/x.ts"];
   const r = plan({ files: ui, message: 'Release\n\n- the token "[skip release]" in a title ships nothing\n- `[skip release]`' });
   assert.equal(r.any, true);
-  assert.deepEqual(ships(r), ["desktop", "android"]);
+  assert.deepEqual(ships(r), PAUSED.includes("android") ? ["desktop"] : ["desktop", "android"]);
   // The PR title still counts anywhere in it, but a quoting body never does.
   assert.equal(plan({ files: ui, message: "Release\n\nsee [skip release] docs", title: "Release" }).any, true);
 });
@@ -173,7 +202,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`;
   const title = "Release: hardening round";
   const message = `${title} (#42)\n\n* ${ae72841}\n\n* ${commit4611a92}\n`;
-  const r = plan({ files: ["packages/ui/x.ts", "apps/android/src-tauri/src/lib.rs"], message, title });
+  const r = plan({ files: ["packages/ui/x.ts", "apps/android/src-tauri/src/lib.rs"], message, title, paused: [] });
   assert.equal(r.any, true, r.why);
   assert.deepEqual(ships(r), ["desktop", "android"]);
 });
@@ -187,9 +216,10 @@ test("cli_reads_the_pr_title_apart_from_the_message", () => {
 // What release.yml appends to $GITHUB_OUTPUT, line for line. With no --base every app's diff is
 // "everything is new".
 test("cli_prints_one_key_value_line_per_answer", () => {
+  const paused = PAUSED.length ? ` (on pause: ${PAUSED.join(", ")})` : "";
   assert.equal(
     cli(),
-    "desktop=true\nandroid=true\ntv=false\nany=true\nwhy=files changed since each app's last release (no build yet for: tv)\n",
+    `desktop=true\nandroid=${!PAUSED.includes("android")}\ntv=false\nany=true\nwhy=files changed since each app's last release${paused} (no build yet for: tv)\n`,
   );
 });
 

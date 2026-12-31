@@ -10,6 +10,7 @@
 //   4. Otherwise the files changed since each app's last release: an app ships when its own
 //      folder or shared code (UI, Rust crates, lockfiles) changed since the release that last
 //      shipped it (a release that shipped only one app doesn't reset the other's changes).
+//      An app on pause (PAUSED) never ships by this rule, only when 1 or 3 name it.
 // Docs (any .md), the site, CI files and the like never ship anything by themselves.
 //
 //   node scripts/release-plan.mjs --base v1.2.2026 [--base-desktop v1.1.2026] [--base-android …]
@@ -20,6 +21,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const PLATFORMS = ["desktop", "android", "tv"];
+
+// Apps on pause since the day in docs/releasing.md ("Android is on pause", which also says how to
+// take one off it). CI's ANDROID_PAUSED says the same: release-plan.test.mjs keeps them equal.
+export const PAUSED = ["android"];
 
 // Paths that belong to one app only.
 const OWN = {
@@ -85,10 +90,12 @@ export function plan({
   title = "",
   manual = null,
   buildable = ["desktop", "android"],
+  paused = PAUSED,
 }) {
   const releaseLabels = labels.filter((l) => l.startsWith("release:"));
   let chosen;
   let why;
+  let named = true;
   if (manual) {
     chosen = new Set(manual);
     why = "manual run";
@@ -99,13 +106,18 @@ export function plan({
     chosen = new Set(releaseLabels.map((l) => l.slice("release:".length)));
     why = `labels ${releaseLabels.join(", ")}`;
   } else if (Array.isArray(files)) {
+    named = false;
     chosen = fromFiles(files);
     why = chosen.size ? "files changed since the last release" : "nothing an app is built from changed";
   } else {
     // Files per platform, each since that platform's own last release.
+    named = false;
     chosen = new Set(PLATFORMS.filter((p) => fromFiles(files[p] ?? []).has(p)));
     why = chosen.size ? "files changed since each app's last release" : "nothing an app is built from changed";
   }
+  const held = named ? [] : [...chosen].filter((p) => paused.includes(p));
+  for (const p of held) chosen.delete(p);
+  if (held.length) why += ` (on pause: ${held.join(", ")})`;
   const result = Object.fromEntries(PLATFORMS.map((p) => [p, chosen.has(p) && buildable.includes(p)]));
   const dropped = [...chosen].filter((p) => !buildable.includes(p));
   if (dropped.length) why += ` (no build yet for: ${dropped.join(", ")})`;

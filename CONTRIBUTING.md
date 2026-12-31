@@ -19,7 +19,7 @@ changes touch a single folder. This page tells you which one.
 | Torrent streaming | `crates/tutio-stream` | `cargo test -p tutio-stream` |
 | Commands the UI calls, app state, background sync | `crates/tutio-shell` | `cargo clippy -p tutio-shell` |
 | Something only on Windows (video with libmpv, updater, installer, window) | `apps/desktop` | `pnpm dev` |
-| Something only on Android (video with Media3, system bars, back button) | `apps/android` | `pnpm android:dev`, `cargo test -p tutio-android`, `gradlew :app:testUniversalDebugUnitTest` (in `src-tauri/gen/android`) |
+| Something only on Android (on pause, see [docs/releasing.md](docs/releasing.md): open an issue first) | `apps/android` | `pnpm android:dev`, `cargo test -p tutio-android`, `gradlew :app:testUniversalDebugUnitTest` (in `src-tauri/gen/android`) |
 | Tutio in the browser (commands, worker, build) | `crates/tutio-web`, `apps/web` | `cargo test -p tutio-web`, `node apps/web/build.mjs`, then `pnpm --filter @tutio/ui e2e:web` and `node apps/web/serve.mjs` (needs the wasm32 target, clang and wasm-bindgen: see `apps/web/build.mjs`) |
 | TVs | `apps/tv` (not started: open an issue first) | |
 | tutio.online | `site` | `node site/build.mjs`, `node --test scripts/site-worker.test.mjs`; its pictures of the app, in each language: `node site/shots.mjs` |
@@ -98,7 +98,7 @@ runs them the same way when the server or the sync code changes.
   release ([docs/releasing.md](docs/releasing.md)).
 - One topic per pull request. A bug on Android and a new setting are two pull requests.
 - Run the checks for the folders you touched (table above). CI runs only the jobs for what
-  changed, so an Android fix doesn't wait for the Windows build.
+  changed. The Android app is on pause: CI builds it only for a change in `apps/android`.
 - Interface: CI also opens it in a real browser, over the same stand-in (`packages/ui/e2e`).
   To run those flows, `pnpm --filter @tutio/ui exec playwright install --only-shell chromium` once,
   then `pnpm --filter @tutio/ui e2e` (add a file's name to run only that one).

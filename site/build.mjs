@@ -10,8 +10,8 @@ const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
 
 // The page's one script. The header gets its hairline once the page scrolls; the version comes
-// from the live update feed; the first button is the one for the visitor's device (Android: the
-// APK; no app for it, like a Mac, Linux or iPhone: Tutio in the browser); the source demo
+// from the live update feed; the first button is the one for the visitor's device (no app for it,
+// like a Mac, Linux or iPhone, or one on pause, like Android's: Tutio in the browser); the source demo
 // plays once when it comes into view (its markup is the end state, so without JS or with
 // reduced motion the page shows that).
 const INLINE_SCRIPT = `
@@ -25,8 +25,8 @@ const INLINE_SCRIPT = `
   if (document.documentElement.lang === "pt-BR" && !navigator.languages.some((l) => /^pt/i.test(l))) document.documentElement.dataset.foreign = "";
   if (os !== "windows") {
     for (const a of document.querySelectorAll("a[data-dl]")) {
-      a.href = os === "android" ? "/download/android" : a.dataset.web;
-      if (os === "other") a.textContent = a.dataset.webLabel;
+      a.href = a.dataset.web;
+      a.textContent = a.dataset.webLabel;
     }
   }
   const menu = document.querySelector(".menu");
@@ -101,9 +101,9 @@ const L = {
   "pt-BR": {
     base: "/",
     other: { href: "/en/", label: "English", lang: "en" },
-    title: "Tutio: filmes e séries dos seus addons, no Windows, no Android e no navegador",
+    title: "Tutio: filmes e séries dos seus addons, no Windows e no navegador",
     description:
-      "O Tutio junta filmes e séries dos seus addons num app leve e bonito para Windows e Android, ou direto no navegador. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
+      "O Tutio junta filmes e séries dos seus addons num app leve e bonito para Windows, ou direto no navegador, no computador e no celular. Escolhe a melhor fonte sozinho, tem um perfil para cada pessoa e não tem anúncios. Grátis e de código aberto.",
     nav: { features: "Recursos", start: "Como começar", faq: "Perguntas", download: "Baixar", account: "Minha conta", web: "Abrir no navegador", open: "Abrir", menu: "Menu" },
     skip: "Pular para o conteúdo",
     h1: ["Configure uma vez.", "Depois é só apertar Assistir."],
@@ -111,7 +111,7 @@ const L = {
     download: "Baixar para Windows",
     android: "Baixar para Android",
     web: "Abrir no navegador",
-    meta: `Grátis e de <a href="${GITHUB}">código aberto</a>, para Windows 10 e 11 (64 bits) e Android 7 ou mais novo.`,
+    meta: `Grátis e de <a href="${GITHUB}">código aberto</a>, para Windows 10 e 11 (64 bits). No celular, use no navegador.`,
     howToInstall: "Como instalar",
     version: "Versão",
     demo: {
@@ -153,8 +153,8 @@ const L = {
         },
       ],
       windows: { name: "Windows", req: "Windows 10 e 11, 64 bits", tip: 'Se o Windows avisar que o app é desconhecido, clique em "Mais informações" e em "Executar assim mesmo".' },
-      androidCard: { name: "Android", req: "Android 7 ou mais novo", tip: 'O app não está na Play Store. Abra o arquivo baixado; se o celular bloquear, toque em "Configurações", ative "Permitir desta fonte" e volte.' },
-      webCard: { name: "Navegador", req: "Nada para instalar, melhor no Chrome e no Edge", tip: "Para o Mac, o Linux ou um computador que não é seu. Toca links diretos nos formatos que o navegador entende; torrents e formatos como HEVC e DTS só tocam no app." },
+      androidCard: { name: "Android", req: "Android 7 ou mais novo, em pausa", tip: 'O app está em pausa: dá para baixar e usar, mas por enquanto ele não recebe novidades. Ele não está na Play Store. Abra o arquivo baixado; se o celular bloquear, toque em "Configurações", ative "Permitir desta fonte" e volte.' },
+      webCard: { name: "Navegador", req: "Nada para instalar, melhor no Chrome e no Edge", tip: "Para o celular, o Mac, o Linux ou um computador que não é seu. Toca links diretos nos formatos que o navegador entende; torrents e formatos como HEVC e DTS só tocam no app." },
       next: "Linux é o próximo. TV está nos planos.",
     },
     shotAlt: "Tela inicial do Tutio, com um filme em destaque e a fileira Continuar assistindo",
@@ -237,7 +237,7 @@ const L = {
         "O Windows disse que o app é desconhecido. É seguro?",
         `É o aviso do SmartScreen para apps novos que ainda não têm certificado pago. Clique em "Mais informações" e depois em "Executar assim mesmo". O código é aberto e cada versão é compilada pelo GitHub, à vista de todos, em <a href="${GITHUB}/releases">${GITHUB_TEXT}/releases</a>.`,
       ],
-      ["Tem para Mac, Linux, TV ou celular?", `Tem para Windows e para celulares Android. No Mac e no Linux, use o <a href="${WEB_APP}">Tutio no navegador</a>. O app para Linux é o próximo; TV está nos planos.`],
+      ["Tem para Mac, Linux, TV ou celular?", `O app é para Windows. No Mac, no Linux e no celular, use o <a href="${WEB_APP}">Tutio no navegador</a>, que também pode ser instalado. O app para Android está em pausa: continua disponível, mas sem novidades por enquanto. O app para Linux é o próximo; TV está nos planos.`],
       ["Esqueci a senha. E agora?", 'Na tela de entrar, toque em "Esqueceu a senha?". Chega um código no seu e-mail para criar uma nova.'],
       ["Como peço ajuda ou aviso de um erro?", `No app, em Ajustes › Sobre, toque em "Relatar um problema por e-mail". Ou escreva para <a href="mailto:${CONTACT}">${CONTACT}</a>, ou abra uma issue no <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
@@ -253,9 +253,9 @@ const L = {
   en: {
     base: "/en/",
     other: { href: "/", label: "Português", lang: "pt-BR" },
-    title: "Tutio: films and series from your add-ons, on Windows, Android and in the browser",
+    title: "Tutio: films and series from your add-ons, on Windows and in the browser",
     description:
-      "Tutio brings films and series from your add-ons together in a light, good-looking app for Windows and Android, or right in the browser. It picks the best source on its own, has a profile for everyone at home and shows no ads. Free and open source.",
+      "Tutio brings films and series from your add-ons together in a light, good-looking app for Windows, or right in the browser, on computers and phones. It picks the best source on its own, has a profile for everyone at home and shows no ads. Free and open source.",
     nav: { features: "Features", start: "Get started", faq: "FAQ", download: "Download", account: "My account", web: "Open in the browser", open: "Open", menu: "Menu" },
     skip: "Skip to content",
     h1: ["Set it up once.", "Then just press Watch."],
@@ -263,7 +263,7 @@ const L = {
     download: "Download for Windows",
     android: "Download for Android",
     web: "Open in the browser",
-    meta: `Free and <a href="${GITHUB}">open source</a>, for Windows 10 and 11 (64-bit) and Android 7 or newer.`,
+    meta: `Free and <a href="${GITHUB}">open source</a>, for Windows 10 and 11 (64-bit). On a phone, use it in the browser.`,
     howToInstall: "How to install",
     version: "Version",
     demo: {
@@ -304,8 +304,8 @@ const L = {
         },
       ],
       windows: { name: "Windows", req: "Windows 10 and 11, 64-bit", tip: 'If Windows warns about an unrecognised app, click "More info", then "Run anyway".' },
-      androidCard: { name: "Android", req: "Android 7 or newer", tip: 'The app isn\'t on the Play Store. Open the downloaded file; if your phone blocks it, tap "Settings", turn on "Allow from this source" and go back.' },
-      webCard: { name: "Browser", req: "Nothing to install, best in Chrome and Edge", tip: "For a Mac, Linux or a computer that isn't yours. It plays direct links in the formats the browser understands; torrents and formats like HEVC and DTS play only in the app." },
+      androidCard: { name: "Android", req: "Android 7 or newer, on pause", tip: 'The app is on pause: you can download and use it, but it gets nothing new for now. It isn\'t on the Play Store. Open the downloaded file; if your phone blocks it, tap "Settings", turn on "Allow from this source" and go back.' },
+      webCard: { name: "Browser", req: "Nothing to install, best in Chrome and Edge", tip: "For a phone, a Mac, Linux or a computer that isn't yours. It plays direct links in the formats the browser understands; torrents and formats like HEVC and DTS play only in the app." },
       next: "Linux is next. TVs are planned.",
     },
     shotAlt: "Tutio's home screen, with a featured film and the Continue watching row",
@@ -388,7 +388,7 @@ const L = {
         "Windows says the app is unrecognised. Is it safe?",
         `That's SmartScreen's notice for new apps without a paid certificate yet. Click "More info", then "Run anyway". The code is open and every version is built by GitHub in the open, at <a href="${GITHUB}/releases">${GITHUB_TEXT}/releases</a>.`,
       ],
-      ["Is there a Mac, Linux, TV or phone version?", `Tutio runs on Windows and Android phones. On a Mac or Linux, use <a href="${WEB_APP}">Tutio in the browser</a>. A Linux app is next and TVs are planned.`],
+      ["Is there a Mac, Linux, TV or phone version?", `The app is for Windows. On a Mac, Linux or a phone, use <a href="${WEB_APP}">Tutio in the browser</a>, which can be installed too. The Android app is on pause: still available, but with nothing new for now. A Linux app is next and TVs are planned.`],
       ["I forgot my password.", 'On the sign-in screen, choose "Forgot your password?". A code arrives by email to set a new one.'],
       ["How do I get help or report a bug?", `In the app, go to Settings › About and tap "Report a problem by email". Or write to <a href="mailto:${CONTACT}">${CONTACT}</a>, or open an issue on <a href="${GITHUB}/issues">GitHub</a>.`],
     ],
@@ -736,8 +736,8 @@ function start(t) {
         </div>`;
   const downloads = `<div class="platforms">
         ${platform(s.windows, "/download", PC_ICON, t.download, "win")}
-        ${platform(s.androidCard, "/download/android", PHONE_ICON, t.android, "droid")}
         ${platform(s.webCard, WEB_APP, BROWSER_ICON, t.web, "web")}
+        ${platform(s.androidCard, "/download/android", PHONE_ICON, t.android, "droid")}
       </div>`;
   return `<section id="comecar" class="wrap start">
   <h2 class="section-title">${s.title}</h2>
@@ -759,8 +759,8 @@ function home(lang) {
   const t = L[lang];
   const cta = `<div class="cta">
       <a class="btn primary dl-win" href="/download">${DL_ICON}${t.download}</a>
-      <a class="btn dl-droid" href="/download/android">${DL_ICON}${t.android}</a>
       <a class="btn dl-web" href="${WEB_APP}">${t.web}</a>
+      <a class="btn dl-droid" href="/download/android">${DL_ICON}${t.android}</a>
     </div>`;
   const jsonLd = `<script type="application/ld+json">${JSON.stringify({
     "@context": "https://schema.org",
@@ -917,11 +917,13 @@ write(
   "llms.txt",
   `# Tutio
 
-> Tutio is a free, open-source (GPL-3.0) media center for Windows and Android phones that works
+> Tutio is a free, open-source (GPL-3.0) media center for Windows and the browser that works
 > with Stremio add-ons. It picks the best source on its own, switches when one fails, keeps a
 > profile for everyone at home and shows no ads.
 
-- Platforms: Windows 10 and 11 (64-bit) and Android 7 or newer. Linux is next; TVs are planned.
+- Platforms: Windows 10 and 11 (64-bit), and any current browser, on computers and phones. The
+  Android app (Android 7 or newer) is on pause: still available, with nothing new for now. Linux is
+  next; TVs are planned.
 - In the browser: ${WEB_APP} runs the same program with nothing to install. It plays direct
   links in the formats the browser understands; torrents and some formats (HEVC, DTS) need the app.
 - Content: Tutio hosts, provides and indexes no films or series. Everything comes from the

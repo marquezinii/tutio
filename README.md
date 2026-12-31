@@ -5,7 +5,7 @@
 <h3 align="center">Your add-ons, Netflix-simple.</h3>
 
 <p align="center">
-  A light, fast media center for Windows and Android that works with Stremio-compatible add-ons.<br/>
+  A light, fast media center for Windows and the browser that works with Stremio-compatible add-ons.<br/>
   Press <b>Watch</b> and Tutio finds a source that plays. No server lists, no guesswork.
 </p>
 
@@ -14,7 +14,6 @@
   <a href="https://github.com/marquezinii/tutio/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/marquezinii/tutio/total?color=2b2f3e&style=for-the-badge"></a>
   <a href="LICENSE"><img alt="License GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-2b2f3e?style=for-the-badge"></a>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2b2f3e?style=for-the-badge&logo=windows">
-  <img alt="Android 7+" src="https://img.shields.io/badge/Android-7%2B-2b2f3e?style=for-the-badge&logo=android">
 </p>
 
 <p align="center">
@@ -38,14 +37,15 @@
 After that Tutio keeps itself up to date: new versions download in the background and install
 when you close the app. Windows 10 and 11, 64-bit.
 
-**Android phones** (Android 7 or newer, 64-bit ARM): open the [latest release](https://github.com/marquezinii/tutio/releases/latest)
-on your phone and tap **`Tutio_<version>_arm64.apk`**. Tutio isn't on the Play Store yet, so
-Android asks you to allow installs from your browser the first time. Updates download over Wi‑Fi
-and install while Tutio is in the background (Android 12+, once you allow it in Settings → Updates).
+**In the browser**, on computers and phones, with nothing to install:
+[app.tutio.online](https://app.tutio.online/). It plays direct links in the formats the browser
+understands; torrents and some formats (HEVC, DTS) need the app. It can be installed from there
+too, and opens without internet.
 
-**In the browser**, with nothing to install: [app.tutio.online](https://app.tutio.online/). It plays direct
-links in the formats the browser understands; torrents and some formats (HEVC, DTS) need the app.
-It can be installed from there too, and opens without internet.
+**Android phones** (Android 7 or newer, 64-bit ARM): **the app is on pause.** It keeps working and can
+still be [downloaded](https://tutio.online/download/android), but it gets nothing new for now, only a
+fix for something serious. Tutio isn't on the Play Store, so Android asks you to allow installs from
+your browser the first time.
 
 ## Why Tutio
 
@@ -122,7 +122,7 @@ another while the film still runs, keeps the last picture on screen and goes on 
 | Status | Milestone |
 |:-:|---|
 | ✅ | **Windows beta**: browsing, player, torrents, profiles, import, sync, auto-updates, automatic sources |
-| ✅ | **Android phones beta**: the same app, Media3 video, updates itself without a store |
+| ⏸️ | **Android phones beta**: the same app, Media3 video, updates itself without a store. On pause since December 31, 2026; phones use the browser version meanwhile |
 | ✅ | **In the browser**: [app.tutio.online](https://app.tutio.online/), installable, opens without internet |
 | 🔜 | **Linux** (AppImage/.deb/Flatpak), same app and features |
 | 📺 | **TVs**: Android TV and Google TV (including Chromecast with Google TV), then Samsung (Tizen) and LG (webOS). Remote-first interface |
@@ -213,8 +213,8 @@ Versions look like `1.1014854.2026`: `1` is the generation, the middle number is
 part is the year.
 
 Work happens on the `dev` branch; merging into `main` publishes a release by itself, with only
-the apps that changed (Windows, Android or both). Pull request labels (`release:desktop`,
-`release:android`, `sem-release`) override that. Nobody tags or stamps versions by hand: see
+the apps that changed (Android, on pause, only when it is asked for). Pull request labels
+(`release:desktop`, `release:android`, `sem-release`) override that. Nobody tags or stamps versions by hand: see
 [docs/releasing.md](docs/releasing.md).
 </details>
 

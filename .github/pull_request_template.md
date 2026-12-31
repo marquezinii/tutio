@@ -7,7 +7,7 @@
 - [ ] Interface (`packages/ui`)
 - [ ] Shared core (`crates/`)
 - [ ] Windows (`apps/desktop`)
-- [ ] Android (`apps/android`)
+- [ ] Android (`apps/android`): on pause, see docs/releasing.md
 - [ ] Website (`site`)
 - [ ] Sync backend (`supabase`): migrations and functions are deployed by hand, see CLAUDE.md
 - [ ] CI and release (`.github`, `scripts`)

@@ -43,12 +43,15 @@ updates:
     ignore:
       # Pinned to the browsers the maintainer's machine has (CLAUDE.md): they move together.
       - dependency-name: "@playwright/test"
+  # On pause with the Android app (docs/releasing.md): a limit of 0 opens no pull request. Take
+  # open-pull-requests-limit out when it is back.
   # The Android app's Gradle build: Media3 and the FFmpeg decoder parse untrusted media, so their
   # fixes matter. A bump changes THIRD_PARTY_NOTICES.md: run `node scripts/third-party-notices.mjs`
   # on the PR's branch (CI's check fails until then).
   - package-ecosystem: gradle
     directory: /apps/android/src-tauri/gen/android
     target-branch: dev
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
     groups:

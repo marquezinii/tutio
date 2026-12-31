@@ -1,7 +1,8 @@
 # Tutio: notes for Claude
 
-Free, open-source media center for Stremio add-ons. Tauri 2 + Svelte 5 + Rust. Windows and
-Android now, TVs later. Talk to the maintainer in Portuguese (pt-BR); code, comments and commit
+Free, open-source media center for Stremio add-ons. Tauri 2 + Svelte 5 + Rust. Windows and the
+browser (installable, also on phones) now; the Android app is **on pause** since 2026-12-31 (see
+"Android" below); TVs later. Talk to the maintainer in Portuguese (pt-BR); code, comments and commit
 messages in English.
 
 ## Map
@@ -20,9 +21,9 @@ are named only in `tutio_core::keys`.
 
 ## Branches and releases (docs/releasing.md)
 
-- Work on **`dev`**. Commit and push there freely: CI runs, and Android pushes leave a signed
-  APK artifact for testing on a phone.
-- **Merging into `main` publishes a release by itself**, only for the apps whose files changed.
+- Work on **`dev`**. Commit and push there freely: CI runs.
+- **Merging into `main` publishes a release by itself**, only for the apps whose files changed;
+  never Android, on pause, unless its label asks for it.
   PR labels override: `release:desktop`, `release:android`, `release:tv`, `sem-release`;
   `[skip release]` in the message's subject line (or on a line of its own) or the PR title ships nothing.
 - Never create `v*` tags, never run `scripts/set-version.mjs` to commit a version, never edit
@@ -47,9 +48,9 @@ are named only in `tutio_core::keys`.
   the same evenings and fails on a regression; update the tables in `docs/autopick.md` when the
   numbers move on purpose. Never edit `tests/autopick_eval/v1.rs` (the baseline). `--test
   autopick_season` does the same for what it learns on a device (`autopick/learn.rs`, `habits.rs`).
-- Android: the Kotlin plugins' Android-free rules live in `Rules.kt`, tested on the JVM with
-  `gradlew.bat :app:testUniversalDebugUnitTest` in `apps/android/src-tauri/gen/android`
-  (PowerShell). The emulator smoke flow is `apps/android/maestro/smoke.yaml` (local only).
+- Android (on pause: only when `apps/android` itself changes): the Kotlin plugins' Android-free
+  rules live in `Rules.kt`, tested on the JVM with `gradlew.bat :app:testUniversalDebugUnitTest`
+  in `apps/android/src-tauri/gen/android` (PowerShell). The emulator smoke flow is `apps/android/maestro/smoke.yaml` (local only).
 - Toolchains are pinned, here and in CI: Rust in `rust-toolchain.toml` (Dependabot bumps it),
   Node in `.node-version`, pnpm in `package.json` (`packageManager`), the Supabase CLI and
   wrangler in the root `package.json` scripts. Change a version there, nowhere else; a new
@@ -132,6 +133,13 @@ under "Known gaps" there.
 
 ## Android
 
+- **On pause since 2026-12-31, the maintainer's decision.** New work is for Windows and the browser: don't
+  build, test, port or plan anything for Android, and don't touch `apps/android`, unless Felipe asks. Two
+  exceptions: a serious fix (ask first), and the smallest edit that keeps `cargo clippy --workspace` and
+  the script tests passing after a shared change. Shared code keeps its Android branches (`isAndroid`,
+  `target_os = "android"`): leave them as they are, neither removed nor extended. A feature that would need
+  native Android work ships without it. What the pause switches off, and how to end it:
+  `docs/releasing.md`, "Android is on pause". The notes below are for then.
 - Toolchain is in `C:\Tools` (read its README's Android note). Run Gradle/Tauri/Java from
   PowerShell after `. C:\Tools\env.ps1`; in Git Bash Java's loopback fails.
 - Emulator build: `pnpm tauri android build --apk --debug --target x86_64` in `apps/android`.

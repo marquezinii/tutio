@@ -372,6 +372,8 @@ Até ele responder, o plano segue o padrão de cada uma.
 - **D-4. Play Store e verificação de desenvolvedor do Android.** Já aberta em
   `docs/releasing.md`. *Padrão*: fora até haver usuários de fora; decidir antes do início da
   verificação global em 2027.
+  *Decidido em 2026-12-31*: o app para Android fica em pausa; seguem o Windows e a versão do
+  navegador. Como funciona a pausa e como sair dela: `docs/releasing.md`, "Android is on pause".
 - **D-5. Assinatura de código do instalador Windows.** Tira o aviso do SmartScreen, mas tem custo
   anual (conflita com N-8) e não há opção grátis confirmada (**a verificar**: programas gratuitos
   para código aberto, como o SignPath Foundation). *Padrão*: sem assinatura; site e README

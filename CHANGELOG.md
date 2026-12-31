@@ -15,6 +15,9 @@ numbers are stamped by CI when a release is published.
 - **And it learns with you.** Which sources play well on each network and on this device, how heavy a
   film they take without stopping, and what you pick by hand. It all stays on the device, and **Reset
   source history** in Settings erases it.
+- **The Android app is on pause.** It keeps working and can still be downloaded, but gets nothing new for
+  now, only a fix for something serious. On a phone, [app.tutio.online](https://app.tutio.online) has
+  everything above; torrents and some formats (HEVC, DTS) still need an app.
 
 ## December 27, 2026 (v1.1044243.2026)
 

@@ -4,7 +4,8 @@ name: Release
 # a new version of every app that changed. Nobody tags or stamps anything by hand.
 #
 #   plan     decides which apps ship (scripts/release-plan.mjs: PR labels, "[skip release]",
-#            else the files changed since each app's last release), picks the version
+#            else the files changed since each app's last release; an app on pause, like
+#            Android now, only when a label or a manual run names it), picks the version
 #            (1.<minutes since 2025>.<year>) and opens a draft release.
 #   windows       builds the installer, unsigned, if desktop ships.
 #   windows-sign  signs it for the updater and uploads it with its feed (latest.json).
@@ -31,7 +32,7 @@ on:
         type: boolean
         default: false
       android:
-        description: Ship the Android app
+        description: Ship the Android app (on pause, see docs/releasing.md)
         type: boolean
         default: false
       dry-run:
@@ -202,9 +203,9 @@ jobs:
               "Android (phones): download **Tutio_${VERSION}_arm64.apk** below and open it. Already installed? Tutio updates itself." \
               "Android (celulares): baixe o **Tutio_${VERSION}_arm64.apk** abaixo e abra. Já tem instalado? O Tutio se atualiza sozinho."
             [ "${{ steps.plan.outputs.desktop }}" != "true" ] && printf '%s\n\n' \
-              "Windows: no changes in this release, the current installer is at https://tutio.online/download. / Sem mudanças nesta versão."
+              "Windows: not in this release, the current installer is at https://tutio.online/download. / O app para Windows não entrou nesta versão."
             [ "${{ steps.plan.outputs.android }}" != "true" ] && printf '%s\n\n' \
-              "Android: no changes in this release, the current APK is at https://tutio.online/download/android. / Sem mudanças nesta versão."
+              "Android: not in this release, the current APK is at https://tutio.online/download/android. / O app para Android não entrou nesta versão."
             # What changed in each app since the release that last shipped it.
             for app in desktop android; do
               if [ "$app" = desktop ]; then ships="$SHIP_DESKTOP" base="$BASE_DESKTOP"; else ships="$SHIP_ANDROID" base="$BASE_ANDROID"; fi
