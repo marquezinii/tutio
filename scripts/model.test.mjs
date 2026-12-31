@@ -38,6 +38,7 @@ const READ_HERE = [
   "packages/ui/src/lib/playback.svelte.ts",
   "packages/ui/src/lib/watchlist.ts",
   "packages/ui/src/lib/localize.svelte.ts",
+  "packages/ui/src/lib/player/failover.ts",
   "crates/tutio-core/src/tmdb_service.rs",
   "crates/tutio-core/src/store/model.rs",
   "crates/tutio-core/src/store/mod.rs",
@@ -45,6 +46,7 @@ const READ_HERE = [
   "crates/tutio-core/src/store/lists.rs",
   "crates/tutio-core/src/store/library.rs",
   "crates/tutio-core/src/autopick/mod.rs",
+  "crates/tutio-core/src/autopick/looks.rs",
   "crates/tutio-core/src/subtitles.rs",
   ANDROID_RULES,
   ...MIGRATIONS,
@@ -54,6 +56,12 @@ test("a video is finished at the same share in the interface and the core", () =
   const ui = one("packages/ui/src/lib/episodes.ts", /export const FINISHED = ([\d.]+);/);
   const core = one("crates/tutio-core/src/store/model.rs", /pub const FINISHED_AT: f64 = ([\d.]+);/);
   assert.equal(Number(ui), Number(core), "FINISHED (interface) differs from FINISHED_AT (core)");
+});
+
+test("a source at the ready holds as long as what was seen of its file", () => {
+  const ui = one("packages/ui/src/lib/player/failover.ts", /export const READY_FOR_MS = (\d+) \* 60_000;/);
+  const core = one("crates/tutio-core/src/autopick/looks.rs", /const HOLDS: Duration = Duration::from_secs\((\d+) \* 60\);/);
+  assert.equal(ui, core, "READY_FOR_MS (interface) differs from HOLDS (core), in minutes");
 });
 
 test("a list of titles is read as far as the core takes it", () => {

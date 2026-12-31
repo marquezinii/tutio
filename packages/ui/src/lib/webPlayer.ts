@@ -424,7 +424,8 @@ let lastPicture: HTMLCanvasElement | null = null;
 
 function holdPicture(v: HTMLVideoElement) {
   dropPicture();
-  if (!shownPicture || !v.videoWidth) return;
+  // Between two episodes the player's page has nothing of the film on the screen.
+  if (!shownPicture || !v.videoWidth || !document.documentElement.classList.contains("playing")) return;
   const c = document.createElement("canvas");
   // No sharper than this screen shows it: a 4K picture is 33 MB.
   const size = Math.min(1, (innerWidth * devicePixelRatio) / v.videoWidth);

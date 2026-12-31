@@ -4,6 +4,7 @@
 //! [`crate::autopick`]; this is what the apps' shell and the browser's commands share.
 
 use std::pin::pin;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -86,6 +87,8 @@ pub struct SourceCache {
     looks: Arc<Looks>,
     /// The source whose picture came last ([`autopick::source_key`]), and on which network.
     playing: Mutex<Option<(String, Option<String>)>>,
+    /// Counts the choices the player opens something from.
+    openings: AtomicU64,
     /// How long an add-on that failed is left alone before a later play asks it again.
     ask_again_after: Duration,
 }
@@ -103,6 +106,7 @@ impl SourceCache {
             listed: Mutex::default(),
             looks: Arc::default(),
             playing: Mutex::default(),
+            openings: AtomicU64::default(),
             ask_again_after,
         }
     }
@@ -325,17 +329,20 @@ impl SourceCache {
     ///
     /// The files of the best few are looked at meanwhile, and one seen to be all the person
     /// asked for ends every wait. When it returns, the next ones go on being looked at: should
-    /// the first fail, the next choice already knows. `beside`: the source that goes on playing
-    /// meanwhile, when the choice is only who could take over from it; nobody asks its server for
-    /// a second film.
+    /// the first fail, the next choice already knows. `beside`: the source the player still has
+    /// open meanwhile; nobody asks its server for a second film. `ahead`: this only finds who
+    /// could take over from it, and nothing opens yet. A choice that something opens for ends it.
     pub async fn auto_batch(
         &self,
         ask: Ask<'_>,
         exclude: &[String],
         beside: Option<&Stream>,
+        ahead: bool,
         history: &History,
         spawn: impl Fn(BoxFuture<()>),
     ) -> Result<Vec<Candidate>> {
+        let opening = self.openings.fetch_add(u64::from(!ahead), Relaxed);
+        let overtaken = || ahead && self.openings.load(Relaxed) != opening;
         let gathering = self.gathering(&ask, &spawn);
         let judge = |f: &Found| {
             autopick::worth(f, history, ask.prefs, |s| {
@@ -374,12 +381,12 @@ impl SourceCache {
                 Some((_, until)) => *until <= rt::Instant::now() || !unseen,
                 None => false,
             };
-            if late || sure == Some(Sure::Settled) {
+            if late || sure == Some(Sure::Settled) || overtaken() {
                 break next;
             }
             // In a browser nothing can be looked at.
             if ask.browser.is_none() {
-                self.looks.look(ask.client, &next, beside, &spawn);
+                self.looks.look(ask.client, &next, &[beside], &spawn);
             }
             let looked = self.looks.news();
             // One may have ended while the list was being ordered.
@@ -408,10 +415,13 @@ impl SourceCache {
             known = self.looks.ended();
             history.checks = self.looks.seen();
         };
-        if let Some(best) = next.first().filter(|_| ask.browser.is_none()) {
-            let playing = beside.unwrap_or(&best.stream);
-            self.looks.make_way(playing);
-            self.looks.look(ask.client, &next, Some(playing), &spawn);
+        if ask.browser.is_none() && !overtaken() {
+            let opens = next.first().map(|best| &best.stream).filter(|_| !ahead);
+            let playing = [beside, opens];
+            for s in playing.into_iter().flatten() {
+                self.looks.make_way(s);
+            }
+            self.looks.look(ask.client, &next, &playing, &spawn);
         }
         if next.is_empty() && exclude.is_empty() && gathering.unanswered() {
             return Err(Error::Invalid("sources_unanswered".into()));

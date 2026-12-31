@@ -27,9 +27,11 @@ export class RunWatch {
   // Since when the film stands still for want of data.
   private since: number | null = null;
   // Whose the wait is, until the film moves on: counted already (a pause in the middle of one
-  // doesn't make it two), or a jump's, however long it takes.
-  private wait: "counted" | "jump" | null = null;
+  // doesn't make it two), or a jump's or the opening's, however long it takes.
+  private wait: "counted" | "jump" | "opening" | null = null;
   private jumpedAt = -Infinity;
+  // Which of the two that was.
+  private settling: "jump" | "opening" = "opening";
   private pos: number | null = null;
   private speed = 1;
   // It stopped at 2x: the film itself, at its own pace, might not have.
@@ -41,7 +43,7 @@ export class RunWatch {
   shown(now = performance.now()): void {
     this.showing = true;
     this.jumpedAt = now;
-    this.wait = "jump";
+    this.wait = this.settling = "opening";
   }
 
   /** The film is at `pos` seconds; `running`: neither paused nor waiting for data. */
@@ -58,7 +60,7 @@ export class RunWatch {
   jumped(now = performance.now()): void {
     this.jumpedAt = now;
     this.stop(now);
-    this.wait = "jump";
+    this.wait = this.settling = "jump";
   }
 
   /** The player waits for data, or has it again. */
@@ -77,7 +79,7 @@ export class RunWatch {
     this.count(now);
   }
 
-  /** Whether what the film waits for now is a jump's, or the opening's: any source would. */
+  /** Whether what the film waits for now is a jump's: any source would have to fetch it. */
   get jumping(): boolean {
     return this.wait === "jump";
   }
@@ -107,13 +109,13 @@ export class RunWatch {
     const waiting = this.showing && this.empty && !this.held.size;
     if (!waiting) return this.stop(now);
     if (this.wait === null) {
-      this.wait = now - this.jumpedAt < JUMP_MS ? "jump" : "counted";
+      this.wait = now - this.jumpedAt < JUMP_MS ? this.settling : "counted";
       if (this.wait === "counted") {
         this.waits++;
         this.stops = [...this.stops, now].slice(-STRUGGLES);
       }
     }
-    if (this.since !== null || this.wait === "jump") return;
+    if (this.since !== null || this.wait !== "counted") return;
     this.since = now;
     if (this.speed > 1) this.rushed = true;
   }

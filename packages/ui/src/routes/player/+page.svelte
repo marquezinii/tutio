@@ -37,7 +37,7 @@
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { RunWatch } from "#lib/player/run.ts";
   import { SeamlessFailover, onWait } from "#lib/player/failover.ts";
-  import { Runway, SWITCH_AFTER_MS, StallWatch } from "#lib/player/stall.ts";
+  import { Runway, STALL_AFTER_MS, SWITCH_AFTER_MS, StallWatch } from "#lib/player/stall.ts";
   import { DubChoice, wantedRegion } from "#lib/player/audio.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
   import { askForSources } from "#lib/titleView.ts";
@@ -260,8 +260,8 @@
   // page opens the sources and tells how they go (docs/seamless-failover.md).
   let current = $state<Candidate | null>(null);
   let attempt = 0;
-  const failover = new SeamlessFailover(async (left, beside) =>
-    request ? api.autoSources(request.meta.type, request.videoId, left, request.binge ?? null, runtimeMins ?? null, beside) : [],
+  const failover = new SeamlessFailover(async (left, beside, ahead) =>
+    request ? api.autoSources(request.meta.type, request.videoId, left, request.binge ?? null, runtimeMins ?? null, beside, ahead) : [],
   );
   // The last picture of the source that failed stays until the next one has its own: the player
   // was not stopped, only paused, and whoever opens the next source replaces it.
@@ -283,7 +283,7 @@
   let prefetched = false;
   // Since when the torrent being tried has had no peer at all (before its first picture).
   let peerlessSince: number | null = null;
-  let fallback = $state(true);
+  let automatic = $state(true);
   let resumeAt: number | undefined;
   // Where another device may have left the film meanwhile (`newsOfOthers`): the first source waits
   // for it. Null once it did.
@@ -291,7 +291,7 @@
   let attemptStart = 0;
   // Android was elsewhere while this source opened: how long it took says nothing of the source.
   let away = false;
-  let gotPicture = false;
+  let gotPicture = $state(false);
   // The picture came (this many ms after the attempt started) but the add-on isn't credited
   // yet: the link could still be a "downloading…" clip (see `settleCredit`).
   let creditDue: number | null = null;
@@ -319,8 +319,12 @@
   const stalled = new StallWatch(standsStill);
   // What is loaded ahead of the film, running out with nothing after it.
   const runway = new Runway();
-  // How far the film was loaded as it stopped for data: whether any came since.
+  // How far the film was loaded as it stopped for data, or since it jumped: whether any came since.
   let loadedThen = 0;
+  /** Data still comes for a film that stands still: its source is slow, not dead. */
+  const sending = () => buffered > loadedThen + 0.5;
+  /** The source playing was picked in the list, by hand. */
+  const pickedByHand = () => !!request?.picked && !!request.stream && !!current && streamKey(request.stream) === streamKey(current.stream);
   // Manual mode: the film has stood still for long, and automatic mode is offered.
   let stuck = $state(false);
   // The source picked by hand that automatic mode was told of: once, however often it is reopened.
@@ -352,28 +356,37 @@
   /** The film has stood still for `ms`, for want of data. */
   function standsStill(ms: number) {
     if (exiting || ending || !current) return;
-    // A source picked by hand is never changed: the film goes on waiting, as asked, and the person
+    // In manual mode the source is never changed: the film goes on waiting, as asked, and the person
     // decides.
-    if (!fallback) {
-      stuck = ms >= SWITCH_AFTER_MS;
+    if (!automatic) {
+      stuck = ms >= (run.jumping ? STALL_AFTER_MS : SWITCH_AFTER_MS);
       return;
     }
+    // One picked by hand is left only once it is over.
+    const ready = failover.ready && !pickedByHand();
     const slow = failover.leavesSlow && run.struggling();
-    switch (onWait(ms, { ready: failover.ready, jump: run.jumping, slow })) {
+    switch (onWait(ms, { ready, jump: run.jumping, slow })) {
       case "prepare":
         return void failover.prepare(current);
       case "switch":
-        return void takeOver(slow);
+        return void takeOver(ms < SWITCH_AFTER_MS);
       case "fail":
-        return void failed(t("player.stalled"));
+        return stoodStill();
     }
+  }
+
+  /** Too slow is no failure: how it went is learned from its waits (`tellRun`). */
+  function stoodStill(slow = sending()) {
+    void failed(t("player.stalled"), { blame: slow ? "nobody" : "addon" });
   }
 
   let takingOver = false;
   /** Another source is ready: the film goes on with it. Not when it is the internet that is gone,
-   * which no other source brings back. */
-  async function takeOver(slow: boolean) {
-    if (takingOver) return;
+   * which no other source brings back. `struggles`: it stopped too often to be waited for. */
+  async function takeOver(struggles: boolean) {
+    // For being slow, only so many times: a network slower than any source is no reason to go on.
+    const slow = struggles || sending();
+    if (takingOver || (slow && !failover.leavesSlow)) return;
     takingOver = true;
     const mine = attempt;
     const reached = await connected();
@@ -381,8 +394,7 @@
     // The film may have gone on by itself, or been paused, meanwhile.
     if (!reached || mine !== attempt || status !== "buffering" || paused || !failover.ready) return;
     if (slow) failover.slowChanges++;
-    // Too slow is no failure: how it went is learned from its waits (`tellRun`).
-    failed(t("player.stalled"), { blame: slow || buffered > loadedThen + 0.5 ? "nobody" : "addon" });
+    stoodStill(slow);
   }
 
   /** The player is let go of for good, with the picture it still held. */
@@ -477,6 +489,8 @@
   let again = false;
   // The film was paused when its source broke: the one that takes its place only shows its picture.
   let stayPaused = false;
+  // When it was last paused, by whoever it was.
+  let pausedAt = 0;
 
   let answeredAt = 0;
   /** Whether the internet really answers. A yes holds for a moment, or a row of sources that
@@ -495,14 +509,14 @@
     disarm();
     unanswered = false;
     // With nothing at hand this may take as long as the add-ons do: not under the last error.
-    if (fallback && !failover.lined) message = t("player.finding");
+    if (automatic && !failover.lined) message = t("player.finding");
     status = "opening";
-    const [step, newer] = await Promise.all([failover.next(fallback), latest]);
+    const [step, newer] = await Promise.all([failover.next(automatic, holding && current ? current.stream : null), latest]);
     const search = failover.searches;
     if (exiting || step === undefined) return;
     latest = null;
     resumeAt = placeIn(newer) ?? resumeAt;
-    if (step) return open(step.source, step.back);
+    if (step) return open(step.source, step.back ? "back" : null);
     // Nobody goes on from here.
     await letGo();
     const tries = failover.tried.length;
@@ -517,13 +531,14 @@
     message = none ? t(none, { n: tries }) : tries ? lastFailure || message : searchFailure || t("player.noSources");
   }
 
-  /** Opens `c` where the film is. `before`: it played tonight already. */
-  async function open(c: Candidate, before = false) {
+  /** Opens `c` where the film is. `before`: it played tonight already, a moment ago (it dropped), or
+   * before the others failed. */
+  async function open(c: Candidate, before: "dropped" | "back" | null = null) {
     if (!request) return;
     const same = !!current && streamKey(current.stream) === streamKey(c.stream);
     current = c;
     noLinks = false;
-    again = before;
+    again = before !== null;
     const tries = failover.tried.length;
     const mine = ++attempt;
     stalled.reset();
@@ -556,9 +571,9 @@
     status = "opening";
     // Counted in links, not attempts: a failure also bumps `attempt`.
     const changes = holding;
-    message = again ? t("player.reopening") : changes ? t("player.switching") : tries > 1 ? t("player.tryingNext", { n: tries }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
+    message = before === "dropped" ? t("player.reopening") : changes ? t("player.switching") : tries > 1 ? t("player.tryingNext", { n: tries }) : isTorrent(c) ? t("player.peers") : t("player.preparing");
     // One that was playing a moment ago opens fast, or not at all.
-    arm(isTorrent(c) ? 40_000 : again ? 12_000 : 25_000);
+    arm(isTorrent(c) ? 40_000 : before === "dropped" ? 12_000 : 25_000);
     // The browser's player says nothing of an earlier link, and may say how long this one is (or
     // that it broke) before `play` answers: with a sound mode on, it prepares the sound first.
     attemptLive = inWeb;
@@ -616,7 +631,7 @@
     attempt++;
     attemptLive = false;
     lastFailure = reason;
-    if (engineOnly && fallback) {
+    if (engineOnly && automatic) {
       failover.engineDown = true;
       next();
       return;
@@ -665,10 +680,12 @@
       void saveProgress(true, "paused");
     }
     // The film's own last picture stays while somebody comes to go on with it, and so does its place.
-    const goesOn = online && (fallback || reopen);
+    const goesOn = online && (automatic || reopen);
     const length = (clip ? 0 : duration) || kept?.duration;
     if (goesOn && resumeAt && length && !LIVE_TYPES.has(request.meta.type)) kept = { time: resumeAt, duration: length };
-    const hold = goesOn && ((gotPicture && !clip && !lostPlace) || (holding && !connecting));
+    // A torrent that dropped is let go of first: what broke it (a full disk) is its files' matter.
+    const letsGo = reopen && !!source && isTorrent(source);
+    const hold = goesOn && !letsGo && ((gotPicture && !clip && !lostPlace) || (holding && !connecting));
     if (hold && !holding) {
       holding = quiet = true;
       clearTimeout(quietTimer);
@@ -697,8 +714,8 @@
       void letGo();
       status = "error";
       cutOff = true;
-    } else if (reopen && source) open(source, true);
-    else if (fallback) next();
+    } else if (reopen && source) open(source, "dropped");
+    else if (automatic) next();
   }
 
   function pictureArrived() {
@@ -718,7 +735,11 @@
     creditDue = again ? null : away ? 0 : Date.now() - attemptStart;
     creditFrom = null;
     settleCredit();
-    if (stayPaused) api.playerSet("pause", true).catch(() => {});
+    if (stayPaused) {
+      // Before the player says so: a source that gives way at once was paused too.
+      paused = true;
+      api.playerSet("pause", true).catch(() => {});
+    }
     stayPaused = false;
   }
 
@@ -732,7 +753,7 @@
     const played = creditFrom === null ? null : time - creditFrom;
     if (!pastClip(clipLimit(), duration, played)) return;
     const key = streamKey(current.stream);
-    const byHand = request?.picked && request.stream && streamKey(request.stream) === key && pickTold !== key;
+    const byHand = pickedByHand() && pickTold !== key;
     if (byHand) pickTold = key;
     api.sourceReport(current, "played", creditDue, request && byHand ? { kind: request.meta.type, id: request.videoId } : null);
     creditDue = null;
@@ -755,17 +776,17 @@
 
   /** Whether the source started over instead of where the film was, and another one, that takes the
    * place, is worth finding. When none does, it plays from its start. */
-  const losesPlace = () => fallback && !!current && failover.losesPlace(current);
+  const losesPlace = () => automatic && !!current && failover.losesPlace(current);
 
   /** From a long wait in manual mode: let Tutio find a source that goes on from here. */
   function findAnother() {
-    fallback = true;
-    failed(t("player.stalled"));
+    automatic = true;
+    stoodStill();
   }
 
   /** From the error screen in manual mode: let Tutio find a working source. */
   function tryAutomatically() {
-    fallback = true;
+    automatic = true;
     stayPaused = false;
     next();
   }
@@ -838,7 +859,7 @@
    * the moment the credits are skipped.
    */
   function prefetchNext() {
-    if (prefetched || !fallback || !following || !request || !gotPicture || duration <= 0) return;
+    if (prefetched || !automatic || !following || !request || !gotPicture || duration <= 0) return;
     // Five minutes before the end (gathered links stay usable ten), or just before credits longer
     // than that, which offer it as they start; always past the episode's middle.
     const credits = segments.find((s) => s.kind === "credits")?.start ?? duration;
@@ -1007,7 +1028,7 @@
             time = e.value;
             if (gotPicture && playedFrom === null) {
               playedFrom = e.value;
-              if (keepsSavedPlace(resumeAt, playedFrom, e.value) && fallback) {
+              if (keepsSavedPlace(resumeAt, playedFrom, e.value) && automatic) {
                 if (losesPlace()) return void failed(t("player.seekRefused"), { blame: "source" });
                 flash("info", t("player.seekRefused"), 4000);
               }
@@ -1023,7 +1044,7 @@
             prefetchNext();
             // Little is left and nothing more comes: somebody to go on is found with the film still
             // playing.
-            if (fallback && current && status === "playing" && !paused && !LIVE_TYPES.has(request?.meta.type ?? "") && runway.low(time, buffered, duration))
+            if (automatic && current && status === "playing" && !paused && !LIVE_TYPES.has(request?.meta.type ?? "") && runway.low(time, buffered, duration))
               void failover.prepare(current);
             // Now and then, so a long stall doesn't leave Discord's clock ahead.
             if (Date.now() - toldAt > 15_000) tellDiscord();
@@ -1045,8 +1066,10 @@
             break;
           case "demuxer-cache-time":
             buffered = typeof e.value === "number" ? e.value : 0;
+            loadedThen = Math.min(loadedThen, buffered);
             break;
           case "pause":
+            if (e.value && !paused) pausedAt = Date.now();
             paused = !!e.value;
             stalled.hold("paused", paused);
             run.hold("paused", paused);
@@ -1059,7 +1082,8 @@
             break;
           case "paused-for-cache":
             if (typeof e.value !== "boolean") break;
-            if (e.value) loadedThen = buffered;
+            // After a jump, from where it lands.
+            if (e.value) loadedThen = run.jumping ? Infinity : buffered;
             else stuck = false;
             // Before the picture too: a player that starts out waiting doesn't say it again.
             stalled.buffering(e.value);
@@ -1182,7 +1206,7 @@
     if (endOf(time, duration) === "cutShort") {
       // mpv pauses itself at the end of a file, and says so first: nobody paused this film, and the
       // next source must not open paused.
-      paused = false;
+      if (Date.now() - pausedAt < 1000) paused = false;
       failed(t("player.cutShort"), { dropped: true });
       return;
     }
@@ -1211,7 +1235,7 @@
       return;
     }
     showUi = true;
-    if (!fallback) {
+    if (!automatic) {
       upNext = { video: following, secs: null };
       return;
     }
@@ -1266,7 +1290,7 @@
     upNext = null;
     exiting = true;
     stopClocks();
-    if (!fallback) {
+    if (!automatic) {
       // Manual mode: let the person pick the next episode's source.
       await api.playerStop().catch(() => {});
       await leaveFull();
@@ -1571,17 +1595,25 @@
   const command = (...args: (string | number)[]) => {
     if (args[0] === "seek") {
       if (kept) return;
+      // Where the film starts is somebody's word now, not a place the source ignored.
+      playedFrom ??= resumeAt ?? null;
       stalled.moved();
       run.jumped();
     }
     sendToPlayer(api.playerCommand(...args), playerFailed);
   };
+  /** Another source is on its way to go on with the film. */
+  const changing = () => (holding || !!kept) && (status === "opening" || (status === "buffering" && !gotPicture));
   /** Not before the first picture: a film paused while it loads never shows one, and the wait for
    * it would end up blaming the source. */
   const togglePause = () => {
+    // Between two sources there is only a picture, of a file that is over with: this is for the
+    // one that comes.
+    if (changing()) {
+      stayPaused = !stayPaused;
+      return;
+    }
     stayPaused = false;
-    // Between two sources there is only a picture, of a file that is over with.
-    if (holding) return;
     if (gotPicture || paused) command("cycle", "pause");
   };
   const seek = (secs: number) => command("seek", secs, "relative");
@@ -1596,8 +1628,8 @@
     return code ? { title: code, show: shownName } : { title: shownName };
   });
   const systemControls: Controls = {
-    play: () => paused && togglePause(),
-    pause: () => paused || togglePause(),
+    play: () => (changing() ? stayPaused : paused) && togglePause(),
+    pause: () => (changing() ? stayPaused : paused) || togglePause(),
     seekbackward: ({ seekOffset }) => seek(-(seekOffset ?? step)),
     seekforward: ({ seekOffset }) => seek(seekOffset ?? step),
     seekto: ({ seekTime }) => seekTime !== undefined && command("seek", seekTime, "absolute"),
@@ -1879,7 +1911,7 @@
       // Nobody to download from: after 15 s with no peer at all (and no picture yet) the next
       // link is tried instead of waiting out the whole minute. Counted once the torrent is
       // open: before its metadata arrives the engine has nothing to report.
-      if (live && !gotPicture && attemptLive && fallback && !offScreen()) {
+      if (live && !gotPicture && attemptLive && automatic && !offScreen()) {
         if (live.peers > 0) peerlessSince = null;
         else if (peerlessSince === null) peerlessSince = Date.now();
         else if (Date.now() - peerlessSince > 15_000) failed(t("player.noPeers"));
@@ -1907,7 +1939,7 @@
         const known = saved?.updatedAt ?? 0;
         latest = news.then(() => api.progress(videoId)).then((p) => (p && p.updatedAt > known ? p : null), () => null);
       }
-      fallback = prefs.sourceMode !== "manual";
+      automatic = prefs.sourceMode !== "manual";
       step = [5, 10, 15, 30].includes(prefs.seekStep ?? 0) ? (prefs.seekStep as number) : 10;
       autoNext = prefs.autoNext !== false;
       autoSkip = prefs.autoSkip === true;
@@ -2012,7 +2044,7 @@
 
 <!-- What the next episode's button does: in manual mode its source is picked first. -->
 {#snippet nextWord()}
-  {#if fallback}<Icon name="play" size={16} fill />{t("player.playNow")}{:else}<Icon name="sources" size={16} />{t("player.pickSource")}{/if}
+  {#if automatic}<Icon name="play" size={16} fill />{t("player.playNow")}{:else}<Icon name="sources" size={16} />{t("player.pickSource")}{/if}
 {/snippet}
 
 <!-- The audio and subtitles, side by side. -->
@@ -2145,13 +2177,13 @@
               {#if request && (noLinks || unanswered)}
                 <button class="btn" class:primary={noLinks} onclick={() => leaveFor(() => goto("/addons", { replace: true }))}>{t("detail.manageAddons")}</button>
               {/if}
-              {#if request && !fallback}
+              {#if request && !automatic}
                 <button class="btn" onclick={tryAutomatically}>{t("player.tryAuto")}</button>
               {/if}
             {/if}
           </div>
         </div>
-      {:else if !videoVisible || (status === "opening" && !quiet)}
+      {:else if !videoVisible || ((status === "opening" || (!gotPicture && net.online)) && !quiet)}
         <div class="notice" class:over={videoVisible}>
           <span class="spinner" aria-hidden="true"></span>
           <p role="status">{message}</p>
@@ -2166,10 +2198,10 @@
           <p role="status">{t("net.offlineWait")}</p>
         </div>
       {:else if status === "buffering" && stuck}
-        <!-- Picked by hand: never changed by itself, only offered. -->
-        <div class="notice over">
+        <!-- Manual mode: never changed by itself, only offered. The button is part of the news. -->
+        <div class="notice over" role="status">
           <span class="spinner" aria-hidden="true"></span>
-          <p role="status">{t("player.stalled")}</p>
+          <p>{t("player.stalled")}</p>
           <button class="btn" onclick={findAnother}>{t("player.tryAuto")}</button>
         </div>
       {:else if status === "buffering" || status === "opening"}

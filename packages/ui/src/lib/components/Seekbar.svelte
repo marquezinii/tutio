@@ -80,6 +80,7 @@
     if (drag == null) return;
     const s = Math.min(Math.max(0, drag), Math.max(0, duration - 1));
     drag = null;
+    if (locked) return;
     if (track.hasPointerCapture(e.pointerId)) track.releasePointerCapture(e.pointerId);
     pending = { at: s, since: Date.now() };
     onseek(s);
@@ -110,6 +111,7 @@
     role="slider"
     tabindex="0"
     aria-label={t("player.position")}
+    aria-disabled={locked}
     aria-valuemin={0}
     aria-valuemax={Math.round(duration)}
     aria-valuenow={Math.round(told)}

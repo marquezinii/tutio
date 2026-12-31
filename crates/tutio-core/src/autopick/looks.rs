@@ -97,15 +97,15 @@ impl Looks {
     }
 
     /// Looks at the first of `order` (best first) nobody looked at yet, as far as the budget
-    /// goes. The requests run through `spawn`. Never at the server of `playing`.
+    /// goes. The requests run through `spawn`. Never at the servers of `playing`.
     pub fn look(
         self: &Arc<Self>,
         client: &AddonClient,
         order: &[Candidate],
-        playing: Option<&Stream>,
+        playing: &[Option<&Stream>],
         spawn: &impl Fn(BoxFuture<()>),
     ) {
-        let playing = playing.and_then(server);
+        let playing: Vec<String> = playing.iter().flatten().filter_map(|s| server(s)).collect();
         let mut state = self.state.lock().unwrap();
         state.busy.retain(|_, at| at.elapsed() < REST);
         // The title's own: every look at one of its sources, over or not.
@@ -125,7 +125,7 @@ impl Looks {
             };
             let taken = state.running.values().any(|(s, _)| *s == server)
                 || state.busy.contains_key(&server)
-                || playing.as_ref() == Some(&server);
+                || playing.contains(&server);
             if taken || state.seen.contains_key(&key) {
                 continue;
             }

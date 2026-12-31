@@ -204,7 +204,7 @@ export type Commands = {
   open_link: Cmd<{ url: string }, void>;
   app_ready: Cmd<{ stage: string }, void>;
   start_error: Cmd<None, string | null>;
-  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null; minutes: number | null; beside: Stream | null }, Candidate[]>;
+  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null; minutes: number | null; beside: Stream | null; ahead: boolean }, Candidate[]>;
   addons_answer: Cmd<None, boolean>;
   prefetch_sources: Cmd<{ kind: string; id: string }, number>;
   source_report: Cmd<{ source: Candidate; went: Went; ms: number; pickedFor: PickedFor | null }, void>;

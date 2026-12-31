@@ -242,8 +242,8 @@ export const api = {
    * title lasts, when its page said. `beside`: the source playing meanwhile, when this only finds
    * who could take over from it (`player/failover.ts`).
    */
-  autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null, minutes: number | null = null, beside: Stream | null = null) =>
-    invoke("auto_sources", { kind: type, id, exclude, binge, minutes, beside }),
+  autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null, minutes: number | null = null, beside: Stream | null = null, ahead = false) =>
+    invoke("auto_sources", { kind: type, id, exclude, binge, minutes, beside, ahead }),
   /** Whether anything answers out there; a check that can't be made says yes (nobody waits on it). */
   addonsAnswer: () => invoke("addons_answer").catch(() => true),
   /** Gather `id`'s links ahead of time (the title whose page is open, or the next episode during

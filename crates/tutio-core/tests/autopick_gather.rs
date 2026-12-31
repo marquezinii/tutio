@@ -335,7 +335,7 @@ fn quick() -> Timing {
 
 async fn next_batch(cache: &Arc<SourceCache>, ask: Ask<'_>, exclude: &[String]) -> Vec<String> {
     cache
-        .auto_batch(ask, exclude, None, &History::default(), |work| {
+        .auto_batch(ask, exclude, None, false, &History::default(), |work| {
             tokio::spawn(work);
         })
         .await
@@ -579,7 +579,7 @@ async fn silence_is_not_an_answer() {
         };
         let cache: Arc<SourceCache> = Arc::default();
         cache
-            .auto_batch(ask, exclude, None, &History::default(), |work| {
+            .auto_batch(ask, exclude, None, false, &History::default(), |work| {
                 tokio::spawn(work);
             })
             .await
@@ -914,7 +914,7 @@ async fn a_trusted_server_plays_at_once() {
         let spawn = |work| {
             tokio::spawn(work);
         };
-        let chosen = cache.auto_batch(ask, &[], None, &history, spawn);
+        let chosen = cache.auto_batch(ask, &[], None, false, &history, spawn);
         let batch = chosen.await.unwrap();
         assert_eq!(batch[0].stream.url, Some(at(&one)));
         assert_eq!(started.elapsed() > Duration::from_millis(500), waits);
@@ -946,29 +946,72 @@ async fn whoever_may_take_over_is_looked_at_away_from_the_film_playing() {
     let ask = film_of(&client, &addons, &prefs);
     let cache: Arc<SourceCache> = Arc::default();
     let tried = [film.clone()];
-    let next = |beside: Option<Stream>| {
-        let (cache, tried) = (&cache, &tried);
+    let film: Stream = serde_json::from_value(serde_json::json!({ "url": film })).unwrap();
+    let next = |ahead: bool| {
+        let (cache, tried, playing) = (&cache, &tried, &film);
         async move {
             let spawn = |work| {
                 tokio::spawn(work);
             };
             let history = History::default();
-            let batch = cache.auto_batch(ask, tried, beside.as_ref(), &history, spawn);
+            let batch = cache.auto_batch(ask, tried, Some(playing), ahead, &history, spawn);
             batch.await.unwrap()
         }
     };
-    let film: Stream = serde_json::from_value(serde_json::json!({ "url": film })).unwrap();
-    let ready = next(Some(film)).await;
+    let ready = next(true).await;
     assert_eq!(ready[0].stream.url, Some(at(&fine)));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(seen_by(&playing).await, 0, "a second viewer there");
     let looked = seen_by(&gone).await + seen_by(&fine).await;
 
-    // The film stopped: the choice is there already.
+    // The film stopped: the choice is there already. Its picture stays on the screen until the next
+    // one has its own, and the player at its server.
     let started = Instant::now();
-    assert_eq!(next(None).await[0].stream.url, Some(at(&fine)));
+    assert_eq!(next(false).await[0].stream.url, Some(at(&fine)));
     assert!(started.elapsed() < Duration::from_millis(400));
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(seen_by(&gone).await + seen_by(&fine).await, looked);
+    assert_eq!(seen_by(&playing).await, 0, "a second viewer there");
+}
+
+/// Who could take over was still being looked for when the film broke: the source the player opens
+/// by then is not looked at beside it.
+#[tokio::test]
+async fn a_search_ahead_ends_as_something_opens() {
+    let client = AddonClient::default();
+    let opens = site(plays(6000, 1920, 1080).set_delay(Duration::from_secs(5))).await;
+    let (_a, a) = listing(&client, &[(&opens, "Site 1080p")]).await;
+    // The one everybody waits for, longer than the film can.
+    let (_b, b) = addon(&client, "[]", Duration::from_secs(4)).await;
+    let (addons, prefs) = ([a, b], Prefs::default());
+    let within = |ms| {
+        let wait = Duration::from_millis(ms);
+        let timing = Timing {
+            grace_best: wait,
+            grace: wait,
+            grace_weak: wait,
+            limit: wait,
+        };
+        Ask {
+            timing,
+            ..film_of(&client, &addons, &prefs)
+        }
+    };
+    let cache: Arc<SourceCache> = Arc::default();
+    let history = History::default();
+    let spawn = |work| {
+        tokio::spawn(work);
+    };
+    let ahead = cache.auto_batch(within(1500), &[], None, true, &history, spawn);
+    let opening = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let next = cache.auto_batch(within(400), &[], None, false, &history, spawn);
+        assert_eq!(next.await.unwrap()[0].stream.url, Some(at(&opens)));
+    };
+    let (ready, ()) = tokio::join!(ahead, opening);
+    assert_eq!(ready.unwrap().len(), 1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(seen_by(&opens).await, 1, "a second viewer there");
 }
 
 /// Many files keep their header after the pictures: one more request, there, reads it. The

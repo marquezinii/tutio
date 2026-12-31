@@ -206,6 +206,14 @@ describe("a source that keeps stopping", () => {
     expect(run.jumping).toBe(true);
   });
 
+  it("a source that stops as soon as it shows a picture isn't waited for like a jump", () => {
+    run.take(at);
+    run.shown(at);
+    run.buffering(true, at + 500);
+    expect(run.jumping).toBe(false);
+    expect(run.struggling(at + 500)).toBe(false);
+  });
+
   it("is forgotten with the source", () => {
     for (let i = 0; i < 3; i++) {
       play(30);

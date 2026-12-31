@@ -7,7 +7,7 @@ import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { FINISHED, seriesEpisodes, upcoming } from "./episodes";
 import { mockForYou } from "./mockForYou";
 import { mockSaga } from "./mockSaga";
-import { mockAsked, mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop, mockTorrent } from "./mockPlayer";
+import { mockAnswers, mockAsked, mockCommand, mockHeights, mockLetGo, mockListen as playerListen, mockPlay, mockReported, mockSet, mockSkipSegments, mockTorrent } from "./mockPlayer";
 import type {
   Addon,
   CalendarEpisode,
@@ -472,9 +472,9 @@ const handlers: Handlers = {
   start_error: () => new URLSearchParams(location.search).get("startError"),
   // Two silent "links", played by the stand-in player (`mockPlayer.ts`): the second is there
   // for the failover (`tutioMock.fail()` in the console drops the one playing).
-  auto_sources: ({ exclude, beside }) => {
-    mockAsked(!!beside);
-    return [1080, 720]
+  auto_sources: ({ exclude, ahead }) => {
+    mockAsked(ahead);
+    return mockHeights()
       .map((res) => ({
         stream: { ...(torrents ? { infoHash: `preview-${res}` } : { url: `https://example.invalid/preview-${res}.mkv` }), name: `Preview\n${res}p`, sources: [], subtitles: [], behaviorHints: { notWebReady: false } },
         addonUrl: "mock://preview",
@@ -485,7 +485,7 @@ const handlers: Handlers = {
       }))
       .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`)));
   },
-  addons_answer: () => true,
+  addons_answer: mockAnswers,
   prefetch_sources: () => 0,
   calendar: ({ retry }) => {
     const followed = mockFollowed();
@@ -497,7 +497,7 @@ const handlers: Handlers = {
     const newEpisodes = read.filter((s) => !watched.has(`${s.metaId}:1:4`)).map((s) => s.metaId);
     return { episodes, followed: followed.length, missing, newEpisodes };
   },
-  source_report: () => {},
+  source_report: ({ went }) => mockReported(went),
   source_ran: () => {},
   source_stats_clear: () => {},
   streams: () => 0,
@@ -704,7 +704,7 @@ const handlers: Handlers = {
   play: ({ request }) => mockPlay(request.resumeAt),
   player_command: ({ args }) => mockCommand(args),
   player_set: ({ name, value }) => mockSet(name, value),
-  player_stop: () => mockStop(),
+  player_stop: () => mockLetGo(),
   torrent_stats: () => null,
   torrent_rest: () => mockTorrent("rest"),
   torrent_resume: () => mockTorrent("resume"),

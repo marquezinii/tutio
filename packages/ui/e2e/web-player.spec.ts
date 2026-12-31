@@ -179,6 +179,22 @@ test.describe("another source takes over", () => {
     await expect(page.locator("canvas.web-player-last")).toHaveCount(0);
   });
 
+  test("the next episode opens with nothing of the last one on the screen", async ({ page, context }) => {
+    const core = await webVersion(context, { "tt5000:1:1": PICTURE, "tt5000:1:2": PICTURE });
+    await playSeries(page, core);
+    await page.evaluate(() => {
+      const seen = window as unknown as { lasts: number };
+      seen.lasts = 0;
+      new MutationObserver(() => (seen.lasts += document.querySelectorAll("canvas.web-player-last").length)).observe(document.body, { childList: true, subtree: true });
+    });
+    await page.mouse.move(300, 300);
+    await page.getByRole("button", { name: "Next episode", exact: true }).click();
+    await expect(page).toHaveURL(/v=tt5000%3A1%3A2/);
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(() => position(page)).toBeGreaterThan(0.2);
+    expect(await page.evaluate(() => (window as unknown as { lasts: number }).lasts)).toBe(0);
+  });
+
   test("with only a source that starts over, it plays from there, says so and the place is kept", async ({ page, context }) => {
     const core = await webVersion(context, { "whole.wav": { whole: true } });
     core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("whole.wav")]);

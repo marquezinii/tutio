@@ -30,11 +30,12 @@ tocando ──sinal de problema──► prepara a reserva, com o filme ainda to
 
 O terceiro não procura nada por si: só encurta a espera do passo 3.
 
-**2. Preparar a reserva.** O player pede ao núcleo as melhores fontes que sobraram, dizendo qual está
-tocando (`auto_sources` com `beside`). O núcleo escolhe como sempre e olha o começo dos arquivos, mas
-nunca no servidor do filme que está na tela: um segundo pedido ali poderia ser o que falta para ele
-parar. A reserva vale 3 min, o mesmo tempo que vale o que se viu de um arquivo. Cada fonte dispara no
-máximo um preparo nesse intervalo.
+**2. Preparar a reserva.** O player pede ao núcleo as melhores fontes que sobraram, dizendo que é para
+depois (`ahead`) e qual ainda está aberta (`beside`, em `auto_sources`). O núcleo escolhe como sempre e
+olha o começo dos arquivos, mas nunca no servidor do filme que está na tela, nem quando já é a hora da
+troca: até a próxima abrir, o player continua ligado a ele, e um segundo pedido ali poderia ser
+recusado. A reserva vale 3 min, o mesmo tempo que vale o que se viu de um arquivo, e nesse intervalo não
+se procura de novo. Se ninguém apareceu, procura-se outra vez depois de 30 s.
 
 **3. Decidir** (`failover.ts` `onWait`):
 
@@ -44,32 +45,38 @@ máximo um preparo nesse intervalo.
 | 8 s | troca | prepara |
 | 30 s | falha | falha, e procura outra |
 
-- **Depois de um pulo** só vale a linha dos 30 s: qualquer fonte teria de buscar o trecho novo, e a que
-  está aberta já começou.
-- **Trocar só por lentidão** acontece no máximo 2 vezes por título. Se nenhuma dá conta, a rede é que é
-  lenta, e trocar de novo só interrompe mais.
+- **Depois de um pulo** a reserva é preparada aos 8 s, mas só se troca aos 30 s: qualquer fonte teria de
+  buscar o trecho novo, e a que está aberta já começou.
+- **Uma fonte lenta**, que ainda manda dados ou que para demais, só é deixada antes dos 30 s 2 vezes por
+  título. Se nenhuma dá conta, a rede é que é lenta, e trocar de novo só interrompe mais.
+- **Uma fonte escolhida à mão** no modo automático ganha sempre os 30 s: ela só é deixada quando acabou,
+  não por ser lenta.
 - **Antes de trocar**, o player confere se algum add-on responde. Sem internet nenhuma outra fonte
   tocaria: ele espera a rede voltar e recomeça dali.
-- Um erro do player e uma conexão que cai (o arquivo "acaba" cedo) trocam na hora.
+- **Um erro do player e uma conexão que cai** (o arquivo "acaba" cedo) não esperam nada. Se a fonte já
+  tocava bem havia 2 min, ela mesma é aberta de novo, uma vez; senão, vem a próxima.
 
 **4. Segurar a imagem.** O filme é pausado em vez de parado, e a última imagem fica na tela até a
 próxima fonte ter a dela. No Windows e no Android ela fica no próprio player; no navegador, um
 `<canvas>` guarda uma cópia, porque um `<video>` esvaziado fica preto (`webPlayer.ts` `holdPicture`). No
-primeiro 1,5 s só aparece o círculo de espera de sempre; depois disso o player diz que está trocando
-de fonte. Quando a nova imagem chega, um aviso curto diz de onde ela vem.
+primeiro 1,5 s só aparece o círculo de espera de sempre; depois disso, e até a imagem chegar, o player
+diz que está trocando de fonte. Quando a nova imagem chega, um aviso curto diz de onde ela vem. Só um
+torrent que caiu e é aberto de novo perde a imagem: ele é solto antes, porque o que o quebrou pode estar
+nos próprios arquivos (um disco cheio, por exemplo).
 
-**5. Continuar do mesmo ponto.** A nova fonte abre no segundo em que a outra parou, sem voltar nada, e a
-barra do filme mostra esse ponto durante a troca. Se o filme estava pausado, continua pausado. Uma
-fonte que só toca do começo dá lugar a outra; se nenhuma aceitar o ponto, a primeira delas toca do
-começo, e o player avisa.
+**5. Continuar do mesmo ponto.** A nova fonte abre no segundo em que a outra parou, sem voltar nada. A
+barra do filme, sempre que está na tela, mostra esse ponto, e só volta a aceitar pulos com a imagem. Se
+o filme estava pausado, ou é pausado durante a troca, a próxima fonte abre pausada. Uma fonte que só
+toca do começo dá lugar a outra; se nenhuma aceitar o ponto, a primeira delas toca do começo, e o player
+avisa.
 
 **6. O último recurso.** Antes de mostrar um erro, o player volta uma vez à fonte que tocou por mais
 tempo nesta sessão (2 min ou mais). Se ela aguenta mais 2 min, ganha direito a outra volta.
 
 ## O modo manual
 
-Uma fonte escolhida à mão nunca é trocada sozinha. Depois de 8 s de filme parado, o player oferece
-**Encontrar uma automaticamente**; sem o toque, continua esperando pelo tempo que for.
+Aqui nenhuma fonte é trocada sozinha. Depois de 8 s de filme parado (30 s depois de um pulo), o player
+oferece **Encontrar uma automaticamente**; sem o toque, continua esperando pelo tempo que for.
 
 ## Quem leva a culpa
 
@@ -78,7 +85,7 @@ O que a troca ensina ao modo automático depende do motivo:
 | Motivo | O que é anotado |
 |---|---|
 | Parou de mandar dados, erro, tempo esgotado | falha da fonte, do add-on e do servidor |
-| Lenta, mas ainda mandando | nada como falha; o ritmo dela já é aprendido pelas esperas |
+| Lenta, mas ainda mandando, também aos 30 s | nada como falha; o ritmo dela já é aprendido pelas esperas |
 | Só toca do começo | só o arquivo |
 | Conexão caiu depois de 2 min bons | nada: ela é aberta de novo antes |
 | Este aparelho sem internet | nada |
@@ -94,8 +101,10 @@ O que a troca ensina ao modo automático depende do motivo:
 
 Testes: `pnpm test:ui` (`failover.test.ts`, `stall.test.ts`, `run.test.ts`), os fluxos do player em
 `packages/ui/e2e` e, no núcleo, `autopick_gather.rs`
-(`whoever_may_take_over_is_looked_at_away_from_the_film_playing`). Que a imagem fica no libmpv é cobrado
-por `crates/tutio-player/tests/real_mpv.rs` (`the_last_picture_stays_while_another_source_opens`).
+(`whoever_may_take_over_is_looked_at_away_from_the_film_playing`, `a_search_ahead_ends_as_something_opens`).
+Que o libmpv não fecha a saída de vídeo entre duas fontes é cobrado por
+`crates/tutio-player/tests/real_mpv.rs` (`the_last_picture_stays_while_another_source_opens`); que a imagem
+está mesmo lá foi conferido no app, abaixo.
 
 ## O que foi medido
 

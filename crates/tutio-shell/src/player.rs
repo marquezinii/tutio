@@ -1,6 +1,6 @@
 //! Video playback behind one vocabulary, mpv's: `set_property`, `command`, `load` and `get`.
 //! Each app brings its own engine (libmpv on the desktop, Media3 on Android) and the player
-//! page, source fallback, next episode, subtitles and progress stay shared as they are.
+//! page, Seamless Failover, next episode, subtitles and progress stay shared as they are.
 //!
 //! Engines report back to the page with a `player` event carrying mpv-style payloads:
 //! `fileLoaded`, `playbackRestart`, `endFile { reason, error }`, `property { name, value }`.

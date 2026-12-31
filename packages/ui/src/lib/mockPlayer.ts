@@ -15,14 +15,24 @@ let opening: ReturnType<typeof setTimeout>[] = [];
 const starts: (number | null)[] = [];
 // The source stopped sending: the film stands still until it does again.
 let dry = false;
+// It does send, too slowly for the film to go on: how far that got.
+let arrived: number | null = null;
 // The files asked for from now on never show a picture, like a dead source.
 let dead = false;
 // Where what is loaded of the film ends, once nothing more comes.
 let loadedTo: number | null = null;
 // The next files start over wherever they are asked to, like a server that only sends them whole.
 let whole = 0;
-// Each time the sources were asked for: whether to take over from one that still played.
-const asked: ("now" | "beside")[] = [];
+// Each time the sources were asked for: to open one now, or for who could take over later.
+const asked: ("now" | "ahead")[] = [];
+// What the page said of the sources it left.
+const reports: string[] = [];
+// Nothing answers out there, though the device says that it is online.
+let silent = false;
+// The sources there are, each by the height of its picture.
+let heights = [1080, 720];
+// How often the player was let go of.
+let stops = 0;
 // What the torrent engine was told about the torrent playing, in order.
 const torrent: ("rest" | "resume")[] = [];
 
@@ -86,6 +96,7 @@ function reportEnd() {
 }
 
 function tick() {
+  if (dry && arrived !== null) prop("demuxer-cache-time", (arrived += 0.4));
   if (state.paused || atEnd || dry) return;
   state.time = Math.min(LENGTH, state.time + 1);
   prop("time-pos", state.time);
@@ -125,17 +136,21 @@ function started() {
 }
 
 /** The source stops sending, or sends again: like the engines, it is said once, as it changes. The
- * last bit of film shown is told after that: Android's position is read twice a second. */
-function mockWait(on: boolean) {
+ * last bit of film shown is told after that: Android's position is read twice a second. `slowly`:
+ * it still sends, less than the film takes. Answers where the film stands. */
+function mockWait(on: boolean, slowly = false) {
   dry = on;
+  arrived = on && slowly ? state.time + 240 : null;
   prop("paused-for-cache", on);
   if (on) prop("time-pos", (state.time += 0.4));
+  return state.time;
 }
 
-/** The link playing drops, as a dead stream would. */
+/** The link playing drops, as a dead stream would. Answers where the film was. */
 function mockFail() {
   mockStop();
   emit({ type: "endFile", reason: "error", error: "connection lost (mock)" });
+  return state.time;
 }
 /** What a test, or the browser's console, can make of the film playing: `tutioMock.fail()`. */
 const controls = {
@@ -149,14 +164,19 @@ const controls = {
     clearInterval(clock);
     prop("pause", (state.paused = true));
     prop("eof-reached", true);
+    return state.time;
   },
   /** Nothing more comes than the next `secs` of the film, which plays on. */
   runsOut: (secs: number) => void (loadedTo = state.time + secs),
+  /** The sources there are from now on, best first. */
+  sources: (...of: number[]) => void (heights = of),
+  /** Nothing answers any more, or everything again. */
+  silent: (on: boolean) => void (silent = on),
   /** The next `n` sources play from their start only. */
   startsOver: (n: number) => void (whole = n),
   /** The list of tracks comes again, as it does when subtitles arrive. */
   tracks: () => prop("track-list", tracks()),
-  now: () => ({ starts: [...starts], time: state.time, torrent: [...torrent], asked: [...asked] }),
+  now: () => ({ starts: [...starts], time: state.time, torrent: [...torrent], asked: [...asked], reports: [...reports], stops }),
 };
 export type MockControls = typeof controls;
 (globalThis as { tutioMock?: unknown }).tutioMock = controls;
@@ -168,10 +188,17 @@ export function mockStop() {
   clock = undefined;
   opening.forEach(clearTimeout);
   dry = false;
-  loadedTo = null;
+  loadedTo = arrived = null;
 }
 
-export const mockAsked = (beside: boolean) => void asked.push(beside ? "beside" : "now");
+export const mockAsked = (ahead: boolean) => void asked.push(ahead ? "ahead" : "now");
+export const mockReported = (outcome: string) => void reports.push(outcome);
+export const mockAnswers = () => !silent;
+export const mockHeights = () => heights;
+export function mockLetGo() {
+  stops++;
+  mockStop();
+}
 
 export function mockCommand(args: string[]) {
   const [cmd, a, b] = args;

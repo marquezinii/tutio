@@ -19,7 +19,7 @@ const [a, b, c] = ["a", "b", "c"].map((n) => source(n));
 
 /** What the add-ons have, best first; `ask` leaves out what it is told to, as the core does. */
 let have: Candidate[];
-let asked: { left: string[]; beside: Stream | null }[];
+let asked: { left: string[]; beside: Stream | null; ahead: boolean }[];
 let answers: () => Promise<unknown>;
 let failover: SeamlessFailover;
 const next = async () => (await failover.next(true))?.source;
@@ -29,8 +29,8 @@ beforeEach(() => {
   have = [a, b, c];
   asked = [];
   answers = () => Promise.resolve();
-  failover = new SeamlessFailover(async (left, beside) => {
-    asked.push({ left, beside });
+  failover = new SeamlessFailover(async (left, beside, ahead) => {
+    asked.push({ left, beside, ahead });
     await answers();
     return have.filter((s) => !left.includes(streamKey(s.stream)));
   });
@@ -156,7 +156,7 @@ describe("another source at the ready", () => {
   it("is chosen while the film plays, away from the server it plays from", async () => {
     expect(failover.ready).toBe(false);
     await failover.prepare(a);
-    expect(asked).toEqual([{ left: [key("a")], beside: a.stream }]);
+    expect(asked).toEqual([{ left: [key("a")], beside: a.stream, ahead: true }]);
     expect(failover.ready).toBe(true);
     expect(failover.tried).toEqual([key("a")]);
   });
@@ -170,6 +170,27 @@ describe("another source at the ready", () => {
     expect(failover.ready).toBe(false);
     await failover.prepare(a);
     expect(asked).toHaveLength(2);
+    expect(failover.ready).toBe(true);
+  });
+
+  it("the player still has the last source open as it changes: its server is told of", async () => {
+    await failover.next(true, a.stream);
+    await failover.next(true);
+    expect(asked.map(({ beside, ahead }) => ({ beside, ahead }))).toEqual([
+      { beside: a.stream, ahead: false },
+      { beside: null, ahead: false },
+    ]);
+  });
+
+  it("is looked for again a little later when nobody came", async () => {
+    answers = () => Promise.reject("request_failed");
+    await failover.prepare(a);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failover.prepare(a);
+    expect(asked).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    answers = () => Promise.resolve();
+    await failover.prepare(a);
     expect(failover.ready).toBe(true);
   });
 

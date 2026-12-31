@@ -12,6 +12,8 @@ const REASK_MS = 2_000;
 /** A source found ahead is ready for this long: what was seen of its file holds no longer
  * (`HOLDS` in the core's `autopick/looks.rs`). */
 export const READY_FOR_MS = 3 * 60_000;
+/** Nobody was found: how long until it is worth asking again. */
+const ASK_AGAIN_MS = 30_000;
 /** A source that played this long works: what ends it is more likely the connection. */
 const PROVEN_MS = 2 * 60_000;
 /** How often a film may change sources only because they are slow: a network that keeps up with
@@ -32,9 +34,9 @@ export function onWait(ms: number, { ready, jump, slow }: { ready: boolean; jump
   return ms >= PREPARE_AFTER_MS ? "prepare" : "wait";
 }
 
-/** The best sources but those in `left` (by `streamKey`). `beside`: chosen for later, while this one
- * still plays. */
-type Ask = (left: string[], beside: Stream | null) => Promise<Candidate[]>;
+/** The best sources but those in `left` (by `streamKey`). `beside`: the one the player still has
+ * open meanwhile. `ahead`: chosen for later, nothing opens yet. */
+type Ask = (left: string[], beside: Stream | null, ahead: boolean) => Promise<Candidate[]>;
 
 /** The source to open now. `back`: it played well before, and none of the others did. */
 export interface Step {
@@ -54,8 +56,9 @@ export class SeamlessFailover {
   /** Torrents passed over for want of their engine: not tried, and not offered again. */
   private readonly passed: string[] = [];
   private queue: Candidate[] = [];
-  /** When somebody was last looked for to take over from the source playing, and found. */
-  private askedAt: number | null = null;
+  /** Until when nobody else is looked for to take over from the source playing, and when somebody
+   * was found. */
+  private restsUntil = 0;
   private foundAt: number | null = null;
   /** The source opened again after a drop, or gone back to: not again right after. */
   private reopened = "";
@@ -74,9 +77,9 @@ export class SeamlessFailover {
     this.tried.length = this.passed.length = 0;
     this.queue = [...first];
     this.engineDown = this.anyPlace = false;
-    this.searchError = this.askedAt = this.foundAt = this.best = this.fromStart = null;
+    this.searchError = this.foundAt = this.best = this.fromStart = null;
     this.reopened = this.wentBack = "";
-    this.slowChanges = 0;
+    this.slowChanges = this.restsUntil = 0;
   }
 
   /** What was found is worth nothing now (no internet, no player). */
@@ -99,14 +102,16 @@ export class SeamlessFailover {
    * The next source to open; null when none is left, undefined when another search overtook this one.
    * Automatic mode asks for the best ones left after every failure, instead of going down the first
    * list: what failed (its add-on, its server) changes the order, and more add-ons have answered by
-   * then. The backend keeps what was gathered.
+   * then. The backend keeps what was gathered. `held`: the source the player still has open, for its
+   * last picture.
    */
-  async next(automatic: boolean): Promise<Step | null | undefined> {
+  async next(automatic: boolean, held: Stream | null = null): Promise<Step | null | undefined> {
     const search = ++this.searches;
     for (;;) {
-      if (automatic) await this.refill(search);
+      if (automatic) await this.refill(search, held);
       if (search !== this.searches) return undefined;
-      this.askedAt = this.foundAt = null;
+      this.restsUntil = 0;
+      this.foundAt = null;
       const passed = this.passTorrents();
       const source = this.queue.shift();
       if (source) {
@@ -118,12 +123,12 @@ export class SeamlessFailover {
     }
   }
 
-  private async refill(search: number): Promise<void> {
+  private async refill(search: number, held: Stream | null): Promise<void> {
     if (this.tried.length >= MAX_TRIES) this.queue = [];
     // The source the title was opened with goes first.
     if (this.tried.length >= MAX_TRIES || (this.queue.length && !this.tried.length)) return;
     this.searchError = null;
-    const asked = this.ask(this.known(), null).catch((e) => {
+    const asked = this.ask(this.known(), held, false).catch((e) => {
       if (search === this.searches) this.searchError = e;
       return [];
     });
@@ -161,15 +166,19 @@ export class SeamlessFailover {
   /**
    * Finds who would take over from `playing`, which is in trouble but not over: chosen now, and its
    * file looked at, the change takes a moment instead of a search. Asked at every sign of trouble,
-   * it asks the add-ons once.
+   * it asks the add-ons once, or a little later again when nobody came.
    */
   async prepare(playing: Candidate): Promise<void> {
-    if (this.tried.length >= MAX_TRIES || (this.askedAt !== null && Date.now() - this.askedAt < READY_FOR_MS)) return;
-    this.askedAt = Date.now();
+    if (this.tried.length >= MAX_TRIES || Date.now() < this.restsUntil) return;
+    this.restsUntil = Date.now() + READY_FOR_MS;
     const search = this.searches;
-    const found = await this.ask(this.known(), playing.stream).catch(() => []);
+    const found = await this.ask(this.known(), playing.stream, true).catch(() => []);
     const plays = this.engineDown ? found.filter((c) => !isTorrentStream(c.stream)) : found;
-    if (search !== this.searches || !plays.length) return;
+    if (search !== this.searches) return;
+    if (!plays.length) {
+      this.restsUntil = Date.now() + ASK_AGAIN_MS;
+      return;
+    }
     this.queue = plays;
     this.foundAt = Date.now();
   }
