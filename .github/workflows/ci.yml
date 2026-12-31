@@ -4,8 +4,8 @@ name: CI
 # on changed: an Android fix doesn't wait on the Windows build, a UI tweak doesn't rebuild
 # the APK. See CONTRIBUTING.md for what lives where, docs/releasing.md for branches and releases.
 #
-# Android is on pause (ANDROID_PAUSED below): its jobs run only for a change to its own files.
-# On `dev` (the development branch) they also leave a signed, installable APK as a build
+# Android is on pause: its jobs don't run at all (ANDROID_PAUSED below). Off the pause, on `dev`
+# (the development branch) they also leave a signed, installable APK as a build
 # artifact, so a change can be tried on a phone before it is released. The APK is built
 # without the key and signed in a job of its own (android-sign), which runs no build code.
 on:
@@ -27,8 +27,8 @@ concurrency:
 # (a 6-minute run took 11).
 env:
   CARGO_TERM_COLOR: always
-  # Shared code doesn't build the Android app while it is on pause, not even on main. The same
-  # switch as PAUSED in scripts/release-plan.mjs, whose test keeps the two equal.
+  # "true": nothing builds the Android app, not even on main (docs/releasing.md, "Android is on
+  # pause"). The same switch as PAUSED in scripts/release-plan.mjs, whose test keeps the two equal.
   ANDROID_PAUSED: "true"
 
 # Read-only by default; a job that needs more says so.
@@ -49,7 +49,7 @@ jobs:
       core: ${{ steps.filter.outputs.core == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       ui: ${{ steps.filter.outputs.ui == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       desktop: ${{ steps.filter.outputs.desktop == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-      android: ${{ steps.filter.outputs.android-own == 'true' || (env.ANDROID_PAUSED != 'true' && (steps.filter.outputs.android == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))) }}
+      android: ${{ env.ANDROID_PAUSED != 'true' && (steps.filter.outputs.android == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
       signer: ${{ steps.filter.outputs.signer == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       tooling: ${{ steps.filter.outputs.tooling == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       web: ${{ steps.filter.outputs.web == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
@@ -213,11 +213,6 @@ jobs:
               - pnpm-workspace.yaml
               - apps/android/**
               - assets/app-icons/**
-            # What only the Android app has: all that builds it while it is on pause.
-            android-own:
-              - apps/android/**
-              - .github/actions/android-apk/**
-              - .github/actions/android-sign/**
 
   tooling:
     name: Release scripts

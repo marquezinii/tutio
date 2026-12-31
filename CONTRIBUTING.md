@@ -98,7 +98,7 @@ runs them the same way when the server or the sync code changes.
   release ([docs/releasing.md](docs/releasing.md)).
 - One topic per pull request. A bug on Android and a new setting are two pull requests.
 - Run the checks for the folders you touched (table above). CI runs only the jobs for what
-  changed. The Android app is on pause: CI builds it only for a change in `apps/android`.
+  changed. The Android app is on pause, and CI doesn't build it.
 - Interface: CI also opens it in a real browser, over the same stand-in (`packages/ui/e2e`).
   To run those flows, `pnpm --filter @tutio/ui exec playwright install --only-shell chromium` once,
   then `pnpm --filter @tutio/ui e2e` (add a file's name to run only that one).

@@ -131,16 +131,16 @@ What the pause does:
 - **Releases**: Android never ships by itself (`PAUSED` in `scripts/release-plan.mjs`). It takes somebody
   naming it: the PR label `release:android` (with `release:desktop`, if Windows ships too), or
   its tick in a manual run.
-- **CI**: shared code doesn't build it (`ANDROID_PAUSED` in `.github/workflows/ci.yml`), so `dev` leaves no
-  APK. A change in `apps/android` or in its two actions still builds, tests and signs it.
+- **CI**: nothing builds, tests or signs it (`ANDROID_PAUSED` in `.github/workflows/ci.yml`), a change in
+  `apps/android` included, so `dev` leaves no APK.
 - **Dependabot**: no Gradle pull requests (`open-pull-requests-limit: 0` in `.github/dependabot.yml`).
 - **Site, READMEs, help**: they offer the browser first on a phone and say the app is on pause.
 
 The last commit whose Android jobs all passed before it is `a24a9aa4`: shared code changed since then may
 have broken the Android build with nobody told.
 
-**A serious fix while on pause**: if it is in shared code alone, turn both switches off for that push (CI
-then builds and tests the app), release with the label, and turn them on again.
+**A serious fix while on pause**: turn both switches off (CI then builds and tests the app), release, and
+turn them on again.
 
 **Taking it off the pause** (when there is demand for the app, or to put it on the Play Store):
 

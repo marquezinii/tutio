@@ -63,10 +63,10 @@ test("ci_pauses_the_same_apps", () => {
   const flag = ci.match(/^ {2}ANDROID_PAUSED: "(true|false)"$/m);
   assert.ok(flag, "no ANDROID_PAUSED in ci.yml");
   assert.equal(flag[1] === "true", PAUSED.includes("android"));
-  // On pause its jobs run for its own files alone; off it, for every path it is built from.
+  // Nothing gets past the switch, its own files included: dev is compared with main, so one of
+  // them changed before the pause would build the app on every push until the next release.
   const output = ci.match(/^ {6}android: (.*)$/m)[1];
-  assert.match(output, /filter\.outputs\.android-own == 'true' \|\| \(env\.ANDROID_PAUSED != 'true' && \(/);
-  assert.deepEqual(ciFilter("android-own"), ["apps/android/**", ".github/actions/android-apk/**", ".github/actions/android-sign/**"]);
+  assert.match(output, /^\$\{\{ env\.ANDROID_PAUSED != 'true' && \([^&]*filter\.outputs\.android == 'true' \|\| \(.*\)\) \}\}$/);
 });
 
 test("docs, site and CI never ship by themselves", () => {
