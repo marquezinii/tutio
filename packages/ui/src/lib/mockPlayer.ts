@@ -17,6 +17,12 @@ const starts: (number | null)[] = [];
 let dry = false;
 // The files asked for from now on never show a picture, like a dead source.
 let dead = false;
+// Where what is loaded of the film ends, once nothing more comes.
+let loadedTo: number | null = null;
+// The next files start over wherever they are asked to, like a server that only sends them whole.
+let whole = 0;
+// Each time the sources were asked for: whether to take over from one that still played.
+const asked: ("now" | "beside")[] = [];
 // What the torrent engine was told about the torrent playing, in order.
 const torrent: ("rest" | "resume")[] = [];
 
@@ -83,7 +89,7 @@ function tick() {
   if (state.paused || atEnd || dry) return;
   state.time = Math.min(LENGTH, state.time + 1);
   prop("time-pos", state.time);
-  prop("demuxer-cache-time", Math.min(LENGTH, state.time + 240));
+  prop("demuxer-cache-time", loadedTo ?? Math.min(LENGTH, state.time + 240));
   reportEnd();
 }
 
@@ -91,7 +97,8 @@ export async function mockPlay(resumeAt: number | null): Promise<PlaybackInfo> {
   mockStop();
   starts.push(resumeAt);
   await new Promise((r) => setTimeout(r, 900));
-  state.time = resumeAt ?? 0;
+  state.time = whole > 0 ? 0 : (resumeAt ?? 0);
+  whole--;
   state.aid = 1;
   state.paused = false;
   atEnd = false;
@@ -136,9 +143,20 @@ const controls = {
   wait: mockWait,
   /** The sources opened from now on never show a picture. */
   dead: () => void (dead = true),
+  /** The connection ends the film here, which mpv takes for the end of the file: it pauses itself on
+   * the last frame, and says so before it says that it is the end. */
+  cutShort: () => {
+    clearInterval(clock);
+    prop("pause", (state.paused = true));
+    prop("eof-reached", true);
+  },
+  /** Nothing more comes than the next `secs` of the film, which plays on. */
+  runsOut: (secs: number) => void (loadedTo = state.time + secs),
+  /** The next `n` sources play from their start only. */
+  startsOver: (n: number) => void (whole = n),
   /** The list of tracks comes again, as it does when subtitles arrive. */
   tracks: () => prop("track-list", tracks()),
-  now: () => ({ starts: [...starts], time: state.time, torrent: [...torrent] }),
+  now: () => ({ starts: [...starts], time: state.time, torrent: [...torrent], asked: [...asked] }),
 };
 export type MockControls = typeof controls;
 (globalThis as { tutioMock?: unknown }).tutioMock = controls;
@@ -150,7 +168,10 @@ export function mockStop() {
   clock = undefined;
   opening.forEach(clearTimeout);
   dry = false;
+  loadedTo = null;
 }
+
+export const mockAsked = (beside: boolean) => void asked.push(beside ? "beside" : "now");
 
 export function mockCommand(args: string[]) {
   const [cmd, a, b] = args;

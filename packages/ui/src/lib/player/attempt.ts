@@ -34,18 +34,6 @@ export function pastClip(limit: number, duration: number, playedSecs: number | n
   return true;
 }
 
-/** How long a source has to have played for a drop to be worth opening it again (see `reopens`). */
-const PROVEN_MS = 2 * 60_000;
-
-/**
- * Whether a source that ended early or broke is opened again, once, before another takes its
- * place: it played well for a while, so the connection dropped, not the source. `shownMs`: how long
- * ago its picture came, null when it never did. `before`: it was opened again already.
- */
-export function reopens(shownMs: number | null, before: boolean): boolean {
-  return !before && shownMs !== null && shownMs >= PROVEN_MS;
-}
-
 /**
  * Whether the player's `error` says that this device can't show what came: Android's own check and
  * its decoders' errors (not one another app took away), or the browser's. Any other may be the

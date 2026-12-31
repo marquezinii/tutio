@@ -225,12 +225,12 @@ test.describe("in the Windows app", () => {
     for (const key of ["x", "x", "x"]) await page.keyboard.press(key);
     const drop = async (says: string) => {
       await page.evaluate(() => (window as unknown as { tutioMock: { fail(): void } }).tutioMock.fail());
-      await expect(page.getByRole("status").filter({ hasText: says })).toBeVisible();
+      await expect(page.getByRole("status", { name: says })).toBeVisible();
       await page.clock.runFor(3000);
       await expect(pause(page)).toBeVisible();
       return Number((await setTo(page, "sub-delay")).at(-1));
     };
     expect(await drop("Going back to where it stopped")).toBeCloseTo(0.3);
-    expect(await drop("Trying another")).toBe(0);
+    expect(await drop("Switching sources")).toBe(0);
   });
 });

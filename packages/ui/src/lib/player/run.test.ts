@@ -165,3 +165,55 @@ describe("how a source goes on", () => {
     expect(run.take(at)).toEqual({ secs: 10, waits: 0, waited: 0 });
   });
 });
+
+describe("a source that keeps stopping", () => {
+  it("is one that stopped three times in five minutes", () => {
+    play(60);
+    wait(4);
+    play(60);
+    wait(4);
+    play(60);
+    expect(run.struggling(at)).toBe(false);
+    run.buffering(true, at);
+    expect(run.struggling(at)).toBe(true);
+  });
+
+  it("isn't one that stops now and then", () => {
+    for (let i = 0; i < 6; i++) {
+      play(200);
+      wait(4);
+    }
+    expect(run.struggling(at)).toBe(false);
+  });
+
+  it("isn't one somebody jumps about in", () => {
+    for (let i = 0; i < 5; i++) {
+      run.jumped(at);
+      wait(4);
+      play(20);
+    }
+    expect(run.struggling(at)).toBe(false);
+  });
+
+  it("says whether the wait under way is a jump's", () => {
+    play(60);
+    run.buffering(true, at);
+    expect(run.jumping).toBe(false);
+    run.buffering(false, at);
+    play(10);
+    run.jumped(at);
+    run.buffering(true, at);
+    expect(run.jumping).toBe(true);
+  });
+
+  it("is forgotten with the source", () => {
+    for (let i = 0; i < 3; i++) {
+      play(30);
+      wait(4);
+    }
+    expect(run.struggling(at)).toBe(true);
+    run.take(at);
+    run.shown(at);
+    expect(run.struggling(at)).toBe(false);
+  });
+});

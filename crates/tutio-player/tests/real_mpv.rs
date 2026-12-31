@@ -349,6 +349,38 @@ fn a_playlist_cannot_open_files_on_this_computer() {
     }
 }
 
+/// Seamless Failover (`docs/seamless-failover.md`): the source that takes over is opened without a
+/// stop before it, and mpv leaves the last picture on until the new one has its own. A stop takes
+/// the picture away at once, and one that had been paused is not left paused.
+#[test]
+fn the_last_picture_stays_while_another_source_opens() {
+    let Some((p, rx)) = player() else { return };
+    let on = |p: &Player| p.get_property("vo-configured").unwrap().as_deref() == Some("yes");
+    // Takes the request and never answers it, as a slow server does for a while.
+    let slow = TcpListener::bind("127.0.0.1:0").unwrap();
+    let silent = format!("http://{}/film", slow.local_addr().unwrap());
+
+    p.load(CLIP, None).unwrap();
+    wait_for(&rx, 20, "a picture", |e| *e == PlayerEvent::PlaybackRestart);
+    p.set_property("pause", "yes").unwrap();
+    p.load(&silent, Some(100.0)).unwrap();
+    let _asked = slow.accept().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(on(&p), "the picture went with its source");
+
+    // The source after that one goes on from its place, playing.
+    p.load(CLIP, Some(2.0)).unwrap();
+    wait_for(&rx, 20, "the next picture", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    assert!(on(&p));
+    assert_eq!(p.get_property("pause").unwrap().as_deref(), Some("no"));
+
+    p.command(&["stop"]).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!on(&p), "a stop leaves no picture");
+}
+
 /// A server that makes the film as it is watched gives a list with no end yet. ffmpeg opens one
 /// three pieces from its end, which is right for a channel; a film asks for its beginning
 /// (R-PLAY-16).

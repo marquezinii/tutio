@@ -77,7 +77,8 @@ play ─► gather (every addon at once) ─► rank ─► player tries the bes
 - `packages/ui/src/routes/player/+page.svelte`: the attempts, timeouts and reports;
   `packages/ui/src/lib/player/attempt.ts`: when a source that showed its picture can be credited
   to its add-on (`pastClip`, `isPlaylist`); `packages/ui/src/lib/player/run.ts`: how often a source
-  that plays stopped for data.
+  that plays stopped for data. Who takes over in the middle of a film, and when, is
+  `packages/ui/src/lib/player/failover.ts` ([seamless-failover.md](seamless-failover.md)).
 
 ## What the 2026-12-19 round changed
 
@@ -366,8 +367,8 @@ What the design can't do, fixed or not:
    open. *Remains* once it is tried.
 5. **"A picture appeared" is nearly the only success signal.** A source that plays the wrong audio
    without saying so still counts as a success here. *Mitigated* for clips, for a film that keeps
-   stopping (its pace is learned, see *What it learns*), and for the person watching: 30 s with nothing arriving mid-film moves automatic mode on to the
-   next source, from the same second (`ui/lib/player/stall.ts`, R-PLAY-14). *Remains* for the audio.
+   stopping (its pace is learned, see *What it learns*), and for the person watching: a film that stands still moves automatic mode on to the next source,
+   from the same second (R-PLAY-14, R-PLAY-23). *Remains* for the audio.
 6. **One window for the whole gathering.** The first choice never sees what comes after the
    window. *Mitigated*: the title's page starts the gathering before play is pressed (as the
    credits do for the next episode), the wait is short once nothing could beat what is there, and
@@ -400,7 +401,7 @@ What the design can't do, fixed or not:
   player and gathering of the time);
 - **v2 ranking only**: today's ranking with the old gathering and player (the ranking's share);
 - **v2**: everything as it is now;
-- **first source**: no ranking, add-ons and sources in their own order, same fallback.
+- **first source**: no ranking, add-ons and sources in their own order, the same way on after a failure.
 
 Each source carries a hidden truth (`world.rs`): what happens when it is played (picture after
 n ms, error, a torrent with no metadata or no peers, a stall, a debrid clip), whether it is the

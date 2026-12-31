@@ -418,9 +418,38 @@ function element(): HTMLVideoElement {
   return v;
 }
 
+/** The last picture of the source that gave way, over the `<video>` that opens the next one
+ * (Seamless Failover): emptied, it would be black until that one has a picture of its own. */
+let lastPicture: HTMLCanvasElement | null = null;
+
+function holdPicture(v: HTMLVideoElement) {
+  dropPicture();
+  if (!shownPicture || !v.videoWidth) return;
+  const c = document.createElement("canvas");
+  // No sharper than this screen shows it: a 4K picture is 33 MB.
+  const size = Math.min(1, (innerWidth * devicePixelRatio) / v.videoWidth);
+  c.width = Math.round(v.videoWidth * size);
+  c.height = Math.round(v.videoHeight * size);
+  const drawn = c.getContext("2d");
+  if (!drawn) return;
+  drawn.drawImage(v, 0, 0, c.width, c.height);
+  c.className = "web-player-last";
+  c.style.cssText = v.style.cssText;
+  v.after(c);
+  lastPicture = c;
+}
+
+function dropPicture() {
+  lastPicture?.remove();
+  lastPicture = null;
+}
+
 /** The first picture, and every restart after a seek (mpv's playback-restart). */
 function playing(v: HTMLVideoElement) {
   stopLooking();
+  // It plays a moment before its picture is on the screen, where the browser can tell.
+  if (lastPicture && v.videoWidth && v.requestVideoFrameCallback) v.requestVideoFrameCallback(dropPicture);
+  else dropPicture();
   if (!shownPicture) probeSound(v);
   shownPicture = true;
   emit({ type: "playbackRestart" });
@@ -577,6 +606,7 @@ function styleCues(p: PlayerPrefs) {
 export async function webPlay(stream: Stream, resumeAt: number | null, kind: string | null, videoId: string | null): Promise<PlaybackInfo> {
   if (!stream.url) throw "no_playable_source";
   let v = element();
+  holdPicture(v);
   unload(v);
   const mine = ++generation;
   url = stream.url;
@@ -811,6 +841,7 @@ export function webFullscreenVideo() {
  * stopped" matters most to other devices: it is sent now, as the apps do. */
 export function webStop() {
   generation++;
+  dropPicture();
   if (video) unload(video);
   ask("sync_background", {}).catch(() => {});
 }

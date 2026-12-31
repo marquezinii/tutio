@@ -57,7 +57,7 @@ async fn tonight() {
         };
         let cache = SourceCache::default();
         let started = Instant::now();
-        let batch = cache.auto_batch(ask, &[], &history, spawn).await;
+        let batch = cache.auto_batch(ask, &[], None, &history, spawn).await;
         let chosen = started.elapsed();
         let all = cache.gathering(&ask, spawn).wait_for_all().await;
         println!(

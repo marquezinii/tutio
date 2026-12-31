@@ -501,6 +501,8 @@ export default {
   "err.no_space": "No hay espacio libre suficiente en el dispositivo para esta fuente.",
   "player.finding": "Buscando la mejor fuente…",
   "player.tryingNext": "Esa fuente no funcionó. Probando otra… ({n})",
+  "player.switching": "Cambiando de fuente, justo donde se quedó…",
+  "player.switched": "Nueva fuente: {source}",
   "player.timeout": "La fuente tardó demasiado en empezar.",
   "player.stalled": "La fuente dejó de enviar el video.",
   "player.placeholder": "El servicio todavía está descargando este archivo: aún no se puede reproducir.",

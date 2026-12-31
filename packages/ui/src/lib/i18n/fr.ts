@@ -503,6 +503,8 @@ export default {
   "err.no_space": "Pas assez d'espace libre sur l'appareil pour cette source.",
   "player.finding": "Recherche de la meilleure source…",
   "player.tryingNext": "Cette source n'a pas marché. Essai d'une autre… ({n})",
+  "player.switching": "Changement de source, là où vous en étiez…",
+  "player.switched": "Nouvelle source : {source}",
   "player.timeout": "La source a mis trop de temps à démarrer.",
   "player.stalled": "La source a cessé d'envoyer la vidéo.",
   "player.placeholder": "Le service télécharge encore ce fichier : il n'est pas encore prêt à être lu.",

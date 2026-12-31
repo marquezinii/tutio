@@ -15,6 +15,7 @@
     time,
     duration,
     paused = false,
+    locked = false,
     buffered = 0,
     parts = [],
     chapters = [],
@@ -23,6 +24,8 @@
     time: number;
     duration: number;
     paused?: boolean;
+    /** Only shows the place: there is no film to move in for now. */
+    locked?: boolean;
     buffered?: number;
     parts?: SkipSegment[];
     chapters?: Chapter[];
@@ -62,7 +65,7 @@
     return (x / r.width) * duration;
   }
   function down(e: PointerEvent) {
-    if (!known || e.button > 0) return;
+    if (!known || locked || e.button > 0) return;
     track.setPointerCapture(e.pointerId);
     drag = at(e);
     e.preventDefault();

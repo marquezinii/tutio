@@ -113,6 +113,9 @@ O player tenta a melhor fonte. Sem imagem a tempo ou erro de reprodução? Ele r
 guarda sua posição e passa para o próximo, alternando entre addons para que um addon quebrado
 não gaste todas as tentativas.
 
+O **Seamless Failover** faz o mesmo no meio do filme. Quando a fonte que toca começa a falhar, o Tutio
+acha outra com o filme ainda rodando, mantém a última imagem na tela e continua do mesmo segundo.
+
 ## Roadmap
 
 | Status | Etapa |

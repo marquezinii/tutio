@@ -4,6 +4,7 @@
 use tauri::AppHandle;
 use tutio_core::autopick::{Binge, Candidate, Prefs, Timing};
 use tutio_core::sources::{self, Ask, PickedFor, Report, Watched, Went};
+use tutio_core::types::Stream;
 
 use super::playback::prefs::player_prefs;
 use super::{CmdResult, err};
@@ -22,8 +23,10 @@ fn in_background(work: tutio_core::rt::BoxFuture<()>) {
 /// Automatic mode: every addon's streams for `id`, ranked best-first for this person and
 /// device. Links in `exclude` (already tried) are left out. `binge`: the link the previous
 /// episode played from, so the next one prefers the same release. `minutes`: how long the title
-/// lasts, when its page said.
+/// lasts, when its page said. `beside`: the source playing meanwhile, when this only finds who could
+/// take over from it (Seamless Failover, `docs/seamless-failover.md`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // The page's own, by name.
 pub async fn auto_sources(
     app: AppHandle,
     state: Shared<'_>,
@@ -32,6 +35,7 @@ pub async fn auto_sources(
     exclude: Option<Vec<String>>,
     binge: Option<Binge>,
     minutes: Option<f64>,
+    beside: Option<Stream>,
 ) -> CmdResult<Vec<Candidate>> {
     state.check_kids_title(&kind, &id).await?;
     let mut prefs = prefs_for(&state, &id, binge);
@@ -51,7 +55,7 @@ pub async fn auto_sources(
     let exclude = exclude.unwrap_or_default();
     state
         .sources
-        .auto_batch(ask, &exclude, &history, in_background)
+        .auto_batch(ask, &exclude, beside.as_ref(), &history, in_background)
         .await
         .map_err(err)
 }

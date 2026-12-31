@@ -7,7 +7,7 @@ import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { FINISHED, seriesEpisodes, upcoming } from "./episodes";
 import { mockForYou } from "./mockForYou";
 import { mockSaga } from "./mockSaga";
-import { mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop, mockTorrent } from "./mockPlayer";
+import { mockAsked, mockCommand, mockListen as playerListen, mockPlay, mockSet, mockSkipSegments, mockStop, mockTorrent } from "./mockPlayer";
 import type {
   Addon,
   CalendarEpisode,
@@ -472,8 +472,9 @@ const handlers: Handlers = {
   start_error: () => new URLSearchParams(location.search).get("startError"),
   // Two silent "links", played by the stand-in player (`mockPlayer.ts`): the second is there
   // for the failover (`tutioMock.fail()` in the console drops the one playing).
-  auto_sources: ({ exclude }) =>
-    [1080, 720]
+  auto_sources: ({ exclude, beside }) => {
+    mockAsked(!!beside);
+    return [1080, 720]
       .map((res) => ({
         stream: { ...(torrents ? { infoHash: `preview-${res}` } : { url: `https://example.invalid/preview-${res}.mkv` }), name: `Preview\n${res}p`, sources: [], subtitles: [], behaviorHints: { notWebReady: false } },
         addonUrl: "mock://preview",
@@ -482,7 +483,8 @@ const handlers: Handlers = {
         resolution: res,
         servers: [],
       }))
-      .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`))),
+      .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`)));
+  },
   addons_answer: () => true,
   prefetch_sources: () => 0,
   calendar: ({ retry }) => {

@@ -114,6 +114,9 @@ The player then tries the best source. No picture in time or a playback error? I
 failure, keeps your position and moves to the next source, spreading attempts across add-ons so one
 broken add-on can't burn every try.
 
+**Seamless Failover** does the same in the middle of a film. When the source playing falters, Tutio finds
+another while the film still runs, keeps the last picture on screen and goes on from the same second.
+
 ## Roadmap
 
 | Status | Milestone |

@@ -6,6 +6,9 @@ numbers are stamped by CI when a release is published.
 
 ## Next release
 
+- **Seamless Failover: a source that fails no longer ends the film.** Tutio notices it early, gets
+  another one ready while you watch, and goes on from the same second with the picture still on
+  screen. If you picked the source yourself, it asks before changing.
 - **Automatic mode checks before it chooses.** Tutio looks at the start of the best files first, so it
   skips the ones that don't open, the ten-second notices and the "1080p" that isn't. Fewer failed
   tries before the film starts.

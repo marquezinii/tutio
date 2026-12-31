@@ -510,6 +510,8 @@ export const en = {
   "err.no_space": "Not enough free space on this device for this source.",
   "player.finding": "Finding the best source…",
   "player.tryingNext": "That source didn't work. Trying another… ({n})",
+  "player.switching": "Switching sources, right where you stopped…",
+  "player.switched": "New source: {source}",
   "player.timeout": "The source took too long to start.",
   "player.stalled": "The source stopped sending the video.",
   "player.placeholder": "The service is still downloading this file: it isn't ready to play yet.",

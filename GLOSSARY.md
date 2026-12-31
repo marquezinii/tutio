@@ -255,10 +255,11 @@ _Avoid_: probe, health check, ping
 Playing by choosing a **Source** from the list, grouped by **Add-on**.
 _Avoid_: advanced mode
 
-**Fallback** (troca de fonte):
-**Automatic mode** moving to the next **Source** after one fails to start or dies mid-play,
-resuming where the last one stopped.
-_Avoid_: retry, failover
+**Seamless Failover** (troca de fonte sem perder o ponto):
+Another **Source** going on with the film from the same second when the one playing fails: found
+while the film still plays, with the last picture on screen until the new one comes. By itself in
+**Automatic mode**, offered in **Manual mode**.
+_Avoid_: fallback, retry
 
 **Source history** (histórico das fontes):
 What one **Device** has learned about how each **Add-on**'s **Sources** played there, fading

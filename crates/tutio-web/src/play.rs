@@ -127,6 +127,7 @@ impl Web {
             .check_kids_title(&self.store, self.profile(), &kind, &id)
             .await?;
         let minutes: Option<f64> = arg(a, "minutes")?;
+        let beside: Option<Stream> = arg(a, "beside")?;
         let mut prefs = self.source_prefs(&id, binge);
         prefs.secs = minutes.map(|m| m * 60.0);
         let (addons, caps) = (self.enabled_addons(), self.caps());
@@ -142,7 +143,9 @@ impl Web {
         let history = sources::history(&self.store.lock().unwrap(), &self.here());
         let exclude = exclude.unwrap_or_default();
         self.sources
-            .auto_batch(ask, &exclude, &history, |work| self.host.spawn(work))
+            .auto_batch(ask, &exclude, beside.as_ref(), &history, |work| {
+                self.host.spawn(work)
+            })
             .await
             .map_err(|e| e.to_string())
     }

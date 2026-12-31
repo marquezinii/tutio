@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { EPISODES, FILMS, pause, playSeries, position, source, toCredits, upNext, watch, webVersion, type Film } from "./web";
+import { drop, EPISODES, FILMS, MOVIE, pause, playSeries, position, saved, source, toCredits, upNext, watch, webVersion, type Film } from "./web";
 
 // The web version's own player (src/lib/webPlayer.ts), from the player screen: what a `<video>`
 // does differently from the apps' players. Its sound modes: webSound.spec.ts.
@@ -138,6 +138,60 @@ test("a subtitle is as tall as in the apps, and clear of the controls while they
   const [low, high] = await letters(page);
   expect((high - low) / 1080).toBeGreaterThan(0.03);
   expect((high - low) / 1080).toBeLessThan(0.05);
+});
+
+// Seamless Failover (docs/seamless-failover.md).
+test.describe("another source takes over", () => {
+  const PICTURE = { body: readFileSync(new URL("./fixtures/picture.webm", import.meta.url)), type: "video/webm" };
+
+  test("the last picture stays until the next one has its own, at the same moment", async ({ page, context }) => {
+    let answer!: () => void;
+    const late = new Promise<void>((resolve) => (answer = resolve));
+    await webVersion(context, { "a.webm": PICTURE, "b.webm": { ...PICTURE, after: late } });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await page.keyboard.press("5");
+    await expect.poll(() => position(page)).toBeGreaterThan(75.5);
+    const last = page.locator("canvas.web-player-last");
+    await expect(last).toHaveCount(0);
+    const at = await position(page);
+    await drop(page);
+    await expect(last).toBeVisible();
+    // It covers what the film covered.
+    const box = (sel: string) => page.locator(sel).boundingBox();
+    expect(await box("canvas.web-player-last")).toEqual(await box("video"));
+    answer();
+    await expect(page.getByRole("status").filter({ hasText: "New source: Films · 720p" })).toBeVisible();
+    await expect(last).toHaveCount(0);
+    expect(await position(page)).toBeGreaterThanOrEqual(at - 1);
+    expect(await position(page)).toBeLessThan(at + 6);
+    await expect(pause(page)).toBeVisible();
+  });
+
+  test("the picture of a film that was left behind goes with the player", async ({ page, context }) => {
+    await webVersion(context, { "a.webm": PICTURE, "b.webm": { ...PICTURE, after: new Promise(() => {}) } });
+    await watch(page);
+    await expect(pause(page)).toBeVisible();
+    await drop(page);
+    await expect(page.locator("canvas.web-player-last")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/detail\//);
+    await expect(page.locator("canvas.web-player-last")).toHaveCount(0);
+  });
+
+  test("with only a source that starts over, it plays from there, says so and the place is kept", async ({ page, context }) => {
+    const core = await webVersion(context, { "whole.wav": { whole: true } });
+    core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("whole.wav")]);
+    core.answers.progress_get = { videoId: MOVIE.id, metaId: MOVIE.id, metaType: "movie", name: MOVIE.name, positionSecs: 300, durationSecs: 600, updatedAt: 5, stream: null };
+    await watch(page);
+    await expect(page.getByRole("status").filter({ hasText: "This source only plays from the start" })).toBeVisible();
+    await expect(pause(page)).toBeVisible();
+    await expect.poll(() => position(page)).toBeGreaterThan(1);
+    expect(await position(page)).toBeLessThan(60);
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/detail\//);
+    expect(saved(core)).toEqual([]);
+  });
 });
 
 test("without internet the film says so, and goes on from there once there is", async ({ page, context }) => {

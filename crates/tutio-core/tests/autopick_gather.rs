@@ -335,7 +335,7 @@ fn quick() -> Timing {
 
 async fn next_batch(cache: &Arc<SourceCache>, ask: Ask<'_>, exclude: &[String]) -> Vec<String> {
     cache
-        .auto_batch(ask, exclude, &History::default(), |work| {
+        .auto_batch(ask, exclude, None, &History::default(), |work| {
             tokio::spawn(work);
         })
         .await
@@ -579,7 +579,7 @@ async fn silence_is_not_an_answer() {
         };
         let cache: Arc<SourceCache> = Arc::default();
         cache
-            .auto_batch(ask, exclude, &History::default(), |work| {
+            .auto_batch(ask, exclude, None, &History::default(), |work| {
                 tokio::spawn(work);
             })
             .await
@@ -914,10 +914,61 @@ async fn a_trusted_server_plays_at_once() {
         let spawn = |work| {
             tokio::spawn(work);
         };
-        let batch = cache.auto_batch(ask, &[], &history, spawn).await.unwrap();
+        let chosen = cache.auto_batch(ask, &[], None, &history, spawn);
+        let batch = chosen.await.unwrap();
         assert_eq!(batch[0].stream.url, Some(at(&one)));
         assert_eq!(started.elapsed() > Duration::from_millis(500), waits);
     }
+}
+
+/// The player has a source in trouble and wants to know who could take over: the film still plays,
+/// so its server is not asked for a second one, and what is found is known when the change comes.
+#[tokio::test]
+async fn whoever_may_take_over_is_looked_at_away_from_the_film_playing() {
+    let client = AddonClient::default();
+    // The film playing, and another of the same server.
+    let playing = MockServer::start().await;
+    Mock::given(path_regex("^/"))
+        .respond_with(plays(6000, 1920, 1080))
+        .mount(&playing)
+        .await;
+    let gone = site(ResponseTemplate::new(403)).await;
+    let fine = site(plays(6000, 1280, 720)).await;
+    let film = format!("{}/film", playing.uri());
+    let streams = serde_json::json!([
+        { "name": "Site 1080p WEB-DL", "url": film },
+        { "name": "Site 1080p", "url": at(&gone) },
+        { "name": "Site 720p", "url": at(&fine) },
+        { "name": "Site 480p", "url": format!("{}/other", playing.uri()) },
+    ]);
+    let (_a, a) = addon(&client, &streams.to_string(), Duration::ZERO).await;
+    let (addons, prefs) = ([a], Prefs::default());
+    let ask = film_of(&client, &addons, &prefs);
+    let cache: Arc<SourceCache> = Arc::default();
+    let tried = [film.clone()];
+    let next = |beside: Option<Stream>| {
+        let (cache, tried) = (&cache, &tried);
+        async move {
+            let spawn = |work| {
+                tokio::spawn(work);
+            };
+            let history = History::default();
+            let batch = cache.auto_batch(ask, tried, beside.as_ref(), &history, spawn);
+            batch.await.unwrap()
+        }
+    };
+    let film: Stream = serde_json::from_value(serde_json::json!({ "url": film })).unwrap();
+    let ready = next(Some(film)).await;
+    assert_eq!(ready[0].stream.url, Some(at(&fine)));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(seen_by(&playing).await, 0, "a second viewer there");
+    let looked = seen_by(&gone).await + seen_by(&fine).await;
+
+    // The film stopped: the choice is there already.
+    let started = Instant::now();
+    assert_eq!(next(None).await[0].stream.url, Some(at(&fine)));
+    assert!(started.elapsed() < Duration::from_millis(400));
+    assert_eq!(seen_by(&gone).await + seen_by(&fine).await, looked);
 }
 
 /// Many files keep their header after the pictures: one more request, there, reads it. The

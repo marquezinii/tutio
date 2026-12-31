@@ -421,9 +421,9 @@ test("a link that drops mid-film is replaced, and the player says so", async ({ 
   await page.getByRole("button", { name: "Watch", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   await page.evaluate(() => (window as unknown as { tutioMock: { fail: () => void } }).tutioMock.fail());
-  await expect(page.getByRole("status").filter({ hasText: "Trying another" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "New source: Preview · 720p" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
-  await expect(page.getByText("Preview · 720p")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Choose another source: Preview · 720p" })).toBeVisible();
 });
 
 /** A film on the stand-in player (mockPlayer.ts), whose clock, waits and tracks the test drives: half
@@ -439,6 +439,7 @@ async function playMock(page: Page, options?: HomeOptions) {
 type Mock = { tutioMock: MockControls };
 const film = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.now());
 const filmWaits = (page: Page, on = true) => page.evaluate((on) => (window as unknown as Mock).tutioMock.wait(on), on);
+const tell = (page: Page, what: "fail" | "dead") => page.evaluate((what) => (window as unknown as Mock).tutioMock[what](), what);
 const tracksAgain = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.tracks());
 
 test("the timeline under the focus tells a screen reader of the jumps, not of every second", async ({ page }) => {
@@ -514,15 +515,143 @@ test("controls that come up while the film waits for data don't end up under the
   await expect.poll(edges).toBeGreaterThan(0);
 });
 
-test("a source that stops sending gives way after 30 seconds, at the same moment of the film", async ({ page }) => {
+// Seamless Failover (docs/seamless-failover.md).
+test("a source that stops sending gives way in seconds, at the same moment of the film", async ({ page }) => {
   await playMock(page);
   await filmWaits(page);
   const { time } = await film(page);
-  await page.clock.runFor(28_500);
-  expect((await film(page)).starts).toHaveLength(1);
-  await page.clock.runFor(1_600);
+  // The bar goes on saying where the film is, never the start of the file being opened.
+  const bar = await page.evaluateHandle(() => {
+    const told: { at: number; of: number }[] = [];
+    const tell = () => {
+      // The controls come and go, and the bar with them.
+      const bar = document.querySelector('[role="slider"][aria-label="Position"]');
+      if (bar) told.push({ at: Number(bar.getAttribute("aria-valuenow")), of: Number(bar.getAttribute("aria-valuemax")) });
+    };
+    tell();
+    new MutationObserver(tell).observe(document.body, { subtree: true, childList: true, attributeFilter: ["aria-valuenow", "aria-valuemax"] });
+    return told;
+  });
+  await page.clock.runFor(7000);
+  // Another one is at the ready, and the film gets its chance.
+  expect(await film(page)).toMatchObject({ starts: [0], asked: ["now", "beside"] });
+  await page.clock.runFor(1500);
   await expect.poll(async () => (await film(page)).starts).toEqual([0, time]);
-  await expect(page.getByText("Preview · 720p")).toBeVisible();
+  // For a moment it looks like the wait it was: no message over the picture.
+  await expect(page.getByRole("status", { name: "Switching sources" })).toBeVisible();
+  await expect(page.locator(".notice")).toHaveCount(0);
+  await page.clock.runFor(1500);
+  await expect(page.getByRole("status").filter({ hasText: "New source: Preview · 720p" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  const told = await bar.jsonValue();
+  expect(told.length).toBeGreaterThan(1);
+  expect(Math.min(...told.map(({ at }) => at))).toBeGreaterThanOrEqual(Math.floor(time));
+  expect(Math.min(...told.map(({ of }) => of))).toBe(told[0].of);
+});
+
+test("a film about to run out has its next source chosen before the picture stops", async ({ page }) => {
+  await playMock(page);
+  await page.clock.runFor(20_000);
+  expect((await film(page)).asked).toEqual(["now"]);
+  await page.evaluate(() => (window as unknown as Mock).tutioMock.runsOut(12));
+  await page.clock.runFor(8000);
+  expect(await film(page)).toMatchObject({ starts: [0], asked: ["now", "beside"] });
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+});
+
+test("a source that stops again and again gives way as soon as another is ready", async ({ page }) => {
+  await playMock(page);
+  for (let i = 0; i < 2; i++) {
+    await filmWaits(page);
+    await page.clock.runFor(4000);
+    await filmWaits(page, false);
+    await page.clock.runFor(20_000);
+  }
+  expect((await film(page)).starts).toHaveLength(1);
+  await filmWaits(page);
+  const { time } = await film(page);
+  await page.clock.runFor(3000);
+  await expect.poll(async () => (await film(page)).starts).toEqual([0, time]);
+});
+
+test("with nobody else left, the film goes back to the source that played well", async ({ page }) => {
+  await playMock(page);
+  await page.clock.runFor(125_000);
+  // The same one again, the other one, and that one drops at once.
+  for (let i = 0; i < 2; i++) {
+    await tell(page, "fail");
+    await page.clock.runFor(3000);
+    await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  }
+  await expect(page.getByText("Preview · 720p").first()).toBeVisible();
+  const { time } = await film(page);
+  await tell(page, "fail");
+  await page.clock.runFor(3000);
+  await expect.poll(async () => (await film(page)).starts.at(-1)).toBe(time);
+  await page.mouse.move(300, 300);
+  await expect(page.getByText("Preview · 1080p").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+});
+
+test("a source that starts the film over gives way to one that goes on from the place", async ({ page }) => {
+  await playMock(page);
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.clock.runFor(1000);
+  const { time } = await film(page);
+  expect(time).toBeGreaterThan(120);
+  await page.evaluate(() => (window as unknown as Mock).tutioMock.startsOver(1));
+  await tell(page, "fail");
+  // The other one starts over; nobody else is left, so it plays from its start and says so.
+  await page.clock.runFor(4000);
+  await expect.poll(async () => (await film(page)).starts).toEqual([0, time, time]);
+  await expect.poll(async () => (await film(page)).time).toBeGreaterThanOrEqual(time);
+});
+
+test("a film paused as its source broke is still paused on the next one", async ({ page }) => {
+  await playMock(page);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await tell(page, "fail");
+  await page.clock.runFor(3000);
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  const { time, starts } = await film(page);
+  expect(starts).toHaveLength(2);
+  await page.clock.runFor(5000);
+  expect((await film(page)).time).toBe(time);
+});
+
+// mpv takes the end of the connection for the end of the file, and pauses itself there.
+test("a film whose connection ended goes on by itself on the next source", async ({ page }) => {
+  await playMock(page);
+  const { time } = await film(page);
+  await page.evaluate(() => (window as unknown as Mock).tutioMock.cutShort());
+  await page.clock.runFor(3000);
+  await expect.poll(async () => (await film(page)).starts).toEqual([0, time]);
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await page.clock.runFor(3000);
+  expect((await film(page)).time).toBeGreaterThan(time + 2);
+});
+
+test("a source picked by hand is never changed by itself: the other is offered", async ({ page }) => {
+  await playMock(page);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.evaluate(async () => {
+    const { savePlayerPrefs } = await import("/src/lib/playerPrefs.svelte.ts" as string);
+    await savePlayerPrefs({ sourceMode: "manual" });
+  });
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  // The film goes on with the source it was left on, which counts as picked.
+  await continueRow(page).getByRole("link").first().click();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await page.clock.runFor(5000);
+  const before = await film(page);
+  await filmWaits(page);
+  const { time } = await film(page);
+  await page.clock.runFor(60_000);
+  expect(await film(page)).toMatchObject({ starts: before.starts, asked: before.asked });
+  await page.getByRole("button", { name: "Find one automatically" }).click();
+  await page.clock.runFor(3000);
+  await expect.poll(async () => (await film(page)).starts).toEqual([...before.starts, time]);
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
 });
 
 test("a pause in the middle of the wait neither blames the source nor forgets it", async ({ page }) => {
@@ -532,9 +661,9 @@ test("a pause in the middle of the wait neither blames the source nor forgets it
   await page.clock.runFor(120_000);
   expect((await film(page)).starts).toHaveLength(1);
   await page.getByRole("button", { name: "Play", exact: true }).click();
-  await page.clock.runFor(28_500);
+  await page.clock.runFor(7000);
   expect((await film(page)).starts).toHaveLength(1);
-  await page.clock.runFor(1_600);
+  await page.clock.runFor(1500);
   await expect.poll(async () => (await film(page)).starts.length).toBe(2);
 });
 
@@ -545,16 +674,16 @@ test("a source that played well for a while is opened again once when it drops",
   await page.clock.runFor(125_000);
   const { time } = await film(page);
   await fail();
-  await expect(page.getByRole("status").filter({ hasText: "Going back to where it stopped" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Going back to where it stopped" })).toBeVisible();
   await page.clock.runFor(3000);
   await expect.poll(async () => (await film(page)).starts).toEqual([0, time]);
   await expect(page.getByText("Preview · 1080p")).toBeVisible();
   // Once: the next time another one goes on.
   await page.clock.runFor(125_000);
   await fail();
-  await expect(page.getByRole("status").filter({ hasText: "Trying another" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Switching sources" })).toBeVisible();
   await page.clock.runFor(3000);
-  await expect(page.getByText("Preview · 720p")).toBeVisible();
+  await expect(page.getByText("New source: Preview · 720p")).toBeVisible();
 });
 
 test("without a network the film waits for it instead of trying other sources", async ({ page, context }) => {

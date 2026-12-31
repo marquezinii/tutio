@@ -7,6 +7,9 @@ const JUMP_MS = 5000;
 // A position that moved more than this between two reports jumped: Android's small window and the
 // media keys do it without asking the page.
 const LEAP = 5;
+// A source that stops this many times within this long doesn't keep up with the film.
+const STRUGGLES = 3;
+const LATELY_MS = 5 * 60_000;
 
 /**
  * How a source goes on once it plays: how long it was watched and how often the film stopped to
@@ -31,6 +34,8 @@ export class RunWatch {
   private speed = 1;
   // It stopped at 2x: the film itself, at its own pace, might not have.
   private rushed = false;
+  // When the last few waits of its own began.
+  private stops: number[] = [];
 
   /** Its picture came. */
   shown(now = performance.now()): void {
@@ -72,6 +77,16 @@ export class RunWatch {
     this.count(now);
   }
 
+  /** Whether what the film waits for now is a jump's, or the opening's: any source would. */
+  get jumping(): boolean {
+    return this.wait === "jump";
+  }
+
+  /** Whether it keeps stopping for data: it, or this network, can't keep up with the film. */
+  struggling(now = performance.now()): boolean {
+    return this.stops.length >= STRUGGLES && now - this.stops[0] < LATELY_MS;
+  }
+
   /** The source is over with: how it went, once. Null when it never played, or when it stopped
    * while watched faster than it was made. */
   take(now = performance.now()): Pick<Watched, "secs" | "waits" | "waited"> | null {
@@ -80,6 +95,7 @@ export class RunWatch {
     const { secs } = this.played;
     this.played.drop();
     this.waits = this.waited = 0;
+    this.stops = [];
     this.showing = this.empty = this.rushed = false;
     this.wait = null;
     this.jumpedAt = -Infinity;
@@ -92,7 +108,10 @@ export class RunWatch {
     if (!waiting) return this.stop(now);
     if (this.wait === null) {
       this.wait = now - this.jumpedAt < JUMP_MS ? "jump" : "counted";
-      if (this.wait === "counted") this.waits++;
+      if (this.wait === "counted") {
+        this.waits++;
+        this.stops = [...this.stops, now].slice(-STRUGGLES);
+      }
     }
     if (this.since !== null || this.wait === "jump") return;
     this.since = now;

@@ -504,6 +504,8 @@ export default {
   "err.no_space": "Nicht genug freier Speicher auf dem Gerät für diese Quelle.",
   "player.finding": "Die beste Quelle wird gesucht…",
   "player.tryingNext": "Diese Quelle hat nicht funktioniert. Nächste wird versucht… ({n})",
+  "player.switching": "Andere Quelle wird gestartet, an derselben Stelle…",
+  "player.switched": "Neue Quelle: {source}",
   "player.timeout": "Die Quelle hat zu lange zum Starten gebraucht.",
   "player.stalled": "Die Quelle sendet das Video nicht mehr.",
   "player.placeholder": "Der Dienst lädt diese Datei noch herunter: Sie ist noch nicht abspielbereit.",

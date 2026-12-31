@@ -115,7 +115,7 @@ export type RustCommands = {
   addons_list: { args: void; ret: AddonOut[] };
   addons_reorder: { args: { transportUrls: string[] }; ret: void };
   app_ready: { args: { stage: string }; ret: void };
-  auto_sources: { args: { kind: string; id: string; exclude?: string[] | null; binge?: BingeIn | null; minutes?: number | null }; ret: CandidateOut[] };
+  auto_sources: { args: { kind: string; id: string; exclude?: string[] | null; binge?: BingeIn | null; minutes?: number | null; beside?: StreamIn | null }; ret: CandidateOut[] };
   backup_export: { args: void; ret: string };
   backup_import: { args: { json: string }; ret: ImportReportOut };
   board: { args: void; ret: CatalogRefOut[] };

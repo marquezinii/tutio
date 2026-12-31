@@ -12,6 +12,7 @@ changes touch a single folder. This page tells you which one.
 | Screens, layout, texts, translations | `packages/ui` | `pnpm check`, `pnpm test:ui`, `pnpm --filter @tutio/ui e2e`, `pnpm ui:dev` |
 | How add-ons, catalogs, sources, the library or sync work | `crates/tutio-core` | `cargo test -p tutio-core` |
 | Which source automatic mode plays first | `crates/tutio-core/src/autopick` ([docs/autopick.md](docs/autopick.md)) | `cargo test -p tutio-core --test autopick_eval -- --nocapture` |
+| What happens when a source fails mid-film (Seamless Failover) | `packages/ui/src/lib/player/failover.ts`, `stall.ts`, `run.ts` ([docs/seamless-failover.md](docs/seamless-failover.md), in Portuguese) | `pnpm test:ui`, `pnpm --filter @tutio/ui e2e` |
 | How films sound (sound modes, volume above 100 %) | `crates/tutio-core/src/sound.json`, `crates/tutio-player/src/sound.rs`, Android `SoundDsp.kt`, `packages/ui/src/lib/player/soundDsp.ts` ([docs/som.md](docs/som.md), in Portuguese) | `cargo test --release -p tutio-player --test sound -- --nocapture --test-threads 1` (Windows) |
 | What a search shows first | `crates/tutio-core/src/relevance.rs` | `cargo test -p tutio-core --test search_eval -- --nocapture` |
 | What Discover suggests, and why | `crates/tutio-core/src/taste`, `for_you.rs` ([docs/descobrir.md](docs/descobrir.md)) | `cargo test -p tutio-core --test taste_eval -- --nocapture` |
@@ -37,7 +38,7 @@ packages/ui (Svelte) ──invoke──► crates/tutio-shell ──► tutio-co
   `layout.mobile` (`#lib/layout.svelte.ts`) says the same to the code, and `#lib/platform.ts`
   tells you where the page runs (`isAndroid`).
 - The player page speaks mpv's vocabulary (`set_property`, `command`). Each app translates it to
-  its engine through the `Player` trait in `crates/tutio-shell/src/player.rs`, so source fallback,
+  its engine through the `Player` trait in `crates/tutio-shell/src/player.rs`, so Seamless Failover,
   subtitles, next episode and progress work everywhere without changes.
 - A command only one app has (Android's system bars) lives in that app and is registered through
   `tutio_shell::Platform`. Each app's updater plugs in there too (`Platform::updater`, the

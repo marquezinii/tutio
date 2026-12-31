@@ -325,11 +325,14 @@ impl SourceCache {
     ///
     /// The files of the best few are looked at meanwhile, and one seen to be all the person
     /// asked for ends every wait. When it returns, the next ones go on being looked at: should
-    /// the first fail, the next choice already knows.
+    /// the first fail, the next choice already knows. `beside`: the source that goes on playing
+    /// meanwhile, when the choice is only who could take over from it; nobody asks its server for
+    /// a second film.
     pub async fn auto_batch(
         &self,
         ask: Ask<'_>,
         exclude: &[String],
+        beside: Option<&Stream>,
         history: &History,
         spawn: impl Fn(BoxFuture<()>),
     ) -> Result<Vec<Candidate>> {
@@ -376,7 +379,7 @@ impl SourceCache {
             }
             // In a browser nothing can be looked at.
             if ask.browser.is_none() {
-                self.looks.look(ask.client, &next, None, &spawn);
+                self.looks.look(ask.client, &next, beside, &spawn);
             }
             let looked = self.looks.news();
             // One may have ended while the list was being ordered.
@@ -406,9 +409,9 @@ impl SourceCache {
             history.checks = self.looks.seen();
         };
         if let Some(best) = next.first().filter(|_| ask.browser.is_none()) {
-            self.looks.make_way(&best.stream);
-            self.looks
-                .look(ask.client, &next, Some(&best.stream), &spawn);
+            let playing = beside.unwrap_or(&best.stream);
+            self.looks.make_way(playing);
+            self.looks.look(ask.client, &next, Some(playing), &spawn);
         }
         if next.is_empty() && exclude.is_empty() && gathering.unanswered() {
             return Err(Error::Invalid("sources_unanswered".into()));
@@ -493,7 +496,7 @@ pub enum Went {
     Failed,
     /// Its file came, and this device can't show it.
     Undecoded,
-    /// It doesn't fit on this device: only the file is to blame.
+    /// It doesn't fit on this device, or only plays from its start: only the file is to blame.
     TooBig,
 }
 
