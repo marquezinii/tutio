@@ -16,6 +16,8 @@ impl tutio_shell::Player for Mpv {
             // receiver gets Dolby and DTS undecoded. The player builds the filters itself.
             "sound" => self.0.set_sound(serde_json::from_str(value)?),
             "passthrough" => self.0.set_passthrough(value == "yes"),
+            // Nor this: how much of the film to keep loaded, in the page's words.
+            "buffer" => self.0.set_buffer(serde_json::from_str(value)?)?,
             _ => self.0.set_property(name, value)?,
         }
         Ok(())

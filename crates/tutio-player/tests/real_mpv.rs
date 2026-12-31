@@ -7,10 +7,12 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use tutio_player::{Player, PlayerError, PlayerEvent, PlayerOptions};
+use tutio_player::{Ahead, Buffer, Player, PlayerError, PlayerEvent, PlayerOptions};
 
 fn library() -> Option<PathBuf> {
     if !cfg!(windows) {
@@ -644,4 +646,149 @@ fn a_device_that_refuses_dolby_gets_it_decoded_and_the_film_goes_on() {
     wait_for(&rx, 5, "file-loaded", |e| *e == PlayerEvent::FileLoaded);
     wait_for_position(&rx, 1.0);
     let _ = std::fs::remove_file(file);
+}
+
+/// A film of silence, `secs` long at `per_sec` bytes a second (stereo, 32 bits), from a server that
+/// sends no more than the count it answers with allows.
+fn film_that_comes_as_told(per_sec: usize, secs: usize) -> (String, Arc<AtomicUsize>) {
+    let data = per_sec * secs;
+    let mut head = Vec::new();
+    head.extend(b"RIFF");
+    head.extend((36 + data as u32).to_le_bytes());
+    head.extend(b"WAVEfmt ");
+    head.extend(16u32.to_le_bytes());
+    head.extend(1u16.to_le_bytes());
+    head.extend(2u16.to_le_bytes());
+    head.extend((per_sec as u32 / 8).to_le_bytes());
+    head.extend((per_sec as u32).to_le_bytes());
+    head.extend(8u16.to_le_bytes());
+    head.extend(32u16.to_le_bytes());
+    head.extend(b"data");
+    head.extend((data as u32).to_le_bytes());
+    let allowed = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/film.wav", listener.local_addr().unwrap());
+    let given = Arc::clone(&allowed);
+    std::thread::spawn(move || {
+        let mut stream = listener.accept().unwrap().0;
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+            line.clear();
+        }
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            head.len() + data
+        );
+        stream.write_all(answer.as_bytes()).ok();
+        stream.write_all(&head).ok();
+        let silence = vec![0; 256 * 1024];
+        let mut sent = 0;
+        while sent < data {
+            let now = (given.load(Ordering::SeqCst).min(data) - sent).min(silence.len());
+            if now == 0 {
+                std::thread::sleep(Duration::from_millis(5));
+            } else if stream.write_all(&silence[..now]).is_err() {
+                return;
+            }
+            sent += now;
+        }
+    });
+    (url, allowed)
+}
+
+fn wait_for_stop(rx: &Receiver<PlayerEvent>, stopped: bool) {
+    wait_for(rx, 15, "the film to stop, or go on", |e| {
+        matches!(e, PlayerEvent::Property { name, value }
+            if name == "paused-for-cache" && *value == stopped)
+    });
+}
+
+/// Smart Buffer (`docs/smart-buffer.md`) changes both limits while a film plays, and the wait in
+/// the middle of one: mpv has to follow at once.
+#[test]
+fn a_film_that_stopped_waits_for_as_much_as_it_is_told() {
+    let Some((p, rx)) = player() else { return };
+    let second = 384_000;
+    let (url, allowed) = film_that_comes_as_told(second, 600);
+    allowed.store(8 * second, Ordering::SeqCst);
+    p.load(&url, Some(0.0)).unwrap();
+    wait_for_position(&rx, 0.5);
+    p.command(&["seek", "6", "absolute"]).unwrap();
+    wait_for_stop(&rx, true);
+    let waiting = || p.get_property("paused-for-cache").unwrap().unwrap() == "yes";
+    let ask = |wait| {
+        let ahead = Ahead::More;
+        p.set_buffer(Buffer { ahead, wait }).unwrap();
+    };
+    // Told at the very stop. Two seconds more would do for mpv alone.
+    ask(4.0);
+    allowed.store(10 * second, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(1200));
+    assert!(waiting(), "went on with 2 s of the 4 it was to wait for");
+    // It took too long: on with what there is.
+    ask(1.0);
+    wait_for_stop(&rx, false);
+    // The next stop waits for all of it again.
+    ask(4.0);
+    wait_for_stop(&rx, true);
+    allowed.store(16 * second, Ordering::SeqCst);
+    wait_for_stop(&rx, false);
+}
+
+#[test]
+fn a_film_playing_is_loaded_further_ahead_once_told() {
+    let Some((p, rx)) = player() else { return };
+    // As much a second as six 4K films, so that it takes no minutes.
+    let second = 6_144_000;
+    let (url, allowed) = film_that_comes_as_told(second, 100);
+    allowed.store(usize::MAX, Ordering::SeqCst);
+    p.load(&url, Some(0.0)).unwrap();
+    wait_for_position(&rx, 0.5);
+    let loaded = || -> u64 {
+        let state = p.get_property("demuxer-cache-state").unwrap().unwrap();
+        let state: serde_json::Value = serde_json::from_str(&state).unwrap();
+        state["fw-bytes"].as_u64().unwrap_or(0) >> 20
+    };
+    let reaches = |mib: std::ops::Range<u64>| {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !mib.contains(&loaded()) {
+            assert!(Instant::now() < until, "{} MiB, not {mib:?}", loaded());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(mib.contains(&loaded()), "{} MiB, not {mib:?}", loaded());
+    };
+    reaches(145..155);
+    // Full, and it says so: once, not at every bit it loads as the film goes by (`pace`).
+    let told = |e: PlayerEvent| match e {
+        PlayerEvent::Property { name, value } if name == "demuxer-cache-idle" => value.as_bool(),
+        _ => None,
+    };
+    // It may have been told while the file opened: nothing loads then either.
+    assert_ne!(rx.try_iter().filter_map(told).last(), Some(false));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(rx.try_iter().filter_map(told).count(), 0);
+    let ahead = Ahead::More;
+    p.set_buffer(Buffer { ahead, wait: 1.0 }).unwrap();
+    reaches(290..305);
+}
+
+/// Whoever wrote limits of their own in `mpv.conf` keeps them.
+#[test]
+fn limits_in_mpv_conf_are_never_changed() {
+    let Some(dll) = library() else { return };
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("own-limits");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("mpv.conf"), "demuxer-max-bytes=40MiB\n").unwrap();
+    let options = PlayerOptions {
+        config_dir: Some(dir),
+        ..PlayerOptions::default()
+    };
+    let p = Player::new(&[dll], options, |_| {}).unwrap();
+    let ahead = Ahead::Most;
+    p.set_buffer(Buffer { ahead, wait: 10.0 }).unwrap();
+    let get = |name| p.get_property(name).unwrap().unwrap();
+    assert_eq!(get("demuxer-max-bytes"), (40 << 20).to_string());
+    assert!(get("cache-pause-wait").starts_with("10"));
 }

@@ -18,6 +18,54 @@ const PACED: &[(&str, Duration)] = &[
     ("demuxer-cache-time", Duration::from_millis(1000)),
 ];
 
+/// Whether the demuxer holds all it may. Full, it still loads a bit each time a bit is played and
+/// says so each time: the UI hears "full" at once, and "not any more" once it has been loading for
+/// this long.
+const FULL: &str = "demuxer-cache-idle";
+const LOADING_FOR: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+struct Full {
+    told: bool,
+    /// Since when it loads, while the UI still thinks it is full.
+    loading: Option<Instant>,
+}
+
+impl Full {
+    /// What to pass on now that mpv said `value`; nothing for a file that unloads.
+    fn hear(&mut self, value: &serde_json::Value, now: Instant) -> Option<PlayerEvent> {
+        match value.as_bool() {
+            Some(true) => {
+                self.loading = None;
+                (!std::mem::replace(&mut self.told, true)).then(|| Self::event(true))
+            }
+            Some(false) => {
+                if self.told {
+                    self.loading.get_or_insert(now);
+                }
+                None
+            }
+            None => {
+                self.loading = None;
+                std::mem::take(&mut self.told).then(|| Self::event(false))
+            }
+        }
+    }
+
+    fn due(&mut self, now: Instant) -> Option<PlayerEvent> {
+        self.loading.take_if(|since| now >= *since + LOADING_FOR)?;
+        self.told = false;
+        Some(Self::event(false))
+    }
+
+    fn event(full: bool) -> PlayerEvent {
+        PlayerEvent::Property {
+            name: FULL.to_owned(),
+            value: full.into(),
+        }
+    }
+}
+
 struct Slot {
     name: &'static str,
     every: Duration,
@@ -45,6 +93,7 @@ impl Slot {
 
 pub(crate) struct Pacer {
     slots: Vec<Slot>,
+    full: Full,
 }
 
 impl Default for Pacer {
@@ -59,6 +108,7 @@ impl Default for Pacer {
                     held: None,
                 })
                 .collect(),
+            full: Full::default(),
         }
     }
 }
@@ -76,6 +126,11 @@ impl Pacer {
                 // This one, if its interval is over, and any other whose interval ended while
                 // mpv kept sending positions.
                 self.due(now)
+            }
+            PlayerEvent::Property { name, value } if name == FULL => {
+                let mut out = self.due(now);
+                out.extend(self.full.hear(&value, now));
+                out
             }
             event => {
                 // Anything else (a pause, a seek finishing, the end, a property unloading)
@@ -97,6 +152,7 @@ impl Pacer {
             .iter_mut()
             .filter(|s| s.held.is_some() && s.due(now))
             .filter_map(|s| s.release(now))
+            .chain(self.full.due(now))
             .collect()
     }
 
@@ -110,6 +166,11 @@ impl Pacer {
                 Some(sent) => (sent + s.every).saturating_duration_since(now),
                 None => Duration::ZERO,
             })
+            .chain(
+                self.full
+                    .loading
+                    .map(|since| (since + LOADING_FOR).saturating_duration_since(now)),
+            )
             .min()
     }
 }
@@ -232,5 +293,42 @@ mod tests {
                 [prop("volume", json!(50 + i))]
             );
         }
+    }
+
+    #[test]
+    fn a_full_player_says_so_once_and_unsays_it_only_when_it_loads_for_a_while() {
+        let (start, mut pacer) = (Instant::now(), Pacer::default());
+        let at = |ms| start + Duration::from_millis(ms);
+        let idle = |on: bool| prop(FULL, on.into());
+        assert_eq!(pacer.offer(idle(false), at(0)), []);
+        assert_eq!(pacer.offer(idle(true), at(100)), [idle(true)]);
+        // A bit loaded for every bit played.
+        for ms in (200..2000).step_by(200) {
+            assert_eq!(pacer.offer(idle(false), at(ms)), []);
+            assert_eq!(pacer.offer(idle(true), at(ms + 50)), []);
+        }
+        assert_eq!(pacer.wait(at(2000)), None);
+        assert_eq!(pacer.offer(idle(false), at(3000)), []);
+        assert_eq!(pacer.wait(at(3400)), Some(Duration::from_millis(600)));
+        assert_eq!(pacer.due(at(3999)), []);
+        assert_eq!(pacer.due(at(4000)), [idle(false)]);
+        assert_eq!(pacer.due(at(9000)), []);
+        // The next file: whatever this one was, it isn't.
+        assert_eq!(pacer.offer(idle(true), at(9000)), [idle(true)]);
+        assert_eq!(
+            pacer.offer(prop(FULL, json!(null)), at(9100)),
+            [idle(false)]
+        );
+        assert_eq!(pacer.offer(idle(true), at(9200)), [idle(true)]);
+    }
+
+    /// Positions wait for their interval whatever else is said of the buffer.
+    #[test]
+    fn a_player_filling_up_takes_no_position_along() {
+        let (now, mut pacer) = (Instant::now(), Pacer::default());
+        let later = now + Duration::from_millis(50);
+        assert_eq!(pacer.offer(prop("time-pos", json!(1.0)), now).len(), 1);
+        assert_eq!(pacer.offer(prop("time-pos", json!(1.1)), later), []);
+        assert_eq!(pacer.offer(prop(FULL, json!(true)), later).len(), 1);
     }
 }

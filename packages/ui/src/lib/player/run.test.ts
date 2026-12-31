@@ -37,6 +37,33 @@ describe("how a source goes on", () => {
     expect(run.take(at)).toBeNull();
   });
 
+  it("what_smart_buffer_waits_for_beyond_enough_is_not_the_sources_doing", () => {
+    play(200);
+    run.buffering(true, at);
+    at += 1500;
+    run.hold("filling", true, at);
+    at += 4000;
+    expect(run.starved).toBe(true);
+    run.buffering(false, at);
+    run.hold("filling", false, at);
+    play(10);
+    expect(run.take(at)).toEqual({ secs: 210, waits: 1, waited: 1.5 });
+  });
+
+  it("a_film_is_starved_only_while_it_stands_still_by_itself", () => {
+    run.buffering(true, at);
+    expect(run.starved).toBe(false); // it has just opened
+    run.buffering(false, at);
+    play(20);
+    run.buffering(true, at);
+    expect(run.starved).toBe(true);
+    run.buffering(false, at);
+    expect(run.starved).toBe(false);
+    run.jumped(at);
+    run.buffering(true, at);
+    expect(run.starved).toBe(false);
+  });
+
   it("every_stop_for_data_counts_with_how_long_it_took", () => {
     play(60);
     wait(4);

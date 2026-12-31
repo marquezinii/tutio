@@ -544,6 +544,7 @@ export type PlayerProperty =
   | "fullscreen"
   | "brightness"
   | "sub-margin-y"
+  | "buffer"
   | "sub-delay"
   | "audio-delay"
   | "keep-awake"

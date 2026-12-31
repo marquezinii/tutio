@@ -5,6 +5,7 @@
 //! On Windows mpv renders straight into the main window's HWND (`wid`) and the
 //! transparent WebView draws the controls on top of it.
 
+mod buffer;
 mod ffi;
 mod pace;
 mod sound;
@@ -18,6 +19,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use thiserror::Error;
 
+pub use buffer::{Ahead, Buffer};
 use ffi::{Api, MpvHandle};
 use sound::{Change, Desk};
 pub use sound::{Sound, Squeeze};
@@ -87,6 +89,8 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     ("pause", ffi::Format::Flag),
     ("paused-for-cache", ffi::Format::Flag),
     ("demuxer-cache-time", ffi::Format::Double),
+    // It loads no more: it holds all it may, or the rest of the film.
+    ("demuxer-cache-idle", ffi::Format::Flag),
     ("volume", ffi::Format::Double),
     ("mute", ffi::Format::Flag),
     ("track-list", ffi::Format::String),
@@ -226,6 +230,8 @@ pub struct PlayerOptions {
 #[derive(Clone)]
 pub struct Player {
     inner: Arc<Inner>,
+    /// What of the buffer Smart Buffer may change.
+    ours: buffer::Ours,
     _quit_on_drop: Arc<QuitGuard>,
 }
 
@@ -292,6 +298,7 @@ impl Player {
             "protocol_whitelist=%{}%{PLAYLIST_PROTOCOLS}",
             PLAYLIST_PROTOCOLS.len()
         );
+        let (bytes, wait) = (buffer::BYTES.to_string(), buffer::WAIT.to_string());
         for (name, value) in [
             ("vo", "gpu-next"),
             ("hwdec", "auto-safe"),
@@ -313,7 +320,10 @@ impl Player {
             // (`tests/sound`).
             ("audio-resample-filter-size", "32"),
             ("cache", "yes"),
-            ("demuxer-max-bytes", "150MiB"),
+            // Both change as the connection does (`set_buffer`).
+            ("demuxer-max-bytes", &bytes),
+            ("cache-pause-wait", &wait),
+            ("cache-secs", buffer::SECS),
             ("demuxer-max-back-bytes", "50MiB"),
             ("sub-auto", "fuzzy"),
             ("slang", "pt-BR,pt,por,en,eng"),
@@ -346,6 +356,7 @@ impl Player {
             inner.check("on_loaded hook", code)?;
         }
 
+        let ours = buffer::Ours::of(|name| inner.get_property(name).ok().flatten());
         let events = Arc::clone(&inner);
         thread::Builder::new()
             .name("tutio-mpv-events".into())
@@ -354,6 +365,7 @@ impl Player {
         Ok(Self {
             _quit_on_drop: Arc::new(QuitGuard(Arc::clone(&inner))),
             inner,
+            ours,
         })
     }
 
@@ -425,6 +437,14 @@ impl Player {
     /// decoded, and the UI hears `passthrough-refused`.
     pub fn set_passthrough(&self, on: bool) {
         self.inner.desk(|d| d.set_passthrough(on));
+    }
+
+    /// How much of what plays, and of everything after it, is kept loaded, and how much a film
+    /// that stopped for data waits for: at once, also in the middle of such a wait.
+    pub fn set_buffer(&self, buffer: Buffer) -> Result<()> {
+        self.ours
+            .properties(buffer)
+            .try_for_each(|(name, value)| self.inner.set_property(name, &value))
     }
 
     pub fn get_property(&self, name: &str) -> Result<Option<String>> {

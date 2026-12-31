@@ -23,7 +23,7 @@ export class RunWatch {
   private waited = 0;
   private showing = false;
   private empty = false;
-  private held = new Set<"paused" | "offline">();
+  private held = new Set<"paused" | "offline" | "filling">();
   // Since when the film stands still for want of data.
   private since: number | null = null;
   // Whose the wait is, until the film moves on: counted already (a pause in the middle of one
@@ -72,7 +72,8 @@ export class RunWatch {
     this.count(now);
   }
 
-  hold(why: "paused" | "offline", on: boolean, now = performance.now()): void {
+  /** `filling`: there is enough to go on, and the film waits for more by Smart Buffer's choice. */
+  hold(why: "paused" | "offline" | "filling", on: boolean, now = performance.now()): void {
     if (on) this.held.add(why);
     else this.held.delete(why);
     if (why === "paused") this.played.rest();
@@ -82,6 +83,11 @@ export class RunWatch {
   /** Whether what the film waits for now is a jump's: any source would have to fetch it. */
   get jumping(): boolean {
     return this.wait === "jump";
+  }
+
+  /** Whether what the film waits for now is the source's own doing: no jump, nor the opening. */
+  get starved(): boolean {
+    return this.empty && this.wait === "counted";
   }
 
   /** Whether it keeps stopping for data: it, or this network, can't keep up with the film. */
@@ -99,6 +105,7 @@ export class RunWatch {
     this.waits = this.waited = 0;
     this.stops = [];
     this.showing = this.empty = this.rushed = false;
+    this.held.delete("filling");
     this.wait = null;
     this.jumpedAt = -Infinity;
     this.pos = null;

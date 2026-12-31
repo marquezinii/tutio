@@ -514,6 +514,7 @@ export const en = {
   "player.switched": "New source: {source}",
   "player.timeout": "The source took too long to start.",
   "player.stalled": "The source stopped sending the video.",
+  "player.filling": "Unsteady connection. Loading a little more so it doesn't stop again…",
   "player.placeholder": "The service is still downloading this file: it isn't ready to play yet.",
   "player.noPeers": "Nobody is sharing this torrent right now.",
   "player.noneWorked": "None of the {n} sources tried would play right now.",

@@ -507,6 +507,7 @@ export default {
   "player.switched": "Nouvelle source : {source}",
   "player.timeout": "La source a mis trop de temps à démarrer.",
   "player.stalled": "La source a cessé d'envoyer la vidéo.",
+  "player.filling": "Connexion instable. Chargement d'un peu plus d'avance pour éviter un nouvel arrêt…",
   "player.placeholder": "Le service télécharge encore ce fichier : il n'est pas encore prêt à être lu.",
   "player.noPeers": "Personne ne partage ce torrent en ce moment.",
   "player.noneWorked": "Aucune des {n} sources essayées ne fonctionne pour l'instant.",

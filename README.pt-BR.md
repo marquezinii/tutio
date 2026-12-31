@@ -117,6 +117,9 @@ não gaste todas as tentativas.
 O **Seamless Failover** faz o mesmo no meio do filme. Quando a fonte que toca começa a falhar, o Tutio
 acha outra com o filme ainda rodando, mantém a última imagem na tela e continua do mesmo segundo.
 
+O **Smart Buffer** evita que o filme pare. Quando a conexão falha, o Tutio carrega mais longe à frente e,
+depois de uma parada, espera ter o bastante para não parar de novo em seguida.
+
 ## Roadmap
 
 | Status | Etapa |

@@ -26,6 +26,9 @@ pub(super) fn allowed_property(name: &str) -> bool {
             | "fullscreen"
             | "brightness"
             | "sub-margin-y"
+            // How much of the film to keep loaded, in words the player keeps within bounds
+            // (packages/ui/src/lib/player/buffer.ts). Not on Android, which looks after its own.
+            | "buffer"
             // Sync, in seconds (packages/ui/src/lib/player/delay.ts). Android has no audio delay.
             | "sub-delay"
             | "audio-delay"
@@ -67,6 +70,9 @@ mod tests {
         assert!(allowed_property("volume"));
         assert!(allowed_property("sub-delay"));
         assert!(allowed_property("audio-delay"));
+        // Smart Buffer's words, never mpv's own limits.
+        assert!(allowed_property("buffer"));
+        assert!(!allowed_property("demuxer-max-bytes"));
         for android in ["pip", "pip-labels", "now-playing", "keep-awake"] {
             assert!(allowed_property(android), "{android}");
         }

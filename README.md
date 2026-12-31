@@ -117,6 +117,9 @@ broken add-on can't burn every try.
 **Seamless Failover** does the same in the middle of a film. When the source playing falters, Tutio finds
 another while the film still runs, keeps the last picture on screen and goes on from the same second.
 
+**Smart Buffer** keeps it from stopping in the first place. When the connection falters, Tutio loads
+further ahead, and after a stop it waits for enough not to stop again right away.
+
 ## Roadmap
 
 | Status | Milestone |

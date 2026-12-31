@@ -505,6 +505,7 @@ export default {
   "player.switched": "Nueva fuente: {source}",
   "player.timeout": "La fuente tardó demasiado en empezar.",
   "player.stalled": "La fuente dejó de enviar el video.",
+  "player.filling": "Conexión inestable. Cargando un poco más para que no se detenga otra vez…",
   "player.placeholder": "El servicio todavía está descargando este archivo: aún no se puede reproducir.",
   "player.noPeers": "Nadie está compartiendo este torrent ahora.",
   "player.noneWorked": "Ninguna de las {n} fuentes probadas funcionó ahora.",

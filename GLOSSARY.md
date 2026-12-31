@@ -261,6 +261,11 @@ while the film still plays, with the last picture on screen until the new one co
 **Automatic mode**, offered in **Manual mode**.
 _Avoid_: fallback, retry
 
+**Smart Buffer** (buffer que acompanha a conexão):
+How much of the film the player keeps loaded, and how much it waits for after a stop, following how
+steady the connection is.
+_Avoid_: cache, preloading
+
 **Source history** (histórico das fontes):
 What one **Device** has learned about how each **Add-on**'s **Sources** played there, fading
 with time; it shapes the next ranking. It never leaves the device.

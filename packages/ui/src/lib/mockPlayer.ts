@@ -2,6 +2,7 @@
 // screen and its controls can be reviewed and tested in a plain browser. It "plays" a silent
 // 42-minute title: the clock runs, pause/seek/volume/tracks answer like the real engine, by the
 // same "player" events. Never bundled in production builds (only `mock.ts` imports it).
+import type { BufferAsk } from "./player/buffer";
 import type { Chapter, PlaybackInfo, PlayerEvent, SkipSegment } from "./types";
 
 type Listener = (e: PlayerEvent) => void;
@@ -15,7 +16,8 @@ let opening: ReturnType<typeof setTimeout>[] = [];
 const starts: (number | null)[] = [];
 // The source stopped sending: the film stands still until it does again.
 let dry = false;
-// It does send, too slowly for the film to go on: how far that got.
+// It does send, this many seconds of film a second, and how far that got.
+let sends = 0;
 let arrived: number | null = null;
 // The files asked for from now on never show a picture, like a dead source.
 let dead = false;
@@ -33,6 +35,8 @@ let silent = false;
 let heights = [1080, 720];
 // How often the player was let go of.
 let stops = 0;
+// How much of the film the page asked to keep loaded, in order.
+const buffers: BufferAsk[] = [];
 // What the torrent engine was told about the torrent playing, in order.
 const torrent: ("rest" | "resume")[] = [];
 
@@ -96,7 +100,7 @@ function reportEnd() {
 }
 
 function tick() {
-  if (dry && arrived !== null) prop("demuxer-cache-time", (arrived += 0.4));
+  if (dry && arrived !== null) prop("demuxer-cache-time", (arrived += sends));
   if (state.paused || atEnd || dry) return;
   state.time = Math.min(LENGTH, state.time + 1);
   prop("time-pos", state.time);
@@ -136,13 +140,16 @@ function started() {
 }
 
 /** The source stops sending, or sends again: like the engines, it is said once, as it changes. The
- * last bit of film shown is told after that: Android's position is read twice a second. `slowly`:
- * it still sends, less than the film takes. Answers where the film stands. */
-function mockWait(on: boolean, slowly = false) {
+ * last bit of film shown is told after that: Android's position is read twice a second. `rate`: how
+ * many seconds of film it still sends a second. Answers where the film stands. */
+function mockWait(on: boolean, rate = 0) {
   dry = on;
-  arrived = on && slowly ? state.time + 240 : null;
+  sends = rate;
+  // It played all there was.
+  if (on) prop("demuxer-cache-time", state.time + 0.4);
   prop("paused-for-cache", on);
   if (on) prop("time-pos", (state.time += 0.4));
+  arrived = on && rate ? state.time : null;
   return state.time;
 }
 
@@ -176,7 +183,7 @@ const controls = {
   startsOver: (n: number) => void (whole = n),
   /** The list of tracks comes again, as it does when subtitles arrive. */
   tracks: () => prop("track-list", tracks()),
-  now: () => ({ starts: [...starts], time: state.time, torrent: [...torrent], asked: [...asked], reports: [...reports], stops }),
+  now: () => ({ starts: [...starts], time: state.time, torrent: [...torrent], asked: [...asked], reports: [...reports], stops, buffers: [...buffers] }),
 };
 export type MockControls = typeof controls;
 (globalThis as { tutioMock?: unknown }).tutioMock = controls;
@@ -236,6 +243,9 @@ export function mockSet(name: string, value: string) {
     case "sid":
       state.sid = value === "no" ? "no" : Number(value);
       prop("track-list", tracks());
+      break;
+    case "buffer":
+      buffers.push(JSON.parse(value) as BufferAsk);
       break;
     // Nothing to report: the sound has no state of its own to show (the page keeps the mode).
     case "sound-mode":

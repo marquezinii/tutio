@@ -438,9 +438,11 @@ async function playMock(page: Page, options?: HomeOptions) {
 }
 type Mock = { tutioMock: MockControls };
 const film = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.now());
-/** The film stands still, or goes on; `slowly`: its source still sends. Answers where it stands. */
-const filmWaits = (page: Page, on = true, slowly = false) =>
-  page.evaluate(([on, slowly]) => (window as unknown as Mock).tutioMock.wait(on, slowly), [on, slowly]);
+/** The film stands still, or goes on; `rate`: how many seconds of it its source still sends a second.
+ * Answers where it stands. */
+const filmWaits = (page: Page, on = true, rate = 0) =>
+  page.evaluate(([on, rate]) => (window as unknown as Mock).tutioMock.wait(on, rate), [on, rate] as const);
+const SLOWLY = 0.4;
 /** Breaks the source playing. Answers where the film was. */
 const breaks = (page: Page, how: "fail" | "cutShort" = "fail") => page.evaluate((how) => (window as unknown as Mock).tutioMock[how](), how);
 const mock = (page: Page, what: "dead" | "silent" | "startsOver" | "sources", ...args: (number | boolean)[]) =>
@@ -581,7 +583,7 @@ test("a network too slow for any source changes them twice, blames none and then
   await playMock(page);
   await mock(page, "sources", 1080, 720, 480, 360);
   for (const opened of [2, 3, 3]) {
-    await filmWaits(page, true, true);
+    await filmWaits(page, true, SLOWLY);
     await page.clock.runFor(12_000);
     await expect.poll(async () => (await film(page)).starts.length).toBe(opened);
     await filmWaits(page, false);
@@ -593,6 +595,43 @@ test("a network too slow for any source changes them twice, blames none and then
   await page.clock.runFor(12_000);
   await expect.poll(async () => (await film(page)).starts.length).toBe(4);
   expect((await film(page)).reports.filter((went) => went === "failed")).toHaveLength(1);
+});
+
+test("a film that stopped waits for enough not to stop again, says so and remembers it", async ({ page }) => {
+  await playMock(page);
+  const asked = async () => (await film(page)).buffers.at(-1);
+  expect(await asked()).toEqual({ ahead: "normal", wait: 1 });
+  const notice = page.locator(".notice").getByText("Unsteady connection");
+  await filmWaits(page, true, SLOWLY);
+  expect(await asked()).toEqual({ ahead: "more", wait: 4 });
+  await page.clock.runFor(1500);
+  await expect(notice).toHaveCount(0); // most waits are over by now
+  await page.clock.runFor(2000);
+  await expect(notice).toBeVisible();
+  // On with what there is, before another source would take its place.
+  await page.clock.runFor(3000);
+  expect(await asked()).toEqual({ ahead: "more", wait: 1 });
+  await filmWaits(page, false);
+  await expect(notice).toHaveCount(0);
+  expect(await asked()).toEqual({ ahead: "more", wait: 4 });
+  expect((await film(page)).starts).toHaveLength(1);
+  // The next source starts from there.
+  await breaks(page);
+  await expect.poll(async () => (await film(page)).starts.length).toBe(2);
+  await page.clock.runFor(2500);
+  expect((await film(page)).buffers.slice(-2)).toEqual([{ ahead: "more", wait: 4 }, { ahead: "more", wait: 4 }]);
+});
+
+test("a source that sends again keeps the film, however often it stopped", async ({ page }) => {
+  await playMock(page);
+  for (let i = 0; i < 4; i++) {
+    // Enough to go on after a second: what it waits for is Smart Buffer's choice.
+    await filmWaits(page, true, 1.2);
+    await page.clock.runFor(5000);
+    await filmWaits(page, false);
+    await page.clock.runFor(8000);
+  }
+  expect((await film(page)).starts).toHaveLength(1);
 });
 
 test("nobody takes over while nothing answers out there", async ({ page }) => {

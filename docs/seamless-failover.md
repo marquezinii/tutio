@@ -78,6 +78,13 @@ tempo nesta sessão (2 min ou mais). Se ela aguenta mais 2 min, ganha direito a 
 Aqui nenhuma fonte é trocada sozinha. Depois de 8 s de filme parado (30 s depois de um pulo), o player
 oferece **Encontrar uma automaticamente**; sem o toque, continua esperando pelo tempo que for.
 
+## Com o Smart Buffer
+
+Depois de uma parada o filme espera ter alguns segundos carregados antes de seguir
+([smart-buffer.md](smart-buffer.md)). Enquanto há o bastante para seguir e ele espera por mais, os 2,5 s da
+tabela não valem, e a espera acaba aos 6 s, antes dos 8 s da troca: uma fonte que voltou a mandar dados não
+é trocada por causa dela. Só passa disso (até 15 s) quando a fonte não pode mais ser trocada por ser lenta.
+
 ## Quem leva a culpa
 
 O que a troca ensina ao modo automático depende do motivo:

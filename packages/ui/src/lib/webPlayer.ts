@@ -9,6 +9,7 @@
 // through hls.js, loaded only then. The `<video>` carries no `crossorigin`: video hosts rarely
 // send CORS headers. Only a sound mode changes that, and only for a host that turned out to send
 // them (`Way`, webSound.ts).
+import type { BufferAsk } from "./player/buffer";
 import { soundMode } from "./player/sound";
 import type { SoundShape } from "./player/soundDsp";
 import { readPlayerPrefs } from "./saved";
@@ -76,6 +77,64 @@ let needsPicture = false;
 let blind: ReturnType<typeof setTimeout> | undefined;
 /** Safari may know the picture's size only a moment after its own HLS plays. */
 const BLIND_MS = 1500;
+
+// ---- Smart Buffer (player/buffer.ts) ------------------------------------------------------
+/** What the page asks for: it stays from one film to the next. */
+let buffer: BufferAsk = { ahead: "normal", wait: 1 };
+/** How many seconds ahead hls.js loads, where its own rule by size gives less. The browser has the
+ * last word on the memory: when it is full, hls.js takes less. Any other film is loaded as far as
+ * the browser likes, and only the wait is ours. */
+const HLS_AHEAD: Record<BufferAsk["ahead"], number> = { normal: 30, more: 90, most: 180 };
+/** The speed asked for: the element's own is 0 while the film waits for more (`fill`). */
+let speed = 1;
+/** The film stopped for data and hasn't gone on. */
+let dry = false;
+/** Looks whether enough came, while the film waits for more than it needs to go on. */
+let filling: ReturnType<typeof setInterval> | undefined;
+
+/** A film that stopped for data stands still until there is as much as the page asked for. Not
+ * paused, which would be said to the page and to the system's controls; at speed 0 the browser goes
+ * on loading, and a pause of the person's own still works. */
+function fill(v: HTMLVideoElement) {
+  if (!dry || filling || buffer.wait <= 1 || !shownPicture || v.seeking) return;
+  v.playbackRate = 0;
+  filling = setInterval(() => filled(v) && goOn(v), 250);
+}
+
+/** Whether enough is loaded, or waiting brings nothing: the rest of the film is there, the browser
+ * loads no further by itself, or what is missing is a hole between two pieces, which hls.js jumps
+ * over (by up to 2 s), but never at speed 0. */
+function filled(v: HTMLVideoElement): boolean {
+  const end = bufferedEnd(v);
+  if (end - v.currentTime >= buffer.wait || end >= v.duration - 0.5) return true;
+  if (!hls) return v.networkState === v.NETWORK_IDLE;
+  return Array.from({ length: v.buffered.length }, (_, i) => v.buffered.start(i)).some((start) => start > end && start - end < 2);
+}
+
+function goOn(v: HTMLVideoElement) {
+  stopFilling();
+  // Else the browser says so itself, once it has something to play.
+  dry = v.readyState < v.HAVE_FUTURE_DATA;
+  if (!dry) prop("paused-for-cache", false);
+}
+
+/** It waits for nothing any more: enough came, or it is another film, or another place in this one. */
+function stopFilling() {
+  if (filling && video) video.playbackRate = speed;
+  clearInterval(filling);
+  filling = undefined;
+  dry = false;
+}
+
+function setBuffer(to: BufferAsk) {
+  buffer = to;
+  if (hls) hls.config.maxBufferLength = HLS_AHEAD[to.ahead];
+  if (!video) return;
+  // The page asks for more at the very stop that tells it so. Once it took too long, it is the
+  // browser's turn, whatever there is.
+  if (!filling) fill(video);
+  else if (to.wait <= 1 || filled(video)) goOn(video);
+}
 
 // ---- sound modes ------------------------------------------------------------------------
 let mode: SoundMode = "original";
@@ -163,6 +222,7 @@ async function setMode(to: SoundMode) {
 async function load(v: HTMLVideoElement, how: Way, at: number | null, mine: number) {
   way = how;
   stopLooking();
+  stopFilling();
   hls?.destroy();
   hls = null;
   // The playlist's own subtitles went with it.
@@ -179,7 +239,7 @@ async function load(v: HTMLVideoElement, how: Way, at: number | null, mine: numb
   if (!Hls.isSupported()) throw "no_playable_source";
   // No worker: the page's CSP allows workers from this host only, not from blob: addresses.
   // A start it isn't told it chooses, and in a list still being written that is near the end.
-  const h = new Hls({ enableWorker: false, startPosition: at ?? -1 });
+  const h = new Hls({ enableWorker: false, startPosition: at ?? -1, maxBufferLength: HLS_AHEAD[buffer.ahead] });
   h.on(Hls.Events.ERROR, (_e, data) => {
     if (mine !== generation || hls !== h) return;
     // A piece that can't be had is asked for again for half a minute, longer than the page waits
@@ -207,7 +267,7 @@ const placeIn = (v: HTMLVideoElement) => (startAt === null && !Number.isFinite(v
 /** The same film another way, at the same moment. For the page nothing was loaded anew. */
 async function swap(v: HTMLVideoElement, to: Way, mine: number) {
   const at = placeIn(v);
-  const [paused, speed] = [v.paused, v.playbackRate];
+  const { paused } = v;
   swapping = true;
   // An error alone doesn't end the wait: `broke` may be loading the film the plain way, and
   // starting it is still this function's job.
@@ -250,7 +310,7 @@ function broke(old: HTMLVideoElement, error: string) {
     return;
   }
   const at = shownPicture ? placeIn(old) : startAt;
-  const [paused, speed] = [shownPicture && old.paused, old.playbackRate];
+  const paused = shownPicture && old.paused;
   const mine = generation;
   offerSound(null);
   const v = isTaken(old) ? replaceElement(old) : old;
@@ -359,14 +419,20 @@ function element(): HTMLVideoElement {
   });
   v.addEventListener("progress", () => mine() && prop("demuxer-cache-time", bufferedEnd(v)));
   v.addEventListener("playing", () => {
-    if (!mine()) return;
+    if (!mine() || filling) return;
+    dry = false;
     prop("paused-for-cache", false);
     if (shownPicture || !needsPicture || v.videoWidth) playing(v);
     else blind ??= setTimeout(() => (v.videoWidth ? playing(v) : noPicture(v)), BLIND_MS);
   });
   v.addEventListener("resize", () => mine() && blind && v.videoWidth && playing(v));
   v.addEventListener("seeked", () => mine() && shownPicture && emit({ type: "playbackRestart" }));
-  v.addEventListener("waiting", () => mine() && prop("paused-for-cache", true));
+  v.addEventListener("waiting", () => {
+    if (!mine()) return;
+    dry = true;
+    prop("paused-for-cache", true);
+    fill(v);
+  });
   v.addEventListener("pause", () => mine() && !v.ended && prop("pause", true));
   v.addEventListener("play", () => {
     if (!mine()) return;
@@ -389,6 +455,11 @@ function element(): HTMLVideoElement {
   });
   v.addEventListener("seeking", () => {
     if (!mine()) return;
+    if (filling) {
+      stopFilling();
+      prop("paused-for-cache", false);
+    }
+    dry = false;
     // The place asked for, at once (as mpv does): if the source breaks on the jump, the next
     // one starts there and not where the film was before.
     prop("time-pos", v.currentTime);
@@ -574,6 +645,8 @@ function unload(v: HTMLVideoElement) {
   atEnd = false;
   shownPicture = false;
   stopLooking();
+  stopFilling();
+  speed = 1;
   swapping = false;
   v.removeAttribute("src");
   v.load();
@@ -788,6 +861,7 @@ export async function webSet(name: string, value: string) {
     controlsUp = Number(value) > 22;
     return arrangeCues();
   }
+  if (name === "buffer") return setBuffer(JSON.parse(value) as BufferAsk);
   const v = video;
   if (!v) return;
   switch (name) {
@@ -805,7 +879,8 @@ export async function webSet(name: string, value: string) {
       await setMode(value as SoundMode);
       break;
     case "speed":
-      v.playbackRate = Number(value) || 1;
+      speed = Number(value) || 1;
+      if (!filling) v.playbackRate = speed;
       break;
     case "sid": {
       subPicks++;

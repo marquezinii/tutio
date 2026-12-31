@@ -9,6 +9,9 @@ numbers are stamped by CI when a release is published.
 - **Seamless Failover: a source that fails no longer ends the film.** Tutio notices it early, gets
   another one ready while you watch, and goes on from the same second with the picture still on
   screen. In manual mode it asks before changing.
+- **Smart Buffer: fewer stops on a bad connection.** When the connection falters, Tutio loads further
+  ahead, and after a stop it waits for enough not to stop again right away. On a good one nothing
+  changes.
 - **Automatic mode checks before it chooses.** Tutio looks at the start of the best files first, so it
   skips the ones that don't open, the ten-second notices and the "1080p" that isn't. Fewer failed
   tries before the film starts.

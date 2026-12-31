@@ -1,8 +1,17 @@
 <script lang="ts" module>
+  import { api } from "#lib/api.ts";
+  import { SmartBuffer } from "#lib/player/buffer.ts";
+
   // The player engine keeps volume and mute from one title to the next, but only reports them
   // when they change: the next page starts from what the last one saw. So with Android's
   // picture-in-picture: the next episode may start in the small window.
   const engine = { volume: 100, muted: false, pip: false, pipAvailable: false };
+  // How much of the film is kept loaded. What it learned of the connection goes on to the next title.
+  const smartBuffer = new SmartBuffer(
+    (ask) => void api.playerSet("buffer", JSON.stringify(ask)).catch(() => {}),
+    // In GB, up to 8, where the browser says: Windows' own does.
+    ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4,
+  );
   const LIVE_TYPES = new Set(["tv", "channel"]);
   // Surely not live: with nowhere to resume they start at 0, named. Anything else is left to the
   // player, which opens a live stream at what is on now (R-PLAY-16).
@@ -19,7 +28,7 @@
   import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
   import { goto } from "$app/navigation";
   import { navigating } from "$app/state";
-  import { api, inTauri, inWeb, listen } from "#lib/api.ts";
+  import { inTauri, inWeb, listen } from "#lib/api.ts";
   import { castOfVideo, peopleOn } from "#lib/cast.ts";
   import { localized, request as askLocalized } from "#lib/localize.svelte.ts";
   import { answerClosing, saveBeforeClosing } from "#lib/closing.ts";
@@ -323,8 +332,18 @@
   let loadedThen = 0;
   /** Data still comes for a film that stands still: its source is slow, not dead. */
   const sending = () => buffered > loadedThen + 0.5;
+  /** There is enough to go on: standing still now is Smart Buffer waiting for more. Android's
+   * player has a rule of its own for that. */
+  const enough = () => !isAndroid && buffered - time >= 1;
+  /** The player holds as much of the film as it may (Windows says so). */
+  let full = false;
   /** The source playing was picked in the list, by hand. */
   const pickedByHand = () => !!request?.picked && !!request.stream && !!current && streamKey(request.stream) === streamKey(current.stream);
+  // The film stopped, and Smart Buffer has it wait for more than it needs to go on: said, once it
+  // isn't a moment any more.
+  let filling = $state(false);
+  let dryAt = 0;
+  const FILLING_MS = 2000;
   // Manual mode: the film has stood still for long, and automatic mode is offered.
   let stuck = $state(false);
   // The source picked by hand that automatic mode was told of: once, however often it is reopened.
@@ -349,7 +368,8 @@
     disarm();
     stalled.reset();
     runway.reset();
-    stuck = false;
+    smartBuffer.left();
+    stuck = filling = false;
     return tellRun();
   }
 
@@ -362,6 +382,8 @@
       stuck = ms >= (run.jumping ? STALL_AFTER_MS : SWITCH_AFTER_MS);
       return;
     }
+    // Over before another source would take its place: this one still sends.
+    if (ms < SWITCH_AFTER_MS && enough()) return;
     // One picked by hand is left only once it is over.
     const ready = failover.ready && !pickedByHand();
     const slow = failover.leavesSlow && run.struggling();
@@ -566,6 +588,7 @@
     duration = 0;
     time = 0;
     buffered = 0;
+    full = false;
     attemptStart = Date.now();
     away = false;
     status = "opening";
@@ -589,6 +612,7 @@
       // Opened after the app was left: this one has to stop too.
       if (offScreen()) mindTorrent();
       api.playerSet("speed", speed).catch(() => {});
+      smartBuffer.opened();
       // mpv keeps both delays from one file to the next, like the speed; the others forget them.
       api.playerSet("sub-delay", subDelay).catch(() => {});
       if (audioDelayOffered) api.playerSet("audio-delay", audioDelay).catch(() => {});
@@ -992,7 +1016,7 @@
     if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
   }
 
-  const FILE_PROPS = ["time-pos", "seek-refused", "duration", "demuxer-cache-time", "paused-for-cache", "eof-reached", "track-list", "chapter-list"];
+  const FILE_PROPS = ["time-pos", "seek-refused", "duration", "demuxer-cache-time", "demuxer-cache-idle", "paused-for-cache", "eof-reached", "track-list", "chapter-list"];
   function onEvent(e: PlayerEvent) {
     const aboutFile = e.type !== "property" || FILE_PROPS.includes(e.name);
     if (aboutFile && !attemptLive) return;
@@ -1036,6 +1060,7 @@
             if (gotPicture) kept = null;
             playedTime.moved(e.value, status === "playing" && !paused, speed);
             run.moved(e.value, status === "playing" && !paused, speed);
+            smartBuffer.moved(e.value, buffered, LIVE_TYPES.has(request?.meta.type ?? "") ? 0 : duration, status === "playing" && !paused, full);
             if (creditDue !== null) {
               creditFrom ??= e.value;
               settleCredit();
@@ -1067,6 +1092,11 @@
           case "demuxer-cache-time":
             buffered = typeof e.value === "number" ? e.value : 0;
             loadedThen = Math.min(loadedThen, buffered);
+            run.hold("filling", status === "buffering" && enough());
+            if (!isAndroid && status === "buffering" && run.starved && sending() && performance.now() - dryAt >= FILLING_MS) filling = true;
+            break;
+          case "demuxer-cache-idle":
+            full = e.value === true;
             break;
           case "pause":
             if (e.value && !paused) pausedAt = Date.now();
@@ -1084,10 +1114,15 @@
             if (typeof e.value !== "boolean") break;
             // After a jump, from where it lands.
             if (e.value) loadedThen = run.jumping ? Infinity : buffered;
-            else stuck = false;
+            else stuck = filling = false;
+            if (e.value) dryAt = performance.now();
             // Before the picture too: a player that starts out waiting doesn't say it again.
             stalled.buffering(e.value);
             run.buffering(e.value);
+            if (!e.value) run.hold("filling", false);
+            // Nobody else is coming when the film may not leave its source for being slow. In manual
+            // mode, automatic mode is offered soon enough.
+            smartBuffer.waiting(e.value, run.starved, automatic && (pickedByHand() || !failover.leavesSlow));
             playedTime.rest();
             if (status !== "error" && gotPicture) status = e.value ? "buffering" : "playing";
             break;
@@ -2203,6 +2238,11 @@
           <span class="spinner" aria-hidden="true"></span>
           <p>{t("player.stalled")}</p>
           <button class="btn" onclick={findAnother}>{t("player.tryAuto")}</button>
+        </div>
+      {:else if status === "buffering" && filling}
+        <div class="notice over">
+          <span class="spinner" aria-hidden="true"></span>
+          <p role="status">{t("player.filling")}</p>
         </div>
       {:else if status === "buffering" || status === "opening"}
         <div class="waits" role="status" aria-label={message}><span class="spinner" aria-hidden="true"></span></div>
