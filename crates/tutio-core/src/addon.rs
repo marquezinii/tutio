@@ -1,7 +1,7 @@
 //! Installed addons and the HTTP client that talks to them.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -10,7 +10,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::error::{Error, Result};
-use crate::health::{Event, Log};
+use crate::health::Log;
 use crate::rt::Instant;
 use crate::tmdb::is_imdb;
 use crate::types::{
@@ -230,7 +230,7 @@ pub struct AddonClient {
     /// they were asked and didn't answer.
     hung: Arc<Mutex<HashMap<String, (Instant, String)>>>,
     /// How add-ons answered when asked for sources, until it is written down
-    /// ([`Self::take_heard`]).
+    /// ([`Self::heard`]).
     heard: Arc<Mutex<Log>>,
 }
 
@@ -304,12 +304,18 @@ impl AddonClient {
         url: &str,
         limit: Option<Duration>,
     ) -> Result<T> {
-        self.read_json(self.http.get(url), url, limit.unwrap_or(self.timeout))
-            .await
+        Self::read_json(self.http.get(url), url, limit.unwrap_or(self.timeout)).await
+    }
+
+    /// A request a browser doesn't answer from its own cache, internet or not.
+    fn get_anew(&self, url: &str) -> reqwest::RequestBuilder {
+        let request = self.http.get(url);
+        #[cfg(target_arch = "wasm32")]
+        let request = request.fetch_cache_no_store();
+        request
     }
 
     async fn read_json<T: DeserializeOwned>(
-        &self,
         request: reqwest::RequestBuilder,
         url: &str,
         limit: Duration,
@@ -324,9 +330,7 @@ impl AddonClient {
             return Err(Error::Status(url.to_owned(), status.as_u16()));
         }
         let bytes = read_capped(res, url, MAX_ADDON_BODY).await?;
-        let answer = parse(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))?;
-        self.heard.lock().unwrap().reached(Instant::now());
-        Ok(answer)
+        parse(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
     }
 
     /// Whether the internet answers: a device on a Wi-Fi with nothing behind it (a hotel's login
@@ -337,11 +341,8 @@ impl AddonClient {
         let mut asked = addons
             .iter()
             .map(|a| async move {
-                let request = self.http.get(&a.transport_url);
-                // A browser would answer from its cache, internet or not.
-                #[cfg(target_arch = "wasm32")]
-                let request = request.fetch_cache_no_store();
-                self.read_json::<Manifest>(request, &a.transport_url, ANYBODY_WITHIN)
+                let request = self.get_anew(&a.transport_url);
+                Self::read_json::<Manifest>(request, &a.transport_url, ANYBODY_WITHIN)
                     .await
                     .is_ok()
             })
@@ -501,20 +502,19 @@ impl AddonClient {
 
     pub async fn streams(&self, addon: &Addon, kind: &str, id: &str) -> Result<Vec<Stream>> {
         let url = addon.resource_url("stream", kind, id, &[]);
-        let since = Instant::now();
-        let answer = self
-            .get_json_within::<StreamsResponse>(&url, Some(STREAMS_TIMEOUT))
-            .await
-            .map(|a| a.streams);
-        let (now, mut heard) = (Instant::now(), self.heard.lock().unwrap());
-        heard.answered(&addon.transport_url, &answer, now - since, now);
+        let began = Instant::now();
+        let request = self.get_anew(&url);
+        let answer = Self::read_json::<StreamsResponse>(request, &url, STREAMS_TIMEOUT).await;
+        let answer = answer.map(|a| a.streams);
+        let asked = (addon.transport_url.as_str(), id);
+        self.heard().answered(asked, &answer, began, Instant::now());
         answer
     }
 
-    /// What was heard of the add-ons' answers since the last time, for their health
+    /// How the add-ons answered since it was last written down, for their health
     /// ([`crate::health`]).
-    pub(crate) fn take_heard(&self) -> Vec<Event> {
-        self.heard.lock().unwrap().take(Instant::now())
+    pub(crate) fn heard(&self) -> MutexGuard<'_, Log> {
+        self.heard.lock().unwrap()
     }
 
     pub async fn subtitles(

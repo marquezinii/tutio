@@ -19,7 +19,7 @@ use crate::autopick::{
     self, BrowserCaps, Candidate, Found, Gathering, History, Looks, Prefs, Sure, Timing,
 };
 use crate::error::{Error, Result};
-use crate::health::{AddonHealth, Event, What};
+use crate::health::{self, AddonHealth, Event, What};
 use crate::rt::{self, BoxFuture};
 use crate::store::Store;
 use crate::types::Stream;
@@ -473,12 +473,26 @@ pub fn batch(
     next
 }
 
-/// Writes down how the add-ons answered since the last time ([`crate::health`]): once a search is over,
-/// and before anybody reads it.
-pub fn keep_heard(store: &Mutex<Store>, client: &AddonClient) {
+/// Writes down how the add-ons answered, for their health (R-ADD-12), once a search for sources is
+/// over. Where nothing told whether there was internet when some of them failed, that is asked now:
+/// it can take seconds, and nobody should wait for it.
+pub async fn keep_heard(store: &Mutex<Store>, client: &AddonClient, addons: &[Addon]) {
+    if client.heard().in_doubt() {
+        // Who is at home answers without it.
+        let far = addons.iter().filter(|a| !health::at_home(&a.transport_url));
+        let far: Vec<Addon> = far.cloned().collect();
+        let internet = client.any_answers(&far).await;
+        client.heard().settle(internet);
+    }
+    write_heard(store, client);
+}
+
+/// Writes down what is certain so far.
+fn write_heard(store: &Mutex<Store>, client: &AddonClient) {
     // Taken with the store held: what is cleared meanwhile doesn't come back.
     let store = store.lock().unwrap();
-    if let Err(e) = store.record_health(&client.take_heard()) {
+    let heard = client.heard().take();
+    if let Err(e) = store.record_health(&heard) {
         tracing::warn!(error = %e, "could not keep how the add-ons answered");
     }
 }
@@ -490,14 +504,17 @@ pub fn health(
     addons: &[Addon],
     utc_offset: i32,
 ) -> Result<Vec<AddonHealth>> {
-    keep_heard(store, client);
+    write_heard(store, client);
     store.lock().unwrap().health(addons, utc_offset)
 }
 
 /// Which of `addons` stopped answering and weren't heard of since, by their addresses: nobody with
 /// something to play waits for them ([`Ask::down`]).
-pub fn down(store: &Store, addons: &[Addon]) -> Vec<String> {
-    store.down(addons).unwrap_or_else(|e| {
+pub fn down(store: &Mutex<Store>, client: &AddonClient, addons: &[Addon]) -> Vec<String> {
+    // One of them may have answered just now, in a search that isn't over.
+    write_heard(store, client);
+    let down = store.lock().unwrap().down(addons);
+    down.unwrap_or_else(|e| {
         tracing::warn!(error = %e, "source health unreadable, waiting for every add-on");
         Vec::new()
     })
@@ -511,7 +528,7 @@ pub fn forget_history(
 ) -> Result<()> {
     let store = store.lock().unwrap();
     cache.clear();
-    drop(client.take_heard());
+    *client.heard() = Default::default();
     store.clear_source_history()
 }
 
@@ -552,7 +569,10 @@ pub fn history(store: &Store, here: &Here) -> History {
 #[serde(rename_all = "snake_case")]
 pub enum Went {
     Played,
+    /// Before its picture came.
     Failed,
+    /// It played, and failed later.
+    Broke,
     /// Its file came, and this device can't show it.
     Undecoded,
     /// It doesn't fit on this device, or only plays from its start: only the file is to blame.
@@ -586,6 +606,7 @@ impl Report<'_> {
             }
             Went::Played => vec![event(What::Played, 0)],
             Went::Failed => vec![event(What::Dropped, 0)],
+            Went::Broke => vec![event(What::Broke, 0)],
             Went::Undecoded | Went::TooBig => Vec::new(),
         }
     }
@@ -593,7 +614,7 @@ impl Report<'_> {
     fn teach(&self, store: &Store, here: &Here) -> Result<()> {
         let start = match self.went {
             Went::Played => Start::Played(self.ms),
-            Went::Failed => Start::Failed,
+            Went::Failed | Went::Broke => Start::Failed,
             Went::Undecoded => Start::Undecoded,
             Went::TooBig => return Ok(()),
         };
@@ -980,19 +1001,22 @@ mod tests {
         );
         let addons = [broken.clone(), fine.clone()];
         let read = || health(&store, &client, &addons, 0).unwrap();
-        // Alone with the broken one nobody can tell: it may be the internet of this home.
+        let gone = || down(&store, &client, &addons);
+        // However often it fails on one title, it may be that title.
         for _ in 0..3 {
             assert!(client.streams(&broken, "movie", "tt1").await.is_err());
         }
-        assert_eq!(read()[0].asked, 0);
-        for _ in 0..3 {
-            client.streams(&fine, "movie", "tt1").await.unwrap();
+        assert_eq!((read()[0].asked, gone()), (1, vec![]));
+        for title in ["tt1", "tt2", "tt3"] {
+            assert!(client.streams(&broken, "movie", title).await.is_err());
+            client.streams(&fine, "movie", title).await.unwrap();
         }
         let played = source(&fine.transport_url, web("1", "Site 1080p"), &[]);
         for (went, ms) in [
             (Went::Played, 1800),
             (Went::Played, 0),
             (Went::Failed, 0),
+            (Went::Broke, 0),
             (Went::TooBig, 0),
         ] {
             let report = Report {
@@ -1015,23 +1039,56 @@ mod tests {
             .ran(&store.lock().unwrap(), &here(), &played, &watched)
             .unwrap();
         let told = read();
-        assert_eq!((told[0].state, told[0].asked), (HealthState::Down, 3));
+        assert_eq!((told[0].state, told[0].asked), (HealthState::Down, 4));
         assert_eq!(told[0].troubles[0].trouble, Trouble::Broken);
-        let gone = || down(&store.lock().unwrap(), &addons);
         assert_eq!(gone(), [broken.transport_url.as_str()]);
         let fine = &told[1];
         assert_eq!((fine.state, fine.answered), (HealthState::Good, 3));
         assert!(fine.answer_ms.is_some());
         assert_eq!(
-            (fine.played, fine.failed, fine.picture_ms),
-            (2, 1, Some(1800))
+            (fine.played, fine.failed, fine.broke, fine.picture_ms),
+            (2, 1, 1, Some(1800))
         );
         assert_eq!((fine.watched_secs, fine.stops), (3000, 2));
-        // Reset in Settings: nothing is left, not even what was still to be written down.
+        // Reset in Settings: nothing is left, not even what was still to be written down, or in
+        // doubt.
         client.streams(&addons[1], "movie", "tt1").await.unwrap();
+        let (mut nowhere, log) = (broken.clone(), || client.heard().in_doubt());
+        nowhere.transport_url = NOWHERE.into();
+        assert!(client.streams(&nowhere, "movie", "tt1").await.is_err() && log());
         forget_history(&store, &client, &cache).unwrap();
-        assert!(read().iter().all(|a| a.asked == 0 && a.played == 0));
+        assert!(!log() && read().iter().all(|a| a.asked == 0 && a.played == 0));
         assert!(gone().is_empty());
+    }
+
+    /// Nobody is there, and it isn't this computer that is asked.
+    const NOWHERE: &str = "http://0.0.0.0:1/manifest.json";
+
+    /// An add-on that can't be reached is asked about when the search is over: with the internet
+    /// there it is the add-on's doing, without it nobody's.
+    #[tokio::test]
+    async fn a_search_that_reached_nobody_asks_whether_there_is_internet() {
+        let client = AddonClient::default();
+        let gone = |url: &str| Addon {
+            manifest: serde_json::from_value(serde_json::json!({
+                "id": url, "name": url, "types": ["movie"], "resources": ["stream"]
+            }))
+            .unwrap(),
+            ..addon(url)
+        };
+        // At home (this computer), it needs no internet to answer: that it didn't is its own doing.
+        for (url, asked) in [(NOWHERE, 0), ("http://127.0.0.1:1/manifest.json", 1)] {
+            let addons = [gone(url)];
+            let store = Store::open_in_memory().unwrap();
+            store.upsert_addon(&addons[0]).unwrap();
+            let store = Mutex::new(store);
+            assert!(client.streams(&addons[0], "movie", "tt1").await.is_err());
+            assert!(client.heard().in_doubt(), "{url}");
+            keep_heard(&store, &client, &addons).await;
+            assert!(!client.heard().in_doubt());
+            let told = store.lock().unwrap().health(&addons, 0).unwrap();
+            assert_eq!(told[0].asked, asked, "{url}");
+        }
     }
 
     /// A film left on another network than it played on says nothing of either.

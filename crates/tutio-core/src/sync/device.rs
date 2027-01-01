@@ -41,7 +41,7 @@ pub fn custom_server(
 }
 
 /// Loopback, private LAN (RFC 1918), link-local, or IPv6 unique-local (fc00::/7).
-fn is_local_host(host: &url::Host<&str>) -> bool {
+pub(crate) fn is_local_host(host: &url::Host<&str>) -> bool {
     match host {
         url::Host::Domain(d) => *d == "localhost",
         url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),

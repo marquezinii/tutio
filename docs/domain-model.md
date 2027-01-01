@@ -119,7 +119,7 @@ the concept doesn't exist in that layer.
 | Source (last played) | `Progress.stream` | `progress.stream` | — (never) | `stream`, always empty |
 | Source history | `autopick::History`, `SourceStat`, `learn::Heard`, `record_source_attempt`, `record_heard` | `source_stats` (per add-on and kind, server, network, format and pace), `link_stats` (per source) | — (never) | — |
 | Habits (what is picked by hand) | `habits::{Habits, Leaning}`, `save_source_habits` | `source_habits` (per profile and trait) | — (never) | — |
-| Source health | `health::{Event, What, Log, AddonHealth}`, `record_health`, `sources::health` | `source_health` (per hash of the add-on's address, hour and what happened) | — (never) | — |
+| Source health | `health::{Event, What, Log, AddonHealth}`, `record_health`, `sources::health` | `source_health` (per hash of the add-on's address, hour and what happened), `source_failing` (the titles it failed on since it last answered, hashes too) | — (never) | — |
 | Deletion marker | `Store::tombstone` | `tombstones` (`kind`: `profile`, `addon`, `library`, `progress`, `watched`) | the row itself with `deleted = true` | — |
 | Connected service | `trackers::Service`, `TrackerAccount`, `TrackerInfo` (interface) | `tracker_accounts` (`profile_id`, `service`) | — (never) | — (never) |
 | Seen mark waiting for a service | `QueuedMark`, `queue_tracker_mark` | `tracker_queue` (`profile_id`, `service`, `item_id`) | — (never) | — (never) |

@@ -1363,7 +1363,7 @@ test("a source add-on says how it has been answering and, opened, what went wron
   await expect(why).toBeVisible();
   await expect(page.getByText("2 days ago")).toBeVisible();
   // Each day says its own when pointed at; the legend is back when the pointer leaves.
-  const days = page.getByRole("img", { name: /^Last 30 days: \d+ of \d+ requests$/ });
+  const days = page.getByRole("slider", { name: /^Last 30 days: \d+ of \d+ requests$/ });
   const { width, height } = (await days.boundingBox())!;
   await days.hover({ position: { x: width - 2, y: height / 2 } });
   await expect(page.getByText(/: 0 of \d+ requests$/)).toBeVisible();
@@ -1371,6 +1371,15 @@ test("a source add-on says how it has been answering and, opened, what went wron
   await expect(page.getByText(/: 2 of 2 requests, [\d.]+ sec$/)).toBeVisible();
   await line.hover();
   await expect(page.getByText("failed", { exact: true })).toBeVisible();
+  // By the keyboard too, from today back, and read out.
+  await line.press("Tab");
+  await expect(days).toBeFocused();
+  await expect(days).toHaveAttribute("aria-valuetext", /: 0 of \d+ requests$/);
+  await days.press("Home");
+  await expect(days).toHaveAttribute("aria-valuetext", /: 2 of 2 requests, [\d.]+ sec$/);
+  await expect(page.getByText(/: 2 of 2 requests, [\d.]+ sec$/)).toBeVisible();
+  await days.press("ArrowLeft");
+  await expect(days).toHaveAttribute("aria-valuenow", "1");
 });
 
 test("an install link waits for \"Who's watching?\" and for the first-launch guide, the last one of many", async ({ page }) => {
@@ -1604,6 +1613,16 @@ test.describe("on a phone", () => {
     await expect(dots).not.toHaveClass(/paused/);
     // It moves on by itself (SLIDE_MS is 9 s).
     await expect(dots.getByRole("button").nth(2)).toHaveAttribute("aria-current", "true", { timeout: 15_000 });
+  });
+
+  test("the line that says how an add-on is doing is easy to hit with a finger", async ({ page }) => {
+    await openHome(page, { touch: true });
+    await page.getByRole("link", { name: "Add-ons" }).locator("visible=true").first().tap();
+    const line = page.locator("main li summary");
+    await expect(line).toHaveText(/^Working well/);
+    expect((await line.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+    await line.tap();
+    await expect(page.getByText("Last 7 days")).toBeVisible();
   });
 });
 

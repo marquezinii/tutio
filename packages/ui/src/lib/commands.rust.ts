@@ -2,7 +2,7 @@
 // `node scripts/command-types.mjs`. `In` is what a command takes, `Out` what it answers.
 import type { Channel } from "@tauri-apps/api/core";
 
-export type AddonHealthOut = { addonUrl: string; state: HealthStateOut; asked: number; answered: number; answerMs: number | null; troubles: TroubleCountOut[]; played: number; failed: number; pictureMs: number | null; watchedSecs: number; stops: number; days: HealthDayOut[] };
+export type AddonHealthOut = { addonUrl: string; state: HealthStateOut; asked: number; answered: number; answerMs: number | null; troubles: TroubleCountOut[]; played: number; failed: number; broke: number; pictureMs: number | null; watchedSecs: number; stops: number; days: HealthDayOut[] };
 export type AddonOut = { transportUrl: string; manifest: ManifestOut; enabled: boolean };
 export type AddonResultOut<T> = { addonName: string; addonUrl: string } & OutcomeOut<T>;
 export type AddonsAccessOut = { editable: boolean; locked: boolean; isMain: boolean; mainName: string; mainId: number | null };
@@ -28,7 +28,7 @@ export type ExtraPropOut = { name: string; isRequired: boolean; options: string[
 export type FactsIn = { genres?: string[]; cast?: string[]; director?: string[]; year?: number | null; origin?: string | null; episodes?: number; minutes?: number | null };
 export type ForYouOut = { stale: StaleOut | null; offline: boolean; noCatalogs: boolean; kids: boolean; blocked: KidsBlockOut | null } & PageOut;
 export type HealthDayOut = { asked: number; answered: number; answerMs: number | null };
-export type HealthStateOut = "unknown" | "good" | "slow" | "empty" | "sources_fail" | "failing" | "down";
+export type HealthStateOut = "unknown" | "good" | "slow" | "empty" | "sources_fail" | "failing" | "refusing" | "down";
 export type ImportCountsOut = { watched: number; progress: number; leftOut: number };
 export type ImportOriginsOut = { nuvio: ImportPreviewOut[] | null };
 export type ImportPreviewOut = { name: string; addons: number; library: number; progress: number; watched: number };
@@ -106,7 +106,7 @@ export type VideoOut = { id: string; title: string | null; released: string | nu
 export type ViewedTitleIn = { metaId: string; metaType: string; name: string; facts?: FactsIn };
 export type ViewingStatusOut = { on: boolean; empty: boolean; account: boolean };
 export type WatchedIn = { episode: boolean; length: number; secs: number; waits: number; waited: number };
-export type WentIn = "played" | "failed" | "undecoded" | "too_big";
+export type WentIn = "played" | "failed" | "broke" | "undecoded" | "too_big";
 
 export type RustCommands = {
   addon_install: { args: { url: string }; ret: AddonOut };

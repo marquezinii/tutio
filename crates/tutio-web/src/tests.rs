@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
 use serde_json::{Value, json};
@@ -768,7 +769,6 @@ async fn signing_out_empties_the_browser() {
 /// that is there the next time.
 #[tokio::test]
 async fn an_old_copy_waits_for_the_fresh_one_as_long_as_its_age_says() {
-    use std::time::Duration;
     let (web, page) = web();
     let asked = async |wait: fn(i64) -> Duration| {
         web.store.lock().unwrap().cache_put("list", "1").unwrap();
@@ -807,7 +807,7 @@ async fn an_answer_that_comes_after_signing_out_is_not_kept() {
         .and(path_regex("^/(catalog|meta)/"))
         .respond_with(
             ResponseTemplate::new(200)
-                .set_delay(std::time::Duration::from_millis(400))
+                .set_delay(Duration::from_millis(400))
                 .set_body_json(json!({
                     "metas": [{"id": "tt9", "type": "movie", "name": "Nine"}],
                     "meta": {"id": "tt9", "type": "movie", "name": "Nine"}
@@ -831,13 +831,13 @@ async fn an_answer_that_comes_after_signing_out_is_not_kept() {
         page.map(|p| p.len()).map_err(|e| e.to_string())
     };
     let shown = web
-        .cached("old".into(), -1, |_| std::time::Duration::ZERO, again)
+        .cached("old".into(), -1, |_| Duration::ZERO, again)
         .await;
     assert_eq!(shown, Ok(1));
     let behind: Vec<_> = page.tasks.borrow_mut().drain(..).collect();
     assert_eq!(behind.len(), 1);
     let leave = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
         let args = json!({"defaultName": "Eu", "force": true});
         call(&web, "sync_sign_out", args).await.unwrap();
     };
@@ -915,13 +915,13 @@ async fn an_addon_that_answers_after_signing_out_is_not_installed() {
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(json!({"id": "a", "name": "A"}))
-                .set_delay(std::time::Duration::from_millis(1500)),
+                .set_delay(Duration::from_millis(1500)),
         )
         .mount(&slow)
         .await;
     let url = format!("{}/key=1/manifest.json", slow.uri());
     let leave = async {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
         let args = json!({"defaultName": "Eu", "force": true});
         call(&web, "sync_sign_out", args).await.unwrap();
     };
@@ -1259,7 +1259,7 @@ async fn beside_its_tasks<T>(page: &Page, call: impl Future<Output = T>) -> T {
             let task = page.tasks.borrow_mut().pop();
             match task {
                 Some(task) => task.await,
-                None => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+                None => tokio::time::sleep(Duration::from_millis(5)).await,
             }
         }
     };
@@ -1444,7 +1444,7 @@ async fn a_slow_subtitle_holds_back_none_before_it() {
     in_portuguese(&web);
     Mock::given(method("GET"))
         .and(path("/subs/slow.srt"))
-        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(60)))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
         .mount(&server)
         .await;
     let own = ["slow", "pt"].map(|name| {
@@ -1454,7 +1454,7 @@ async fn a_slow_subtitle_holds_back_none_before_it() {
         json!({"channel": "c1", "kind": null, "videoId": null, "stream": {"subtitles": own}});
     page.payloads.borrow_mut().clear();
     let all = call(&web, "web_subtitles", asked);
-    let all = tokio::time::timeout(std::time::Duration::from_secs(1), all).await;
+    let all = tokio::time::timeout(Duration::from_secs(1), all).await;
     assert!(all.is_err(), "one is still downloading");
     let here = page.payloads.borrow();
     assert_eq!(here.len(), 1, "{here:?}");
@@ -1496,7 +1496,7 @@ async fn an_add_on_that_gave_no_subtitles_is_asked_once_more() {
     refuse(1).await;
     let again = async {
         while requests().await < 5 {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
         call(&web, "web_subtitles", {
             let mut other = asked();
@@ -1540,4 +1540,68 @@ fn subtitles_from_loopback_are_never_fetched_for_real() {
     assert!(tutio_core::autopick::browser_url_allowed(
         "https://subs.example.org/pt.srt"
     ));
+}
+
+/// An add-on for films that answers every title with `sources`, after `delay`.
+async fn gives(web: &Web, status: u16, sources: Value, delay: Duration) -> (MockServer, String) {
+    let server = MockServer::start().await;
+    let answer = ResponseTemplate::new(status).set_body_json(json!({ "streams": sources }));
+    Mock::given(path_regex("^/stream/"))
+        .respond_with(answer.set_delay(delay))
+        .mount(&server)
+        .await;
+    let url = format!("{}/manifest.json", server.uri());
+    let addon = tutio_core::Addon {
+        transport_url: url.clone(),
+        manifest: serde_json::from_value(json!({
+            "id": url, "name": "Films", "types": ["movie"], "resources": ["stream"]
+        }))
+        .unwrap(),
+        enabled: true,
+    };
+    web.store.lock().unwrap().upsert_addon(&addon).unwrap();
+    web.reload_addons().unwrap();
+    (server, url)
+}
+
+/// How each add-on did is on record as soon as a search is over, with nobody asking for it; and
+/// once it failed on three titles, a play doesn't wait for it.
+#[tokio::test]
+async fn an_addon_that_stopped_answering_holds_up_no_play() {
+    let (web, page) = web();
+    let weak = json!([{ "url": "https://cdn.example.com/cam.mp4", "name": "Film HDCAM 720p" }]);
+    let (_a, _) = gives(&web, 200, weak, Duration::ZERO).await;
+    let (broken, url) = gives(&web, 503, json!([]), Duration::ZERO).await;
+    let film = |i: u8| json!({"kind": "movie", "id": format!("tt{i}")});
+    let down = || {
+        let store = web.store.lock().unwrap();
+        store.down(&store.addons().unwrap()).unwrap()
+    };
+    assert!(down().is_empty());
+    let searches = (1..=3).map(|title| call(&web, "prefetch_sources", film(title)));
+    // To the end: what writes it down comes after the answer.
+    let behind = async {
+        while page.tasks.borrow().len() < 3 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let tasks: Vec<_> = page.tasks.borrow_mut().drain(..).collect();
+        futures::future::join_all(tasks).await;
+    };
+    tokio::join!(futures::future::join_all(searches), behind);
+    assert_eq!(down(), [url]);
+    // From now on it hangs.
+    broken.reset().await;
+    Mock::given(path_regex("^/stream/"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(20)))
+        .mount(&broken)
+        .await;
+    let asked = tokio::time::Instant::now();
+    let play = call(&web, "auto_sources", film(4));
+    let batch = beside_its_tasks(&page, play).await.unwrap();
+    assert_eq!(batch.as_array().unwrap().len(), 1);
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        asked.elapsed()
+    );
 }

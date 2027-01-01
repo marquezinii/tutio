@@ -36,7 +36,7 @@
   import type { Playback } from "#lib/commands.ts";
   import { type Before, FINISHED, endOf, episodeToQueue, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
-  import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, samePlace, type SavedPlace, sourcesPage, undecoded } from "#lib/player/attempt.ts";
+  import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, samePlace, type SavedPlace, sourcesPage, undecoded, wentBadly } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { autoSkipper } from "#lib/player/autoSkip.ts";
   import { countdown } from "#lib/player/countdown.ts";
@@ -686,6 +686,7 @@
     failedAttempt = attempt;
     lastFailure = reason;
     attemptLive = false;
+    const credited = gotPicture && creditDue === null;
     creditDue = null;
     if (gotPicture) stayPaused = paused;
     if (clip) playedTime.drop();
@@ -731,7 +732,7 @@
     // A clip came from somewhere: the internet answers.
     const [reached] = await Promise.all([clip || connected(), hold ? null : api.playerStop().catch(() => {}), told]);
     // Waited for: the next choice counts with it.
-    if (reached && source && !reopen && blame !== "nobody") await api.sourceReport(source, blame === "source" ? "too_big" : unshown ? "undecoded" : "failed");
+    if (reached && source && !reopen && blame !== "nobody") await api.sourceReport(source, wentBadly({ onlyIt: blame === "source", unshown, credited }));
     // Left, or a button of the error screen already took over.
     if (exiting || search !== failover.searches) return;
     if (!reached) {

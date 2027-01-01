@@ -1,9 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { Candidate, Stream } from "../types";
-import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, samePlace, sourcesPage, undecoded } from "./attempt";
+import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, samePlace, sourcesPage, undecoded, wentBadly } from "./attempt";
 
 const stream = (over: Partial<Stream> = {}): Stream => ({ sources: [], subtitles: [], behaviorHints: { notWebReady: false }, ...over });
 const candidate = (over: Partial<Candidate> = {}): Candidate => ({ stream: stream(), addonUrl: "https://a/manifest.json", addonName: "Add-on", score: 0, resolution: 0, servers: [], ...over });
+
+describe("wentBadly", () => {
+  const went = (over = {}) => wentBadly({ onlyIt: false, unshown: false, credited: false, ...over });
+
+  it("a_source_that_played_first_broke_off", () => {
+    expect(went()).toBe("failed");
+    expect(went({ credited: true })).toBe("broke");
+  });
+
+  it("what_this_device_cannot_do_is_not_the_add_ons_doing", () => {
+    expect(went({ unshown: true, credited: true })).toBe("undecoded");
+    expect(went({ onlyIt: true, credited: true })).toBe("too_big");
+  });
+});
 
 describe("candidateLabel", () => {
   it("the_addon_and_the_resolution_automatic_mode_read", () => {

@@ -236,6 +236,7 @@ impl Store {
         self.conn.execute("DELETE FROM link_stats", [])?;
         self.conn.execute("DELETE FROM source_habits", [])?;
         self.conn.execute("DELETE FROM source_health", [])?;
+        self.conn.execute("DELETE FROM source_failing", [])?;
         Ok(())
     }
 }

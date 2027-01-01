@@ -74,6 +74,7 @@ function mockHealth(): AddonHealth {
     troubles: down ? [{ trouble: "unreachable", count: 8 }, { trouble: "timeout", count: 1 }] : [],
     played: fresh ? 0 : 11,
     failed: fresh ? 0 : 1,
+    broke: 0,
     pictureMs: fresh ? null : 3210,
     watchedSecs: fresh ? 0 : 19_200,
     stops: fresh ? 0 : 2,

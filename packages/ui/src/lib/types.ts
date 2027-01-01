@@ -494,9 +494,9 @@ export interface Candidate {
   servers: string[];
 }
 
-/** How the player's try at a source went; `undecoded`: this device can't show it; `too_big`: it
- * doesn't fit on it. */
-export type Went = "played" | "failed" | "undecoded" | "too_big";
+/** How the player's try at a source went; `broke`: it played, and failed later; `undecoded`: this
+ * device can't show it; `too_big`: it doesn't fit on it. */
+export type Went = "played" | "failed" | "broke" | "undecoded" | "too_big";
 
 /** The title a source was picked by hand for. */
 export interface PickedFor {
@@ -515,7 +515,7 @@ export interface Watched {
 }
 
 /** How a source add-on is doing on this device, in a word (`tutio_core::health`). */
-export type HealthState = "unknown" | "good" | "slow" | "empty" | "sources_fail" | "failing" | "down";
+export type HealthState = "unknown" | "good" | "slow" | "empty" | "sources_fail" | "failing" | "refusing" | "down";
 
 /** Why a request to an add-on failed. */
 export type Trouble = "timeout" | "unreachable" | "refused" | "busy" | "broken" | "garbled";
@@ -539,6 +539,8 @@ export interface AddonHealth {
   /** How many times one of its sources played, and failed. */
   played: number;
   failed: number;
+  /** How many of those that played failed later. */
+  broke: number;
   pictureMs: number | null;
   watchedSecs: number;
   stops: number;

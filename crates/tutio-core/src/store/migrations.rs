@@ -431,8 +431,9 @@ const MIGRATIONS: &[&str] = &[
 "#,
     // v26: how each source add-on answered and how its sources played, by the hour (counted from
     // 1970-01-01), for a person to read (`health.rs`, R-ADD-12). `addon` is a hash of its address,
-    // `what` a name of `health::What`, `ms` the time of all `count` together, and `streak` how many of
-    // those failures came since it last answered. Local only, like `source_stats`.
+    // `what` a name of `health::What` and `ms` the time of all `count` together. `source_failing` has
+    // the titles (hashes too) each one failed on since it last answered anything, and how the last
+    // time. Local only, like `source_stats`.
     r#"
     CREATE TABLE source_health (
         addon  TEXT NOT NULL,
@@ -440,8 +441,14 @@ const MIGRATIONS: &[&str] = &[
         what   TEXT NOT NULL,
         count  INTEGER NOT NULL,
         ms     INTEGER NOT NULL,
-        streak INTEGER NOT NULL,
         PRIMARY KEY (addon, hour, what)
+    ) WITHOUT ROWID;
+    CREATE TABLE source_failing (
+        addon TEXT NOT NULL,
+        title TEXT NOT NULL,
+        hour  INTEGER NOT NULL,
+        what  TEXT NOT NULL,
+        PRIMARY KEY (addon, title)
     ) WITHOUT ROWID;
 "#,
 ];

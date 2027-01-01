@@ -18,6 +18,7 @@ mod rest;
 mod wire;
 
 pub use auth::SignUp;
+pub(crate) use device::is_local_host;
 pub use device::{
     Cycle, Joining, SigningOut, SyncStatus, cloud_config, custom_server, joining, run_cycle,
     save_session, saved_session,

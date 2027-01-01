@@ -86,7 +86,7 @@ impl Web {
     /// The manual list: every add-on's sources for `id`, sent to the page as each add-on answers
     /// (`streams` events under `channel`), only the ones this browser plays; `onlyInApp` is how
     /// many more of them the apps would (R-PLAY-12). Answers how many add-ons were asked.
-    pub(crate) async fn streams(&self, a: &Value) -> Result<usize, String> {
+    pub(crate) async fn streams(self: &Rc<Self>, a: &Value) -> Result<usize, String> {
         let (kind, id): (String, String) = (arg(a, "kind")?, arg(a, "id")?);
         let channel: String = arg(a, "channel")?;
         self.tmdb
@@ -116,7 +116,7 @@ impl Web {
             let payload = serde_json::json!({ "channel": channel, "result": result, "onlyInApp": only_in_app });
             self.host.emit_with("streams", payload);
         }
-        sources::keep_heard(&self.store, &self.client);
+        self.ask_behind(Box::pin(std::future::ready(())));
         Ok(count)
     }
 
@@ -135,7 +135,7 @@ impl Web {
         let mut prefs = self.source_prefs(&id, binge);
         prefs.secs = minutes.map(|m| m * 60.0);
         let (addons, caps) = (self.enabled_addons(), self.caps());
-        let down = sources::down(&self.store.lock().unwrap(), &addons);
+        let down = sources::down(&self.store, &self.client, &addons);
         let ask = Ask {
             client: &self.client,
             addons: &addons,
@@ -159,9 +159,7 @@ impl Web {
     /// Whether anything answers out there: asked when a source fails, before it is blamed.
     pub(crate) async fn addons_answer(&self) -> bool {
         let addons = self.enabled_addons();
-        let answers = self.client.any_answers(&addons).await;
-        sources::keep_heard(&self.store, &self.client);
-        answers
+        self.client.any_answers(&addons).await
     }
 
     /// The add-ons are asked in the background: whoever waits may stop before the last answers.
@@ -170,7 +168,7 @@ impl Web {
         let web = self.clone();
         self.host.spawn(Box::pin(async move {
             work.await;
-            sources::keep_heard(&web.store, &web.client);
+            sources::keep_heard(&web.store, &web.client, &web.enabled_addons()).await;
         }));
     }
 
@@ -184,7 +182,7 @@ impl Web {
             .await?;
         let prefs = self.source_prefs(&id, None);
         let (addons, caps) = (self.enabled_addons(), self.caps());
-        let down = sources::down(&self.store.lock().unwrap(), &addons);
+        let down = sources::down(&self.store, &self.client, &addons);
         let ask = Ask {
             client: &self.client,
             addons: &addons,

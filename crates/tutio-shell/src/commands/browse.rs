@@ -196,6 +196,7 @@ pub async fn meta(app: AppHandle, state: Shared<'_>, kind: String, id: String) -
 /// title's page already gathered comes first, and those addons aren't asked twice.
 #[tauri::command]
 pub async fn streams(
+    app: AppHandle,
     state: Shared<'_>,
     kind: String,
     id: String,
@@ -219,7 +220,7 @@ pub async fn streams(
         state.sources.list(&addons, &kind, &id, &result);
         on_result.send(result).map_err(err)?;
     }
-    tutio_core::sources::keep_heard(&state.store, &state.client);
+    super::sources::in_background(&app)(Box::pin(std::future::ready(())));
     Ok(count)
 }
 

@@ -181,6 +181,26 @@ async fn nobody_waits_for_an_add_on_that_is_down() {
     assert_eq!(wait(&[empty, down], &known).await.found.len(), 1);
 }
 
+/// The same, asked as the apps do: who is down goes from the question to the wait.
+#[tokio::test]
+async fn a_play_does_not_wait_for_an_add_on_that_is_down() {
+    let client = AddonClient::default();
+    let (_a, weak) = addon(&client, CAM, Duration::ZERO).await;
+    let (_b, down) = addon(&client, GOOD, Duration::from_millis(900)).await;
+    let known = [down.transport_url.clone()];
+    let (addons, prefs) = ([weak, down], Prefs::default());
+    let first = async |down: &[String]| {
+        let ask = Ask {
+            timing: timing(),
+            down,
+            ..film_of(&client, &addons, &prefs)
+        };
+        next_batch(&Arc::default(), ask, &[]).await.remove(0)
+    };
+    assert_eq!(first(&[]).await, "https://cdn/ok.mkv");
+    assert_eq!(first(&known).await, "https://cdn/cam.mp4");
+}
+
 #[tokio::test]
 async fn answers_come_back_in_addon_order() {
     let client = AddonClient::default();

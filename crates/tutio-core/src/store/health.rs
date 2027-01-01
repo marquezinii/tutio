@@ -7,12 +7,18 @@ use sha2::{Digest, Sha256};
 use super::{Store, now};
 use crate::addon::Addon;
 use crate::error::Result;
-use crate::health::{self, AddonHealth, Event, HOUR_SECS, Tally, What};
+use crate::health::{self, AddonHealth, Event, FailedTitle, HOUR_SECS, Tally, What};
 
-/// What an add-on goes by here: its address may hold a personal key, and nothing needs it back.
-fn mark(addon_url: &str) -> String {
-    let hash = Sha256::digest(addon_url.as_bytes());
+/// What an add-on goes by here: its address may hold a personal key, and nothing needs it back. Nor
+/// the titles it failed on.
+fn mark(name: &str) -> String {
+    let hash = Sha256::digest(name.as_bytes());
     hash[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn gives_sources(addon: &Addon) -> bool {
+    let mut offers = addon.manifest.resources.iter();
+    offers.any(|r| r.name() == crate::Resource::Stream.as_str())
 }
 
 impl Store {
@@ -33,27 +39,23 @@ impl Store {
                     continue;
                 }
                 let addon = mark(&e.addon_url);
+                let (hour, what) = (e.at.div_euclid(HOUR_SECS), e.what.name());
                 if e.what.is_answer() {
+                    self.conn
+                        .execute("DELETE FROM source_failing WHERE addon = ?1", [&addon])?;
+                } else if e.what.is_trouble() {
                     self.conn.execute(
-                        "UPDATE source_health SET streak = 0 WHERE addon = ?1 AND streak > 0",
-                        [&addon],
+                        "INSERT OR REPLACE INTO source_failing (addon, title, hour, what)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![addon, mark(&e.title), hour, what],
                     )?;
                 }
-                let streak = if e.what.is_trouble() { e.count } else { 0 };
                 self.conn.execute(
-                    "INSERT INTO source_health (addon, hour, what, count, ms, streak)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    "INSERT INTO source_health (addon, hour, what, count, ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
                      ON CONFLICT(addon, hour, what) DO UPDATE SET
-                       count = count + excluded.count, ms = ms + excluded.ms,
-                       streak = streak + excluded.streak",
-                    params![
-                        addon,
-                        e.at.div_euclid(HOUR_SECS),
-                        e.what.name(),
-                        e.count,
-                        e.ms as i64,
-                        streak
-                    ],
+                       count = count + excluded.count, ms = ms + excluded.ms",
+                    params![addon, hour, what, e.count, e.ms as i64],
                 )?;
             }
             Ok(())
@@ -63,57 +65,73 @@ impl Store {
     /// The health of each of `addons` that gives sources, in their order. `utc_offset`: how many
     /// minutes the person's clock is ahead of UTC.
     pub fn health(&self, addons: &[Addon], utc_offset: i32) -> Result<Vec<AddonHealth>> {
-        let gives_sources = |a: &&Addon| {
-            let mut offers = a.manifest.resources.iter();
-            offers.any(|r| r.name() == crate::Resource::Stream.as_str())
-        };
         let mut stmt = self
             .conn
-            .prepare("SELECT hour, what, count, ms, streak FROM source_health WHERE addon = ?1")?;
+            .prepare("SELECT hour, what, count, ms FROM source_health WHERE addon = ?1")?;
         let of = |addon: &Addon| {
-            let rows = stmt.query_map([mark(&addon.transport_url)], |r| {
+            let url = &addon.transport_url;
+            let rows = stmt.query_map([mark(url)], |r| {
                 // One a newer version wrote is left out.
                 let what = What::named(&r.get::<_, String>(1)?);
-                let (hour, count, ms, streak) = (r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?);
+                let (hour, count, ms) = (r.get(0)?, r.get(2)?, r.get(3)?);
                 Ok(what.map(|what| Tally {
                     hour,
                     what,
                     count,
                     ms,
-                    streak,
                 }))
             })?;
             let tallies: Vec<Option<Tally>> = rows.collect::<rusqlite::Result<_>>()?;
             let tallies: Vec<Tally> = tallies.into_iter().flatten().collect();
-            let url = &addon.transport_url;
-            Ok(health::health(url, &tallies, now(), utc_offset))
+            let failing = self.failed_titles(url)?;
+            Ok(health::health(url, &tallies, &failing, now(), utc_offset))
         };
-        addons.iter().filter(gives_sources).map(of).collect()
+        let sources = addons.iter().filter(|a| gives_sources(a));
+        sources.map(of).collect()
     }
 
-    /// The addresses of those of `addons` that are down ([`health::is_down`]).
-    pub fn down(&self, addons: &[Addon]) -> Result<Vec<String>> {
+    /// The titles the add-on at `addon_url` failed on since it last answered.
+    fn failed_titles(&self, addon_url: &str) -> Result<Vec<FailedTitle>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT hour, streak FROM source_health WHERE addon = ?1 AND streak > 0")?;
-        let mut down = Vec::new();
-        for url in addons.iter().map(|a| &a.transport_url) {
-            let failures = stmt.query_map([mark(url)], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            let failures: Vec<(i64, i64)> = failures.collect::<rusqlite::Result<_>>()?;
-            if health::is_down(&failures, now()) {
-                down.push(url.clone());
+            .prepare_cached("SELECT hour, what FROM source_failing WHERE addon = ?1")?;
+        let rows = stmt.query_map([mark(addon_url)], |r| {
+            Ok((r.get(0)?, r.get::<_, String>(1)?))
+        })?;
+        let rows: Vec<(i64, String)> = rows.collect::<rusqlite::Result<_>>()?;
+        let failing = rows.into_iter().filter_map(|(hour, what)| {
+            let What::Failed(trouble) = What::named(&what)? else {
+                return None;
+            };
+            Some(FailedTitle { hour, trouble })
+        });
+        Ok(failing.collect())
+    }
+
+    /// The addresses of those of `addons` that are down ([`health::is_down`]). Nobody, when that is
+    /// every one that gives sources: more likely this device, and then they are all waited for.
+    pub fn down(&self, addons: &[Addon]) -> Result<Vec<String>> {
+        let (mut down, mut up) = (Vec::new(), false);
+        for addon in addons.iter().filter(|a| gives_sources(a)) {
+            if health::is_down(&self.failed_titles(&addon.transport_url)?, now()) {
+                down.push(addon.transport_url.clone());
+            } else {
+                up = true;
             }
         }
-        Ok(down)
+        Ok(if up { down } else { Vec::new() })
     }
 
     /// Forgets what is older than the days shown (called at startup).
     pub(super) fn prune_health(&self) -> Result<usize> {
         // One day more: the first one shown is whole.
         let first = now() / HOUR_SECS - (health::DAYS as i64 + 1) * 24;
-        Ok(self
-            .conn
-            .execute("DELETE FROM source_health WHERE hour < ?1", [first])?)
+        let mut gone = 0;
+        for table in ["source_health", "source_failing"] {
+            let old = format!("DELETE FROM {table} WHERE hour < ?1");
+            gone += self.conn.execute(&old, [first])?;
+        }
+        Ok(gone)
     }
 }
 
@@ -147,12 +165,21 @@ mod tests {
         Event::new(A, what, ms)
     }
 
+    /// It failed on `title`, so many hours ago.
+    fn failed(title: &str, hours_ago: i64) -> Event {
+        Event {
+            title: title.into(),
+            at: now() - hours_ago * HOUR_SECS,
+            ..event(What::Failed(Trouble::Timeout), 20_000)
+        }
+    }
+
     #[test]
     fn what_happened_adds_up_and_names_no_address() {
         let addons = [addon(A, "stream"), addon("https://meta/", "meta")];
         let s = with(&addons);
-        let failed = event(What::Failed(Trouble::Timeout), 20_000);
-        s.record_health(&[event(What::Found, 1000), event(What::Found, 3000), failed])
+        let found = |ms| event(What::Found, ms);
+        s.record_health(&[found(1000), found(3000), failed("tt7654321", 0)])
             .unwrap();
         let told = s.health(&addons, 0).unwrap();
         assert_eq!(told.len(), 1, "only add-ons that give sources");
@@ -161,24 +188,30 @@ mod tests {
         assert_eq!(a.state, HealthState::Good);
         let kept: String = s
             .conn
-            .query_row("SELECT group_concat(addon) FROM source_health", [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT (SELECT group_concat(addon) FROM source_health)
+                   || (SELECT addon || title FROM source_failing)",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
-        assert!(!kept.contains("SECRET") && !kept.contains("example"));
+        for name in ["SECRET", "example", "7654321"] {
+            assert!(!kept.contains(name), "{kept}");
+        }
     }
 
-    /// Three failures in a row are an add-on that is gone; one answer and it is back.
+    /// Three titles one after another are an add-on that is gone; one answer and it is back. One
+    /// title, however often, is that title.
     #[test]
     fn an_answer_ends_a_run_of_failures() {
         let addons = [addon(A, "stream")];
         let s = with(&addons);
         let state = || s.health(&addons, 0).unwrap()[0].state;
-        let failed = || event(What::Failed(Trouble::Unreachable), 90);
-        s.record_health(&vec![event(What::Found, 900); 20]).unwrap();
-        s.record_health(&[failed(), failed()]).unwrap();
+        s.record_health(&vec![event(What::Found, 900); 40]).unwrap();
+        s.record_health(&vec![failed("tt1", 0); 4]).unwrap();
+        s.record_health(&[failed("tt2", 0)]).unwrap();
         assert_eq!(state(), HealthState::Good);
-        s.record_health(&[event(What::Played, 0), failed()])
+        s.record_health(&[event(What::Played, 0), failed("tt3", 0)])
             .unwrap();
         assert_eq!(state(), HealthState::Down);
         s.record_health(&[event(What::Nothing, 900)]).unwrap();
@@ -189,20 +222,40 @@ mod tests {
     #[test]
     fn an_add_on_is_down_for_an_evening_at_most() {
         let addons = [addon(A, "stream"), addon("https://b/", "stream")];
-        let failed = |hours_ago: i64| Event {
-            at: now() - hours_ago * HOUR_SECS,
-            ..event(What::Failed(Trouble::Timeout), 20_000)
-        };
         let down = |events: &[Event]| {
             let s = with(&addons);
             s.record_health(events).unwrap();
             s.down(&addons).unwrap()
         };
-        assert!(down(&[failed(0), failed(0)]).is_empty());
-        assert_eq!(down(&[failed(50), failed(50), failed(3)]), [A]);
-        assert!(down(&[failed(5), failed(5), failed(5)]).is_empty());
-        let back = event(What::Nothing, 900);
-        assert!(down(&[failed(0), failed(0), failed(0), back]).is_empty());
+        let run = |[a, b, c]: [i64; 3]| [failed("tt1", a), failed("tt2", b), failed("tt3", c)];
+        assert!(down(&run([0, 0, 0])[..2]).is_empty());
+        assert!(down(&vec![failed("tt1", 0); 5]).is_empty());
+        assert_eq!(down(&run([50, 50, 3])), [A]);
+        assert!(down(&run([5, 5, 5])).is_empty());
+        let mut back = run([0, 0, 0]).to_vec();
+        back.push(event(What::Nothing, 900));
+        assert!(down(&back).is_empty());
+    }
+
+    /// Every add-on at once is this home's internet, or a mistake: they are all waited for.
+    #[test]
+    fn everybody_down_is_nobody_down() {
+        let all = [addon(A, "stream"), addon("https://b/", "stream")];
+        let s = with(&all);
+        for title in ["tt1", "tt2", "tt3"] {
+            let other = Event {
+                addon_url: "https://b/".into(),
+                ..failed(title, 0)
+            };
+            s.record_health(&[failed(title, 0), other]).unwrap();
+        }
+        assert!(s.down(&all).unwrap().is_empty());
+        // One that gives no sources can't tell.
+        let meta = addon("https://meta/", "meta");
+        assert!(s.down(&[all[0].clone(), meta]).unwrap().is_empty());
+        let fine = addon("https://c/", "stream");
+        let down = s.down(&[all[0].clone(), all[1].clone(), fine]).unwrap();
+        assert_eq!(down, [A, "https://b/"]);
     }
 
     #[test]
@@ -228,13 +281,16 @@ mod tests {
         };
         s.record_health(&[days_ago(0), days_ago(29), days_ago(40)])
             .unwrap();
-        s.prune_source_records(30 * 24 * 3600).unwrap();
-        let left: i64 = s
-            .conn
-            .query_row("SELECT COUNT(*) FROM source_health", [], |r| r.get(0))
+        s.record_health(&[failed("tt1", 0), failed("tt2", 40 * 24)])
             .unwrap();
-        assert_eq!((left, asked()), (2, 2));
+        let left = |table: &str| -> i64 {
+            let count = format!("SELECT COUNT(*) FROM {table}");
+            s.conn.query_row(&count, [], |r| r.get(0)).unwrap()
+        };
+        s.prune_source_records(30 * 24 * 3600).unwrap();
+        assert_eq!((left("source_health"), asked()), (3, 3));
+        assert_eq!(left("source_failing"), 1);
         s.clear_source_history().unwrap();
-        assert_eq!(asked(), 0);
+        assert_eq!((asked(), left("source_failing")), (0, 0));
     }
 }

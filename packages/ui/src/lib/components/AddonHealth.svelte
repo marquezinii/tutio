@@ -7,12 +7,21 @@
 
   let { health, open = $bindable(false) }: { health: AddonHealth; open?: boolean } = $props();
 
-  // The day under the pointer; on a touch screen, the last one under the finger, which hides it.
+  // The day under the pointer, or the one the arrow keys are at; on a touch screen, the last one
+  // under the finger, which hides it.
   let pointed = $state<number | null>(null);
+  const today = $derived(health.days.length - 1);
   function point(e: PointerEvent & { currentTarget: HTMLElement }) {
     const { left, width } = e.currentTarget.getBoundingClientRect();
     const day = Math.floor(((e.clientX - left) / width) * health.days.length);
-    pointed = Math.min(Math.max(day, 0), health.days.length - 1);
+    pointed = Math.min(Math.max(day, 0), today);
+  }
+  function step(e: KeyboardEvent) {
+    const at = pointed ?? today;
+    const to = { ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1, Home: 0, End: today }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    pointed = Math.min(Math.max(to, 0), today);
   }
   const used = $derived(health.days.some((d) => d.asked));
 </script>
@@ -32,8 +41,16 @@
       <h3>{t("addons.health.month")}</h3>
       <div
         class="days"
-        role="img"
+        role="slider"
+        tabindex="0"
         aria-label={healthMonth(health.days)}
+        aria-valuemin={1}
+        aria-valuemax={today + 1}
+        aria-valuenow={(pointed ?? today) + 1}
+        aria-valuetext={healthDay(health.days, pointed ?? today)}
+        onkeydown={step}
+        onfocus={() => (pointed ??= today)}
+        onblur={() => (pointed = null)}
         onpointerdown={point}
         onpointermove={point}
         onpointerleave={(e) => e.pointerType === "mouse" && (pointed = null)}
@@ -69,6 +86,15 @@
     cursor: pointer;
     width: fit-content;
     border-radius: 6px;
+  }
+  /* A finger needs more to land on. */
+  @media (pointer: coarse) {
+    details {
+      margin-top: 0;
+    }
+    summary {
+      padding: 12px 0;
+    }
   }
   .dot {
     display: inline-block;

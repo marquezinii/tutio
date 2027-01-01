@@ -283,6 +283,7 @@ mod tests {
     use super::*;
     use crate::autopick::habits::Leaning;
     use crate::autopick::learn::Heard;
+    use crate::health::{Event, Trouble, What};
     use crate::store::SEEDED_PROFILE;
     use crate::sync::tests::progress;
 
@@ -368,6 +369,10 @@ mod tests {
             .unwrap();
         }
 
+        let failed = What::Failed(Trouble::Timeout);
+        s.record_health(&[Event::new(mine, failed, 20_000)])
+            .unwrap();
+
         s.forget_account("Me", &["https://a/manifest.json"])
             .unwrap();
 
@@ -405,7 +410,13 @@ mod tests {
         // Nothing names the add-on that was here, its key included, nor what played from it.
         let backup = serde_json::to_string(&s.export().unwrap()).unwrap();
         assert!(!backup.contains("key=123"), "{backup}");
-        for table in ["cache", "source_stats", "link_stats", "source_health"] {
+        for table in [
+            "cache",
+            "source_stats",
+            "link_stats",
+            "source_health",
+            "source_failing",
+        ] {
             let left: i64 = s
                 .conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))

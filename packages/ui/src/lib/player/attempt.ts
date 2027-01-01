@@ -1,7 +1,7 @@
 // What the player page works out about the source it is trying, kept apart from the page so
 // each rule has a test: the label of what plays, when a source can be credited to its add-on,
 // what the torrent engine reports, the progress row to save and the way back to the sources.
-import type { Candidate, MetaPreview, Progress, Stream } from "../types";
+import type { Candidate, MetaPreview, Progress, Stream, Went } from "../types";
 
 const resolutionLabel = (lines: number) => (lines === 2160 ? "4K" : `${lines}p`);
 
@@ -41,6 +41,16 @@ export function pastClip(limit: number, duration: number, playedSecs: number | n
  */
 export function undecoded(error: string): boolean {
   return /format_unsupported|ERROR_CODE_DECODER_INIT_FAILED|ERROR_CODE_DECODING_F|can't decode the picture|could not be decoded/.test(error);
+}
+
+/**
+ * How a try that ended badly is reported. `onlyIt`: the source alone is to blame, not its add-on.
+ * `unshown`: its file came, and this device can't show it. `credited`: it was reported as played.
+ */
+export function wentBadly({ onlyIt, unshown, credited }: { onlyIt: boolean; unshown: boolean; credited: boolean }): Went {
+  if (onlyIt) return "too_big";
+  if (unshown) return "undecoded";
+  return credited ? "broke" : "failed";
 }
 
 /**

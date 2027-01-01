@@ -19,14 +19,15 @@ fn prefs_for(state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
 
 /// The add-ons are asked in the background: whoever waits may stop before the last answers. Once it
 /// is over, how each of them answered is written down.
-fn in_background(app: &AppHandle) -> impl Fn(BoxFuture<()>) + use<> {
+pub(super) fn in_background(app: &AppHandle) -> impl Fn(BoxFuture<()>) + use<> {
     let app = app.clone();
     move |work| {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             work.await;
             let state = app.state::<AppState>();
-            sources::keep_heard(&state.store, &state.client);
+            let addons = state.enabled_addons().await;
+            sources::keep_heard(&state.store, &state.client, &addons).await;
         });
     }
 }
@@ -53,7 +54,7 @@ pub async fn auto_sources(
     let mut prefs = prefs_for(&state, &id, binge);
     prefs.secs = minutes.map(|m| m * 60.0);
     let addons = state.enabled_addons().await;
-    let down = sources::down(&state.store.lock().unwrap(), &addons);
+    let down = sources::down(&state.store, &state.client, &addons);
     let ask = Ask {
         client: &state.client,
         addons: &addons,
@@ -85,9 +86,7 @@ pub async fn auto_sources(
 #[tauri::command]
 pub async fn addons_answer(state: Shared<'_>) -> CmdResult<bool> {
     let addons = state.enabled_addons().await;
-    let answers = state.client.any_answers(&addons).await;
-    sources::keep_heard(&state.store, &state.client);
-    Ok(answers)
+    Ok(state.client.any_answers(&addons).await)
 }
 
 /// Gather `id`'s links ahead of time (the title whose page is open, or the next episode during
@@ -103,7 +102,7 @@ pub async fn prefetch_sources(
     state.check_kids_title(&kind, &id).await?;
     let prefs = prefs_for(&state, &id, None);
     let addons = state.enabled_addons().await;
-    let down = sources::down(&state.store.lock().unwrap(), &addons);
+    let down = sources::down(&state.store, &state.client, &addons);
     let ask = Ask {
         client: &state.client,
         addons: &addons,
