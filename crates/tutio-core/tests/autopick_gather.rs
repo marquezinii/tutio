@@ -76,7 +76,7 @@ async fn gather(
     usable: impl Fn(&Stream) -> bool,
     good: impl Fn(&Stream) -> bool,
 ) -> Heard {
-    let (gathering, work) = Gathering::start(client, addons, kind, id);
+    let (gathering, work) = Gathering::start(client, addons, kind, id, &[]);
     tokio::spawn(work);
     let worth = |f: &Found| {
         let of = |s: &Stream| match (usable(s), good(s)) {
@@ -153,6 +153,32 @@ async fn a_good_first_answer_does_not_wait_long() {
     assert_eq!(found.len(), 1);
     // Reported in the person's addon order, whatever order they answered in.
     assert_eq!(found[0].position, 1);
+}
+
+/// An add-on that is down is asked all the same, and only waited for while nobody else has
+/// anything; the others are waited for as ever.
+#[tokio::test]
+async fn nobody_waits_for_an_add_on_that_is_down() {
+    let client = AddonClient::default();
+    let (_a, weak) = addon(&client, CAM, Duration::ZERO).await;
+    let (_b, slow) = addon(&client, CAM, Duration::from_millis(500)).await;
+    let (_c, down) = addon(&client, GOOD, Duration::from_millis(1500)).await;
+    let (_d, empty) = addon(&client, "[]", Duration::ZERO).await;
+    let known = [down.transport_url.clone()];
+    let wait = async |addons: &[Addon], known: &[String]| {
+        let (gathering, work) = Gathering::start(&client, addons, "movie", "tt1", known);
+        tokio::spawn(work);
+        let found = gathering.wait(timing(), |_| Worth::Usable).await;
+        Heard { found, gathering }
+    };
+    let addons = [down.clone(), weak, slow];
+    let heard = wait(&addons, &known).await;
+    let positions: Vec<_> = heard.found.iter().map(|f| f.position).collect();
+    assert_eq!(positions, [1, 2]);
+    assert_eq!(heard.late().await, 1, "it is back, and joins the others");
+    assert_eq!(wait(&addons, &[]).await.found.len(), 3);
+    // Its answer is the only one left to hope for.
+    assert_eq!(wait(&[empty, down], &known).await.found.len(), 1);
 }
 
 #[tokio::test]
@@ -367,6 +393,7 @@ async fn the_batch_waits_for_a_source_this_device_plays() {
             prefs,
             browser,
             timing: quick(),
+            down: &[],
         };
         let batch = next_batch(&Arc::default(), ask, &[]).await;
         assert_eq!(batch, ["https://cdn.example.com/ok.mp4"]);
@@ -390,6 +417,7 @@ async fn an_emptied_batch_waits_for_the_add_ons_still_asking() {
         prefs: &prefs,
         browser: None,
         timing: quick(),
+        down: &[],
     };
     let cache = Arc::default();
     let first = next_batch(&cache, ask, &[]).await;
@@ -427,6 +455,7 @@ async fn a_play_joins_the_gathering_its_page_started() {
             grace_best: Duration::from_millis(600),
             ..Timing::default()
         },
+        down: &[],
     };
     let cache: Arc<SourceCache> = Arc::default();
     let page = cache.gathering(&ask, |work| {
@@ -468,6 +497,7 @@ async fn a_title_nobody_had_is_asked_for_again() {
         prefs: &prefs,
         browser: None,
         timing: quick(),
+        down: &[],
     };
     let cache: Arc<SourceCache> = Arc::default();
     assert!(next_batch(&cache, ask, &[]).await.is_empty());
@@ -480,7 +510,7 @@ async fn a_title_nobody_had_is_asked_for_again() {
 async fn a_gathering_cut_short_lets_go_of_whoever_waits() {
     let client = AddonClient::default();
     let (_a, slow) = addon(&client, GOOD, Duration::from_secs(30)).await;
-    let (gathering, work) = Gathering::start(&client, &[slow], "movie", "tt1");
+    let (gathering, work) = Gathering::start(&client, &[slow], "movie", "tt1", &[]);
     let task = tokio::spawn(work);
     let waiting = tokio::spawn(async move { gathering.wait_for_all().await.len() });
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -507,6 +537,7 @@ async fn an_add_on_that_was_down_is_asked_again_later() {
         prefs: &prefs,
         browser: None,
         timing: quick(),
+        down: &[],
     };
     let cache: Arc<SourceCache> = Arc::new(SourceCache::asking_again_after(Duration::ZERO));
     let page = cache.gathering(&ask, |work| {
@@ -543,6 +574,7 @@ async fn nothing_playable_is_no_memory_to_keep() {
         prefs: &prefs,
         browser: None,
         timing: quick(),
+        down: &[],
     };
     let cache: Arc<SourceCache> = Arc::default();
     let page = cache.gathering(&ask, |work| {
@@ -576,6 +608,7 @@ async fn silence_is_not_an_answer() {
             prefs: &prefs,
             browser: None,
             timing: quick(),
+            down: &[],
         };
         let cache: Arc<SourceCache> = Arc::default();
         cache
@@ -615,6 +648,7 @@ async fn the_list_reuses_what_was_gathered() {
         prefs: &prefs,
         browser: None,
         timing: quick(),
+        down: &[],
     };
     let page = cache.gathering(&ask, |work| {
         tokio::spawn(work);
@@ -724,6 +758,7 @@ fn film_of<'a>(client: &'a AddonClient, addons: &'a [Addon], prefs: &'a Prefs) -
         prefs,
         browser: None,
         timing: quick(),
+        down: &[],
     }
 }
 

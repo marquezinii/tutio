@@ -327,6 +327,46 @@ fn a_look_saves_failures_where_many_are_dead() {
     assert!(looked.share(Verdict::Good) + 0.01 >= labels.share(Verdict::Good));
 }
 
+/// An add-on that never answers holds every start back until the others' time is over; once it is
+/// known to be down nobody waits for it. Believing it of one that is back costs next to nothing.
+/// The table is in `docs/source-health.md`.
+#[test]
+fn nobody_waits_for_an_add_on_that_is_down() {
+    println!("\n### One add-on more, and it is down ({CORPUS} evenings)\n");
+    println!("| the add-on | good | median s | p90 s | resolution as asked |");
+    println!("|---|---|---|---|---|");
+    let row = |name: &str, change: &dyn Fn(usize, &mut Scenario)| {
+        let mut corpus = world::generated(CORPUS, SEED);
+        let mut t = Totals::default();
+        for (i, s) in corpus.iter_mut().enumerate() {
+            change(i, s);
+            t.add(s, &sim::play(s, Strategy::V2));
+        }
+        println!(
+            "| {name} | {} | {:.1} | {:.1} | {} |",
+            pct(t.share(Verdict::Good)),
+            t.percentile(0.5),
+            t.percentile(0.9),
+            ratio(t.fit),
+        );
+        t
+    };
+    let none = row("there is none", &|_, _| {});
+    let waited = row("silent, and waited for", &|_, s| {
+        s.addons.push(world::Addon::silent(false));
+    });
+    let known = row("silent, and known to be down", &|_, s| {
+        s.addons.push(world::Addon::silent(true));
+    });
+    let back = row("one of theirs, back and believed down", &|i, s| {
+        let one = i % s.addons.len();
+        s.addons[one].down = true;
+    });
+    assert!(known.percentile(0.5) < waited.percentile(0.5));
+    assert!(known.share(Verdict::Good) + 0.01 >= waited.share(Verdict::Good));
+    assert!(back.share(Verdict::Good) + 0.01 >= none.share(Verdict::Good));
+}
+
 /// Diagnosis: the evenings where v1 did well and today's choice did not, side by side.
 #[test]
 #[ignore = "diagnosis: run with --ignored --nocapture"]

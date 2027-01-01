@@ -58,6 +58,9 @@ pub struct Ask<'a> {
     /// What this browser decodes (the web version); `None` in the apps.
     pub browser: Option<&'a BrowserCaps>,
     pub timing: Timing,
+    /// The add-ons that stopped answering ([`down`]): asked like the others, and not waited for
+    /// with something to play in hand.
+    pub down: &'a [String],
 }
 
 impl Ask<'_> {
@@ -140,7 +143,8 @@ impl SourceCache {
             }
             return g;
         }
-        let (gathering, work) = Gathering::start(ask.client, ask.addons, ask.kind, ask.id);
+        let (gathering, work) =
+            Gathering::start(ask.client, ask.addons, ask.kind, ask.id, ask.down);
         entries.push((key, gathering.clone()));
         if entries.len() > KEEP {
             entries.remove(0);
@@ -488,6 +492,15 @@ pub fn health(
 ) -> Result<Vec<AddonHealth>> {
     keep_heard(store, client);
     store.lock().unwrap().health(addons, utc_offset)
+}
+
+/// Which of `addons` stopped answering and weren't heard of since, by their addresses: nobody with
+/// something to play waits for them ([`Ask::down`]).
+pub fn down(store: &Store, addons: &[Addon]) -> Vec<String> {
+    store.down(addons).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "source health unreadable, waiting for every add-on");
+        Vec::new()
+    })
 }
 
 /// Forgets what was learned and seen of the sources (Settings, **Reset source history**).
@@ -886,6 +899,7 @@ mod tests {
                 prefs: &prefs,
                 browser: None,
                 timing: Timing::default(),
+                down: &[],
             };
             // Nothing is known of what else there was: nothing to learn from.
             cache.picked(&store, &here(), &ask, &uhd).unwrap();
@@ -1003,6 +1017,8 @@ mod tests {
         let told = read();
         assert_eq!((told[0].state, told[0].asked), (HealthState::Down, 3));
         assert_eq!(told[0].troubles[0].trouble, Trouble::Broken);
+        let gone = || down(&store.lock().unwrap(), &addons);
+        assert_eq!(gone(), [broken.transport_url.as_str()]);
         let fine = &told[1];
         assert_eq!((fine.state, fine.answered), (HealthState::Good, 3));
         assert!(fine.answer_ms.is_some());
@@ -1015,6 +1031,7 @@ mod tests {
         client.streams(&addons[1], "movie", "tt1").await.unwrap();
         forget_history(&store, &client, &cache).unwrap();
         assert!(read().iter().all(|a| a.asked == 0 && a.played == 0));
+        assert!(gone().is_empty());
     }
 
     /// A film left on another network than it played on says nothing of either.

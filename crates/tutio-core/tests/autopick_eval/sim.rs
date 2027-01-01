@@ -12,7 +12,7 @@ use tutio_core::autopick::{
 use tutio_core::types::Stream;
 
 use crate::v1;
-use crate::world::{Outcome, Picture, Scenario, Truth};
+use crate::world::{Addon, Outcome, Picture, Scenario, Truth};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Strategy {
@@ -132,13 +132,12 @@ fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) 
             .map(|(_, t)| *t)
             .min()
     };
-    // Everyone answered, or gave up.
-    let last = s
-        .addons
-        .iter()
-        .map(|a| a.answer_ms.min(timeout))
-        .max()
-        .unwrap_or(0);
+    // Everyone answered, or gave up; and everyone who is waited for with something in hand.
+    let last_of = |whom: &dyn Fn(&&Addon) -> bool| {
+        let all = s.addons.iter().filter(whom);
+        all.map(|a| a.answer_ms.min(timeout)).max().unwrap_or(0)
+    };
+    let (mut last, last_awaited) = (last_of(&|_| true), last_of(&|a| !a.down));
     let deadline = if strategy.new_window() {
         let (timing, history) = (Timing::default(), history_v2(s));
         answered
@@ -151,7 +150,9 @@ fn window(s: &Scenario, strategy: Strategy, prefs: &Prefs) -> (u64, Vec<usize>) 
                     Worth::Best => timing.grace_best,
                 };
                 // It may come after the limit: the wait ends with it.
-                Some((came + grace.as_millis() as u64).min(LIMIT).max(came))
+                let until = (came + grace.as_millis() as u64).min(LIMIT).max(came);
+                last = last.min(last_awaited.max(came));
+                Some(until)
             })
             .min()
             // Nothing this device would try: every addon is waited for.

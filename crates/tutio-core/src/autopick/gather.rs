@@ -72,8 +72,9 @@ pub struct Gathering {
 struct State {
     /// The answers that had links, in the order they came, and when.
     answers: Vec<(Instant, Found)>,
-    /// Requests on their first try: with something to play, a second one isn't waited for.
-    first: usize,
+    /// The places of the addons whose answer is waited for with something to play in hand: one
+    /// that is down isn't, nor is anybody's second try.
+    awaited: Vec<usize>,
     /// Every request still out.
     pending: usize,
     /// The addons that gave no answer in the end, and when the last of them gave up.
@@ -98,7 +99,8 @@ struct Finish(Arc<Gathering>);
 impl Drop for Finish {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
-        (state.first, state.pending) = (0, 0);
+        state.awaited.clear();
+        state.pending = 0;
         state.tell();
     }
 }
@@ -125,25 +127,29 @@ fn ask(
 }
 
 impl Gathering {
-    /// Ask every addon that can serve `id` at once; one that fails is asked once more. The
-    /// future does the asking: the caller runs it in the background, whoever waits.
+    /// Ask every addon that can serve `id` at once; one that fails is asked once more. Those in
+    /// `down` (addresses) too, as they may be back, but nobody with something to play waits for
+    /// them. The future does the asking: the caller runs it in the background, whoever waits.
     pub fn start(
         client: &AddonClient,
         addons: &[Addon],
         kind: &str,
         id: &str,
+        down: &[String],
     ) -> (Arc<Self>, BoxFuture<()>) {
-        let jobs = addons
-            .iter()
-            .enumerate()
-            .filter(|(_, a)| a.supports(Resource::Stream, kind, id))
+        let asked = || {
+            let all = addons.iter().enumerate();
+            all.filter(|(_, a)| a.supports(Resource::Stream, kind, id))
+        };
+        let jobs = asked()
             .map(|(position, a)| ask(client, (kind, id), position, a.clone(), false))
             .collect::<FuturesUnordered<_>>();
+        let awaited = asked().filter(|(_, a)| !down.contains(&a.transport_url));
         let gathering = Arc::new(Self {
             started: Instant::now(),
             state: Mutex::new(State {
                 answers: Vec::new(),
-                first: jobs.len(),
+                awaited: awaited.map(|(position, _)| position).collect(),
                 pending: jobs.len(),
                 failed: Vec::new(),
                 failed_at: None,
@@ -191,10 +197,7 @@ impl Gathering {
         rt::boxed(async move {
             while let Some((position, addon, again, result)) = jobs.next().await {
                 let mut state = done.0.state.lock().unwrap();
-                if !again {
-                    // Those asked again later were never counted.
-                    state.first = state.first.saturating_sub(1);
-                }
+                state.awaited.retain(|p| *p != position);
                 match result {
                     Ok(streams) if !streams.is_empty() => state.answers.push((
                         Instant::now(),
@@ -252,7 +255,7 @@ impl Gathering {
     }
 
     /// The sources, once waiting longer isn't worth it: every addon answered, or one brought
-    /// something `worth` playing and the others had their time ([`Timing`]) since. With
+    /// something `worth` playing and the others had their time ([`Timing`]) since, or are down. With
     /// nothing worth playing yet there is no wait to cut short: any addon still asking may be
     /// the one that has it.
     pub async fn wait(&self, timing: Timing, worth: impl Fn(&Found) -> Worth) -> Vec<Found> {
@@ -271,8 +274,8 @@ impl Gathering {
                     deadline = Some(deadline.map_or(until, |d| d.min(until)));
                 }
                 judged = state.answers.len();
-                let over =
-                    deadline.is_some_and(|until| state.first == 0 || until <= Instant::now());
+                let over = deadline
+                    .is_some_and(|until| state.awaited.is_empty() || until <= Instant::now());
                 if over || state.pending == 0 {
                     return Self::found(&state);
                 }

@@ -19,7 +19,8 @@ fontes dele ou da internet de casa. O modo automático já aprende quem costuma 
 | De onde vem | só do que tocou ou não | também de como o add-on respondeu: quanto levou e por que falhou |
 | Tabelas | `source_stats`, `link_stats`, `source_habits` | `source_health` |
 
-A saúde **não muda a nota nem as esperas** do modo automático: só mostra.
+A saúde **não muda a nota** de nenhuma fonte. O modo automático só usa dela uma coisa: não espera por um add-on
+que está fora do ar ([abaixo](#o-automático-não-espera-por-quem-está-fora-do-ar)).
 
 ## O que se mede
 
@@ -56,6 +57,31 @@ dizer que ele caiu. Uma resposta qualquer desfaz a sequência na hora. Os 6 s s�
 espera pelos outros com algo para tocar na mão (`autopick::Timing::grace_weak`): quem leva mais quase sempre
 chega tarde.
 
+## O automático não espera por quem está fora do ar
+
+Com algo para tocar na mão, o modo automático ainda dá aos outros add-ons de 1 a 6 s, porque um deles pode ter
+coisa melhor (R-PLAY-2). Um add-on fora do ar e mudo gastava esse tempo inteiro em todo filme. Agora, quem
+falhou nos 3 últimos pedidos **é pedido como os outros, mas ninguém espera por ele**:
+
+- **Se nenhum outro tem nada, espera-se por ele como antes**: a resposta dele é a única que resta.
+- **Se ele voltou**, a resposta entra na lista para a próxima tentativa, e desfaz a sequência: no filme seguinte ele
+  já é esperado.
+- **Vale por 3 h desde a última falha**, mais ou menos uma noite. Na seguinte espera-se por ele uma vez, porque ele
+  pode ter voltado.
+
+No simulador do modo automático (`autopick_eval`, 400 noites, sem a página do título aberta antes), com um add-on
+mudo a mais em cada noite:
+
+| O add-on a mais | Noites boas | Mediana até a imagem | As 10 % mais lentas |
+|---|---|---|---|
+| não existe | 95,0 % | 5,9 s | 16,4 s |
+| mudo, e espera-se por ele (antes) | 95,0 % | 6,9 s | 18,5 s |
+| mudo, e sabe-se que caiu (agora) | 95,0 % | **5,9 s** | **16,4 s** |
+| nenhum; um dos que havia voltou e ainda é dado como caído | 94,5 % | 5,9 s | 16,4 s |
+
+A última linha é o preço de errar o palpite em todas as noites: 2 noites boas em 400. Quem falha na hora (um erro
+503, por exemplo) nunca segurou ninguém; o ganho é com quem não responde nada.
+
 ## Onde fica, e por quanto tempo
 
 - **Só neste aparelho.** Não sincroniza, não entra no backup e não é enviado a ninguém.
@@ -69,17 +95,19 @@ O banco guarda somas, não cada pedido: são no máximo 13 linhas por add-on a c
 ## Onde está cada parte
 
 - `crates/tutio-core/src/health.rs`: a regra inteira: os tipos de problema, a dúvida sobre a internet (`Log`) e o
-  veredito (`health`).
+  veredito (`health`), e quem está fora do ar (`is_down`).
 - `crates/tutio-core/src/store/health.rs`: a tabela `source_health`.
 - `crates/tutio-core/src/addon.rs` `streams`: mede cada resposta. `sources.rs` `keep_heard` a grava ao fim da
-  busca; `report` e `ran` gravam o que o player contou.
+  busca; `report` e `ran` gravam o que o player contou; `down` diz por quem não esperar, e
+  `autopick/gather.rs` `awaited` não espera.
 - Comando `sources_health`: `crates/tutio-shell/src/commands/sources.rs` no Windows,
   `crates/tutio-web/src/play.rs` no navegador.
 - `packages/ui/src/lib/addonHealth.ts` (as palavras e os números) e `components/AddonHealth.svelte` (a tela).
 
 Testes: os de `health.rs`, `store/health.rs` e `sources.rs`
-(`health_comes_from_the_answers_and_from_the_player`, com add-ons de mentira), `addonHealth.test.ts` e
-`packages/ui/e2e/smoke.spec.ts`. Para ver a tela sem add-on nenhum: `pnpm ui:dev` e `/addons?seed`, com
+(`health_comes_from_the_answers_and_from_the_player`, com add-ons de mentira), os
+`nobody_waits_for_an_add_on_that_is_down` de `tests/autopick_gather.rs` e de `tests/autopick_eval` (a tabela acima),
+`addonHealth.test.ts` e `packages/ui/e2e/smoke.spec.ts`. Para ver a tela sem add-on nenhum: `pnpm ui:dev` e `/addons?seed`, com
 `&health=down` ou `&health=new`.
 
 ## Limites

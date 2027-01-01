@@ -4,7 +4,7 @@
 //!
 //! This is what happened, with its dates, for a person to read. What automatic mode believes of a
 //! source is another record (`autopick::learn`), which fades, shares the blame of a failure and
-//! has no dates.
+//! has no dates. All it takes from here is whom not to wait for ([`is_down`]).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -28,6 +28,9 @@ const ENOUGH_ASKED: i64 = 3;
 /// As many failures in a row, and nobody is there. One search asks a failing add-on twice: this
 /// takes another search too.
 const DOWN_AFTER: i64 = 3;
+/// For so many hours since its last failure it is believed to be down still, and nobody with
+/// something to play waits for it: an evening. The next one waits once more, as it may be back.
+const DOWN_FOR_HOURS: i64 = 3;
 /// It fails often when it leaves more than one in five unanswered, of at least so many.
 const FAILING_BELOW: f64 = 0.8;
 const ENOUGH_TO_FAIL: i64 = 5;
@@ -332,6 +335,14 @@ impl Sums {
             answer_ms: self.average(What::is_answer),
         }
     }
+}
+
+/// Whether an add-on is believed to be down at `now` (Unix seconds), from its failures since it
+/// last answered: the hour and how many.
+pub(crate) fn is_down(failures: &[(i64, i64)], now: i64) -> bool {
+    let hour = now.div_euclid(HOUR_SECS);
+    let lately = |(at, _): &(i64, i64)| (0..=DOWN_FOR_HOURS).contains(&(hour - at));
+    failures.iter().any(lately) && failures.iter().map(|(_, n)| n).sum::<i64>() >= DOWN_AFTER
 }
 
 /// The health of the add-on at `addon_url` at `now` (Unix seconds), from what was kept of it.

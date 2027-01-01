@@ -91,6 +91,22 @@ impl Store {
         addons.iter().filter(gives_sources).map(of).collect()
     }
 
+    /// The addresses of those of `addons` that are down ([`health::is_down`]).
+    pub fn down(&self, addons: &[Addon]) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT hour, streak FROM source_health WHERE addon = ?1 AND streak > 0")?;
+        let mut down = Vec::new();
+        for url in addons.iter().map(|a| &a.transport_url) {
+            let failures = stmt.query_map([mark(url)], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let failures: Vec<(i64, i64)> = failures.collect::<rusqlite::Result<_>>()?;
+            if health::is_down(&failures, now()) {
+                down.push(url.clone());
+            }
+        }
+        Ok(down)
+    }
+
     /// Forgets what is older than the days shown (called at startup).
     pub(super) fn prune_health(&self) -> Result<usize> {
         // One day more: the first one shown is whole.
@@ -167,6 +183,26 @@ mod tests {
         assert_eq!(state(), HealthState::Down);
         s.record_health(&[event(What::Nothing, 900)]).unwrap();
         assert_eq!(state(), HealthState::Good);
+    }
+
+    /// Down for the evening: until it answers, or until so long passed that it may be back.
+    #[test]
+    fn an_add_on_is_down_for_an_evening_at_most() {
+        let addons = [addon(A, "stream"), addon("https://b/", "stream")];
+        let failed = |hours_ago: i64| Event {
+            at: now() - hours_ago * HOUR_SECS,
+            ..event(What::Failed(Trouble::Timeout), 20_000)
+        };
+        let down = |events: &[Event]| {
+            let s = with(&addons);
+            s.record_health(events).unwrap();
+            s.down(&addons).unwrap()
+        };
+        assert!(down(&[failed(0), failed(0)]).is_empty());
+        assert_eq!(down(&[failed(50), failed(50), failed(3)]), [A]);
+        assert!(down(&[failed(5), failed(5), failed(5)]).is_empty());
+        let back = event(What::Nothing, 900);
+        assert!(down(&[failed(0), failed(0), failed(0), back]).is_empty());
     }
 
     #[test]

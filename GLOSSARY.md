@@ -274,7 +274,8 @@ _Avoid_: stats, telemetry
 **Source health** (saúde das fontes):
 How each **Add-on** that gives **Sources** has been doing on one **Device** over the last 30 days: how
 often and how fast it answered, what went wrong, how its **Sources** played. Shown on the Add-ons
-page for a person to read; the ranking goes by the **Source history**. It never leaves the device.
+page for a person to read; the ranking goes by the **Source history**, and all **Automatic mode**
+takes from here is not to wait for an **Add-on** that is down. It never leaves the device.
 _Avoid_: status, uptime, monitoring
 
 ## Watching history

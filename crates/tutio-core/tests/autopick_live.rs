@@ -54,6 +54,7 @@ async fn tonight() {
             prefs: &prefs,
             browser: None,
             timing: Timing::default(),
+            down: &[],
         };
         let cache = SourceCache::default();
         let started = Instant::now();

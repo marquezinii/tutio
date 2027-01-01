@@ -122,7 +122,7 @@ depois de uma parada, espera ter o bastante para não parar de novo em seguida.
 
 O **Source Health Engine** mostra de quem é a culpa. A página Addons diz como cada addon de fontes foi nos
 últimos 30 dias: quantas vezes e em quanto tempo respondeu, o que deu errado e como as fontes dele
-tocaram. Nada disso sai do seu aparelho.
+tocaram. O modo automático não espera por um que está fora do ar. Nada disso sai do seu aparelho.
 
 ## Roadmap
 

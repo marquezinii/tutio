@@ -122,7 +122,7 @@ further ahead, and after a stop it waits for enough not to stop again right away
 
 **Source Health Engine** tells you whose fault it is. The Add-ons page says how each source add-on has been
 doing over the last 30 days: how often and how fast it answered, what went wrong and how its sources
-played. None of it leaves your device.
+played. Automatic mode doesn't wait for one that is down. None of it leaves your device.
 
 ## Roadmap
 

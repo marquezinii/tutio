@@ -135,6 +135,7 @@ impl Web {
         let mut prefs = self.source_prefs(&id, binge);
         prefs.secs = minutes.map(|m| m * 60.0);
         let (addons, caps) = (self.enabled_addons(), self.caps());
+        let down = sources::down(&self.store.lock().unwrap(), &addons);
         let ask = Ask {
             client: &self.client,
             addons: &addons,
@@ -143,6 +144,7 @@ impl Web {
             prefs: &prefs,
             browser: Some(&caps),
             timing: Timing::default(),
+            down: &down,
         };
         let history = sources::history(&self.store.lock().unwrap(), &self.here());
         let exclude = exclude.unwrap_or_default();
@@ -182,6 +184,7 @@ impl Web {
             .await?;
         let prefs = self.source_prefs(&id, None);
         let (addons, caps) = (self.enabled_addons(), self.caps());
+        let down = sources::down(&self.store.lock().unwrap(), &addons);
         let ask = Ask {
             client: &self.client,
             addons: &addons,
@@ -190,6 +193,7 @@ impl Web {
             prefs: &prefs,
             browser: Some(&caps),
             timing: Timing::default(),
+            down: &down,
         };
         let gathering = self.sources.gathering(&ask, |work| self.ask_behind(work));
         Ok(gathering.wait_for_all().await.len())
@@ -223,6 +227,7 @@ impl Web {
                 prefs: &prefs,
                 browser: Some(&caps),
                 timing: Timing::default(),
+                down: &[],
             };
             let store = self.store.lock().unwrap();
             let picked = self.sources.picked(&store, &here, &ask, &source);

@@ -66,6 +66,18 @@ pub struct Addon {
     /// When its answer arrives; past 12 s it never counts.
     pub answer_ms: u64,
     pub links: Vec<Link>,
+    /// Believed to be down: asked, and not waited for with something to play in hand.
+    pub down: bool,
+}
+
+impl Addon {
+    /// One that never answers: its request ends with its time.
+    pub fn silent(down: bool) -> Self {
+        Self {
+            down,
+            ..addon("silent", 20_000, Vec::new())
+        }
+    }
 }
 
 /// An addon's past with one kind of link, as the store keeps it.
@@ -173,6 +185,7 @@ fn addon(url: &str, answer_ms: u64, links: Vec<(Stream, Truth)>) -> Addon {
             .into_iter()
             .map(|(stream, truth)| Link { stream, truth })
             .collect(),
+        down: false,
     }
 }
 
@@ -1145,6 +1158,7 @@ fn one(m: &Model, rng: &mut Rng, index: usize) -> Scenario {
         addons.push(Addon {
             url,
             answer_ms,
+            down: false,
             links,
         });
     }

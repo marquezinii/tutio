@@ -53,6 +53,7 @@ pub async fn auto_sources(
     let mut prefs = prefs_for(&state, &id, binge);
     prefs.secs = minutes.map(|m| m * 60.0);
     let addons = state.enabled_addons().await;
+    let down = sources::down(&state.store.lock().unwrap(), &addons);
     let ask = Ask {
         client: &state.client,
         addons: &addons,
@@ -61,6 +62,7 @@ pub async fn auto_sources(
         prefs: &prefs,
         browser: None,
         timing: Timing::default(),
+        down: &down,
     };
     let here = state.here(&app).await;
     let history = sources::history(&state.store.lock().unwrap(), &here);
@@ -101,6 +103,7 @@ pub async fn prefetch_sources(
     state.check_kids_title(&kind, &id).await?;
     let prefs = prefs_for(&state, &id, None);
     let addons = state.enabled_addons().await;
+    let down = sources::down(&state.store.lock().unwrap(), &addons);
     let ask = Ask {
         client: &state.client,
         addons: &addons,
@@ -109,6 +112,7 @@ pub async fn prefetch_sources(
         prefs: &prefs,
         browser: None,
         timing: Timing::default(),
+        down: &down,
     };
     let gathering = state.sources.gathering(&ask, in_background(&app));
     Ok(gathering.wait_for_all().await.len())
@@ -138,6 +142,7 @@ pub async fn source_report(
             prefs: &prefs,
             browser: None,
             timing: Timing::default(),
+            down: &[],
         };
         let store = state.store.lock().unwrap();
         let picked = state.sources.picked(&store, &here, &ask, &source);
