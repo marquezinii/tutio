@@ -6,9 +6,10 @@
   import { api, inWeb, listen } from "#lib/api.ts";
   import { addonLink } from "#lib/addonLink.svelte.ts";
   import { CINEMETA } from "#lib/catalogs.ts";
+  import AddonHealth from "#lib/components/AddonHealth.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import { typeLabel } from "#lib/playback.svelte.ts";
-  import type { Addon, AddonsAccess } from "#lib/types.ts";
+  import type { Addon, AddonHealth as Health, AddonsAccess } from "#lib/types.ts";
   import type { MessageKey } from "#lib/i18n/en.ts";
 
   let addons = $state<Addon[]>([]);
@@ -28,14 +29,25 @@
   let loaded = $state(false);
   // New orders on their way to the database: until they are there, the list on screen is right.
   let ordering = 0;
-  const load = () =>
+  // How each source add-on has been doing here (R-ADD-12), by its address; the page does without.
+  let health = $state.raw<Record<string, Health>>({});
+  const loadHealth = () =>
     api
+      .sourcesHealth()
+      .then((all) => (health = Object.fromEntries(all.map((h) => [h.addonUrl, h]))))
+      .catch(() => {});
+  const load = () => {
+    loadHealth();
+    return api
       .addons()
       .then((a) => {
         if (!ordering) addons = a;
         loaded = true;
       })
       .catch((e) => (error = String(e)));
+  };
+  // The add-on whose health is open: its buttons stay by its name.
+  let opened = $state<Record<string, boolean>>({});
   const loadAccess = () => api.addonsAccess().then((a) => (access = a)).catch(() => {});
   $effect(() => {
     load();
@@ -228,7 +240,7 @@
   <p class="said" role="status">{place}</p>
   <ul>
     {#each addons as a, i (a.transportUrl)}
-      <li class:off={!a.enabled} class:wraps={armed === a.transportUrl}>
+      <li class:off={!a.enabled} class:wraps={armed === a.transportUrl} class:tall={opened[a.transportUrl]}>
         {#if editable}
         <div class="order">
           <button class="icon-btn mini" onclick={(e) => move(e.currentTarget, i, -1)} disabled={i === 0} aria-label={t("addons.moveUp", { name: a.manifest.name })}>
@@ -253,6 +265,7 @@
             {#each a.manifest.types as ty, i (`${ty}:${i}`)}<span>{typeLabel(ty)}</span>{/each}
             {#if a.manifest.behaviorHints.p2p}<span>p2p</span>{/if}
           </div>
+          {#if health[a.transportUrl]}<AddonHealth health={health[a.transportUrl]} bind:open={() => opened[a.transportUrl] ?? false, (v) => (opened[a.transportUrl] = v)} />{/if}
         </div>
         {#if editable}
         {@const setup = a.manifest.behaviorHints.configurable ? setupPage(a.transportUrl) : null}
@@ -439,6 +452,9 @@
     border-radius: var(--radius-l);
     background: var(--ink-2);
   }
+  li.tall {
+    align-items: flex-start;
+  }
   /* The words for the second tap, on a line of their own: the bin stays under the finger. */
   li.wraps {
     flex-wrap: wrap;
@@ -533,9 +549,11 @@
     opacity: 0.25;
     cursor: default;
   }
+  /* As tall as the bin beside it, so the two stay level in a card with its health open. */
   .switch {
     display: flex;
     align-items: center;
+    min-height: 40px;
     cursor: pointer;
   }
   .switch input {

@@ -12,6 +12,7 @@ pub mod clock;
 pub mod episodes;
 pub mod error;
 pub mod for_you;
+pub mod health;
 pub mod import;
 pub mod keys;
 pub mod kids;

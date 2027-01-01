@@ -73,15 +73,17 @@ interface HomeOptions {
   fullHistory?: boolean;
   /** The sources are torrents. */
   torrents?: boolean;
+  /** How the source add-on has been doing: `down`, `new` or, without it, well (R-ADD-12). */
+  health?: string;
 }
 
 /** Opens the app with the mock's sample data, past "Who's watching?" when it shows. */
 async function openHome(
   page: Page,
-  { wide = false, episodes = false, fail = "", touch = false, noSource = false, fullHistory = false, torrents = false }: HomeOptions = {},
+  { wide = false, episodes = false, fail = "", touch = false, noSource = false, fullHistory = false, torrents = false, health = "" }: HomeOptions = {},
 ) {
   await fixedCinemeta(page, wide, episodes);
-  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory", torrents && "torrents"]
+  const query = ["seed", fail && `fail=${fail}`, noSource && "nosource", fullHistory && "fullhistory", torrents && "torrents", health && `health=${health}`]
     .filter(Boolean)
     .join("&");
   await page.goto(`/?${query}`);
@@ -1346,6 +1348,29 @@ test("an install link fills in the address and waits for the person, never over 
   await expect(tried).toHaveCount(0);
   await page.locator("form").getByRole("button", { name: "Install" }).click();
   await expect(tried).toBeVisible();
+});
+
+test("a source add-on says how it has been answering and, opened, what went wrong and when", async ({ page }) => {
+  await openHome(page, { health: "down" });
+  await page.getByRole("link", { name: "Add-ons" }).first().click();
+  // Only the one that gives sources has a health: Cinemeta gives none.
+  const line = page.locator("main li summary");
+  await expect(line).toHaveText("Not answering");
+  await expect(page.locator("main li", { has: page.locator("summary") })).toContainText("Preview");
+  const why = page.getByText("8× couldn't be reached");
+  await expect(why).toBeHidden();
+  await line.press("Enter");
+  await expect(why).toBeVisible();
+  await expect(page.getByText("2 days ago")).toBeVisible();
+  // Each day says its own when pointed at; the legend is back when the pointer leaves.
+  const days = page.getByRole("img", { name: /^Last 30 days: \d+ of \d+ requests$/ });
+  const { width, height } = (await days.boundingBox())!;
+  await days.hover({ position: { x: width - 2, y: height / 2 } });
+  await expect(page.getByText(/: 0 of \d+ requests$/)).toBeVisible();
+  await days.hover({ position: { x: 2, y: height / 2 } });
+  await expect(page.getByText(/: 2 of 2 requests, [\d.]+ sec$/)).toBeVisible();
+  await line.hover();
+  await expect(page.getByText("failed", { exact: true })).toBeVisible();
 });
 
 test("an install link waits for \"Who's watching?\" and for the first-launch guide, the last one of many", async ({ page }) => {

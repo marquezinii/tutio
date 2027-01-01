@@ -83,6 +83,7 @@
     "allow-source-report",
     "allow-source-ran",
     "allow-source-stats-clear",
+    "allow-sources-health",
     "allow-start-error",
     "allow-streams",
     "allow-subs-remember",

@@ -11,7 +11,9 @@ use serde::Serialize;
 use serde_json::Value;
 use tutio_core::aggregate::{self, Outcome};
 use tutio_core::autopick::{self, Binge, BrowserCaps, Candidate, Prefs, Timing, Unplayable};
+use tutio_core::health::AddonHealth;
 use tutio_core::player_prefs::PlayerPrefs;
+use tutio_core::rt::BoxFuture;
 use tutio_core::skip::{Chapter, Segment, SkipTimes};
 use tutio_core::sources::{Ask, Here, PickedFor, Report, Watched, Went};
 use tutio_core::subtitles::{self, SubsChoice};
@@ -114,6 +116,7 @@ impl Web {
             let payload = serde_json::json!({ "channel": channel, "result": result, "onlyInApp": only_in_app });
             self.host.emit_with("streams", payload);
         }
+        sources::keep_heard(&self.store, &self.client);
         Ok(count)
     }
 
@@ -145,7 +148,7 @@ impl Web {
         let exclude = exclude.unwrap_or_default();
         self.sources
             .auto_batch(ask, &exclude, beside.as_ref(), ahead, &history, |work| {
-                self.host.spawn(work)
+                self.ask_behind(work)
             })
             .await
             .map_err(|e| e.to_string())
@@ -154,7 +157,19 @@ impl Web {
     /// Whether anything answers out there: asked when a source fails, before it is blamed.
     pub(crate) async fn addons_answer(&self) -> bool {
         let addons = self.enabled_addons();
-        self.client.any_answers(&addons).await
+        let answers = self.client.any_answers(&addons).await;
+        sources::keep_heard(&self.store, &self.client);
+        answers
+    }
+
+    /// The add-ons are asked in the background: whoever waits may stop before the last answers.
+    /// Once it is over, how each of them answered is written down.
+    fn ask_behind(self: &Rc<Self>, work: BoxFuture<()>) {
+        let web = self.clone();
+        self.host.spawn(Box::pin(async move {
+            work.await;
+            sources::keep_heard(&web.store, &web.client);
+        }));
     }
 
     /// Gathers `id`'s sources ahead of time (the title whose page is open, or the next episode
@@ -176,7 +191,7 @@ impl Web {
             browser: Some(&caps),
             timing: Timing::default(),
         };
-        let gathering = self.sources.gathering(&ask, |work| self.host.spawn(work));
+        let gathering = self.sources.gathering(&ask, |work| self.ask_behind(work));
         Ok(gathering.wait_for_all().await.len())
     }
 
@@ -234,9 +249,13 @@ impl Web {
     }
 
     pub(crate) fn source_stats_clear(&self) -> Result<(), String> {
-        let store = self.store.lock().unwrap();
-        self.sources.clear();
-        store.clear_source_history().map_err(err)
+        sources::forget_history(&self.store, &self.client, &self.sources).map_err(err)
+    }
+
+    /// How each installed add-on that gives sources has answered and played here (R-ADD-12).
+    pub(crate) fn sources_health(&self, utc_offset: i32) -> Result<Vec<AddonHealth>, String> {
+        let addons = self.addons.lock().unwrap().clone();
+        sources::health(&self.store, &self.client, &addons, utc_offset).map_err(err)
     }
 
     /// The subtitles for the title playing: the source's own first, then the subtitle add-ons',

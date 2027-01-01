@@ -12,6 +12,9 @@ numbers are stamped by CI when a release is published.
 - **Smart Buffer: fewer stops on a bad connection.** When the connection falters, Tutio loads further
   ahead, and after a stop it waits for enough not to stop again right away. On a good one nothing
   changes.
+- **See how your add-ons are doing.** On the Add-ons page, each one that gives sources says whether it is
+  answering, how fast, what went wrong and how its sources played, with the last 30 days one by one. It
+  all stays on your device.
 - **Automatic mode checks before it chooses.** Tutio looks at the start of the best files first, so it
   skips the ones that don't open, the ten-second notices and the "1080p" that isn't. Fewer failed
   tries before the film starts.

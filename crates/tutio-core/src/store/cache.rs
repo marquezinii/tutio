@@ -211,8 +211,8 @@ impl Store {
     }
 
     /// Drop the records of links, and of the servers behind add-ons, nobody played for
-    /// `max_age_secs` (called at startup), and those of networks long gone ([`NETWORKS_KEPT`]). An
-    /// add-on's own stays.
+    /// `max_age_secs` (called at startup), those of networks long gone ([`NETWORKS_KEPT`]), and the
+    /// days of an add-on's health no longer shown. What was learned of an add-on itself stays.
     pub fn prune_source_records(&self, max_age_secs: i64) -> Result<usize> {
         let before = now() - max_age_secs;
         let servers = self.conn.execute(
@@ -228,13 +228,14 @@ impl Store {
         let links = self
             .conn
             .execute("DELETE FROM link_stats WHERE updated_at < ?1", [before])?;
-        Ok(links + servers)
+        Ok(links + servers + self.prune_health()?)
     }
 
     pub fn clear_source_history(&self) -> Result<()> {
         self.conn.execute("DELETE FROM source_stats", [])?;
         self.conn.execute("DELETE FROM link_stats", [])?;
         self.conn.execute("DELETE FROM source_habits", [])?;
+        self.conn.execute("DELETE FROM source_health", [])?;
         Ok(())
     }
 }

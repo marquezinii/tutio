@@ -2,6 +2,7 @@
 // `node scripts/command-types.mjs`. `In` is what a command takes, `Out` what it answers.
 import type { Channel } from "@tauri-apps/api/core";
 
+export type AddonHealthOut = { addonUrl: string; state: HealthStateOut; asked: number; answered: number; answerMs: number | null; troubles: TroubleCountOut[]; played: number; failed: number; pictureMs: number | null; watchedSecs: number; stops: number; days: HealthDayOut[] };
 export type AddonOut = { transportUrl: string; manifest: ManifestOut; enabled: boolean };
 export type AddonResultOut<T> = { addonName: string; addonUrl: string } & OutcomeOut<T>;
 export type AddonsAccessOut = { editable: boolean; locked: boolean; isMain: boolean; mainName: string; mainId: number | null };
@@ -26,6 +27,8 @@ export type EpisodeRefIn = { season: number; episode: number; released?: string 
 export type ExtraPropOut = { name: string; isRequired: boolean; options: string[] | null; optionsLimit: number | null };
 export type FactsIn = { genres?: string[]; cast?: string[]; director?: string[]; year?: number | null; origin?: string | null; episodes?: number; minutes?: number | null };
 export type ForYouOut = { stale: StaleOut | null; offline: boolean; noCatalogs: boolean; kids: boolean; blocked: KidsBlockOut | null } & PageOut;
+export type HealthDayOut = { asked: number; answered: number; answerMs: number | null };
+export type HealthStateOut = "unknown" | "good" | "slow" | "empty" | "sources_fail" | "failing" | "down";
 export type ImportCountsOut = { watched: number; progress: number; leftOut: number };
 export type ImportOriginsOut = { nuvio: ImportPreviewOut[] | null };
 export type ImportPreviewOut = { name: string; addons: number; library: number; progress: number; watched: number };
@@ -96,6 +99,8 @@ export type TonightOut = { picks: TonightPickOut[]; knows: KnowsOut; moods: Mood
 export type TonightPickOut = { resume: ProgressOut | null } & PickOut;
 export type TrackerInfoOut = { service: ServiceOut; connected: boolean; user: string | null; needsReconnect: boolean; importedAt: number | null; leftOut: number; connecting: ConnectCodeOut | null };
 export type TrailersOut = { local: string[]; other: string[] };
+export type TroubleCountOut = { trouble: TroubleOut; count: number };
+export type TroubleOut = "timeout" | "unreachable" | "refused" | "busy" | "broken" | "garbled";
 export type UpdateStatusOut = { supported: boolean; busy: BusyOut | null; progress: number | null; ready: string | null; upToDate: boolean; error: string | null; blocked: BlockedOut | null; checkedAt: number | null };
 export type VideoOut = { id: string; title: string | null; released: string | null; season: number | null; episode: number | null; thumbnail: string | null; overview: string | null };
 export type ViewedTitleIn = { metaId: string; metaType: string; name: string; facts?: FactsIn };
@@ -178,6 +183,7 @@ export type RustCommands = {
   source_ran: { args: { source: CandidateIn; watched: WatchedIn }; ret: void };
   source_report: { args: { source: CandidateIn; went: WentIn; ms: number; pickedFor?: PickedForIn | null }; ret: void };
   source_stats_clear: { args: void; ret: void };
+  sources_health: { args: { utcOffset: number }; ret: AddonHealthOut[] };
   start_error: { args: void; ret: string | null };
   streams: { args: { kind: string; id: string; onResult: Channel<AddonResultOut<StreamOut[]>> }; ret: number };
   subs_remember: { args: { lang?: string | null }; ret: void };

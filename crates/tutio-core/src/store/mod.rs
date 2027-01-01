@@ -7,6 +7,7 @@ mod addons;
 mod backup;
 mod cache;
 mod followed;
+mod health;
 mod household;
 mod library;
 mod lists;

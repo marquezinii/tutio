@@ -10,6 +10,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::error::{Error, Result};
+use crate::health::{Event, Log};
 use crate::rt::Instant;
 use crate::tmdb::is_imdb;
 use crate::types::{
@@ -228,6 +229,9 @@ pub struct AddonClient {
     /// add-ons that did it to a title's page ([`Self::hung_on_a_page`]): when, and the last thing
     /// they were asked and didn't answer.
     hung: Arc<Mutex<HashMap<String, (Instant, String)>>>,
+    /// How add-ons answered when asked for sources, until it is written down
+    /// ([`Self::take_heard`]).
+    heard: Arc<Mutex<Log>>,
 }
 
 /// How long a catalog that hung is given less time to answer a search, and how much less.
@@ -266,6 +270,7 @@ impl AddonClient {
             http,
             timeout,
             hung: Arc::default(),
+            heard: Arc::default(),
         }
     }
 
@@ -280,6 +285,7 @@ impl AddonClient {
             http,
             timeout,
             hung: Arc::default(),
+            heard: Arc::default(),
         }
     }
 
@@ -298,10 +304,12 @@ impl AddonClient {
         url: &str,
         limit: Option<Duration>,
     ) -> Result<T> {
-        Self::read_json(self.http.get(url), url, limit.unwrap_or(self.timeout)).await
+        self.read_json(self.http.get(url), url, limit.unwrap_or(self.timeout))
+            .await
     }
 
     async fn read_json<T: DeserializeOwned>(
+        &self,
         request: reqwest::RequestBuilder,
         url: &str,
         limit: Duration,
@@ -316,7 +324,9 @@ impl AddonClient {
             return Err(Error::Status(url.to_owned(), status.as_u16()));
         }
         let bytes = read_capped(res, url, MAX_ADDON_BODY).await?;
-        parse(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))
+        let answer = parse(&bytes).map_err(|e| Error::Parse(url.to_owned(), e))?;
+        self.heard.lock().unwrap().reached(Instant::now());
+        Ok(answer)
     }
 
     /// Whether the internet answers: a device on a Wi-Fi with nothing behind it (a hotel's login
@@ -331,7 +341,7 @@ impl AddonClient {
                 // A browser would answer from its cache, internet or not.
                 #[cfg(target_arch = "wasm32")]
                 let request = request.fetch_cache_no_store();
-                Self::read_json::<Manifest>(request, &a.transport_url, ANYBODY_WITHIN)
+                self.read_json::<Manifest>(request, &a.transport_url, ANYBODY_WITHIN)
                     .await
                     .is_ok()
             })
@@ -491,10 +501,20 @@ impl AddonClient {
 
     pub async fn streams(&self, addon: &Addon, kind: &str, id: &str) -> Result<Vec<Stream>> {
         let url = addon.resource_url("stream", kind, id, &[]);
-        Ok(self
+        let since = Instant::now();
+        let answer = self
             .get_json_within::<StreamsResponse>(&url, Some(STREAMS_TIMEOUT))
-            .await?
-            .streams)
+            .await
+            .map(|a| a.streams);
+        let (now, mut heard) = (Instant::now(), self.heard.lock().unwrap());
+        heard.answered(&addon.transport_url, &answer, now - since, now);
+        answer
+    }
+
+    /// What was heard of the add-ons' answers since the last time, for their health
+    /// ([`crate::health`]).
+    pub(crate) fn take_heard(&self) -> Vec<Event> {
+        self.heard.lock().unwrap().take(Instant::now())
     }
 
     pub async fn subtitles(

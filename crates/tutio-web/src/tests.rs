@@ -1354,6 +1354,15 @@ async fn a_browser_is_offered_only_sources_it_plays() {
             .contains_key("https://cdn.example.com/film.mp4")
     );
     assert!(!history.addons.is_empty());
+    // And a person can read how the add-on behind it is doing.
+    let health = call(&web, "sources_health", json!({"utcOffset": -180})).await;
+    let health = health.unwrap();
+    assert_eq!(health[0]["addonUrl"], mp4["addonUrl"]);
+    assert_eq!(
+        (&health[0]["played"], &health[0]["watchedSecs"]),
+        (&json!(1), &json!(6000))
+    );
+    assert!(health[0]["answered"].as_i64() > Some(0), "{health}");
 }
 
 /// The subtitles `web_subtitles` hands the page, in the order they came.

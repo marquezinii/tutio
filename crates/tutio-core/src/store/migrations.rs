@@ -429,6 +429,21 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (profile_id, trait)
     );
 "#,
+    // v26: how each source add-on answered and how its sources played, by the hour (counted from
+    // 1970-01-01), for a person to read (`health.rs`, R-ADD-12). `addon` is a hash of its address,
+    // `what` a name of `health::What`, `ms` the time of all `count` together, and `streak` how many of
+    // those failures came since it last answered. Local only, like `source_stats`.
+    r#"
+    CREATE TABLE source_health (
+        addon  TEXT NOT NULL,
+        hour   INTEGER NOT NULL,
+        what   TEXT NOT NULL,
+        count  INTEGER NOT NULL,
+        ms     INTEGER NOT NULL,
+        streak INTEGER NOT NULL,
+        PRIMARY KEY (addon, hour, what)
+    ) WITHOUT ROWID;
+"#,
 ];
 
 /// The copy of the database taken before migrating from `version` (see [`back_up_before`]).

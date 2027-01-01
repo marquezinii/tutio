@@ -120,6 +120,10 @@ another while the film still runs, keeps the last picture on screen and goes on 
 **Smart Buffer** keeps it from stopping in the first place. When the connection falters, Tutio loads
 further ahead, and after a stop it waits for enough not to stop again right away.
 
+**Source Health Engine** tells you whose fault it is. The Add-ons page says how each source add-on has been
+doing over the last 30 days: how often and how fast it answered, what went wrong and how its sources
+played. None of it leaves your device.
+
 ## Roadmap
 
 | Status | Milestone |

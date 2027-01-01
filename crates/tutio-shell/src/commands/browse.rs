@@ -219,6 +219,7 @@ pub async fn streams(
         state.sources.list(&addons, &kind, &id, &result);
         on_result.send(result).map_err(err)?;
     }
+    tutio_core::sources::keep_heard(&state.store, &state.client);
     Ok(count)
 }
 

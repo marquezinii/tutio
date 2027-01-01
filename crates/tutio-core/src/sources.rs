@@ -19,6 +19,7 @@ use crate::autopick::{
     self, BrowserCaps, Candidate, Found, Gathering, History, Looks, Prefs, Sure, Timing,
 };
 use crate::error::{Error, Result};
+use crate::health::{AddonHealth, Event, What};
 use crate::rt::{self, BoxFuture};
 use crate::store::Store;
 use crate::types::Stream;
@@ -257,6 +258,7 @@ impl SourceCache {
         self.looks.told(&key);
         let played = report.went == Went::Played;
         store.record_source_attempt(&key, played)?;
+        store.record_health(&report.events())?;
         report.teach(store, here)?;
         if !played {
             // Another one opens now, maybe one of them.
@@ -298,6 +300,7 @@ impl SourceCache {
             waited: watched.waited,
             ..Run::of(&source.stream, watched.episode, watched.length)
         };
+        store.record_health(&watched.events(via.addon_url))?;
         store.record_heard(&learn::run_lessons(&history(store, here), via, run))
     }
 
@@ -466,6 +469,39 @@ pub fn batch(
     next
 }
 
+/// Writes down how the add-ons answered since the last time ([`crate::health`]): once a search is over,
+/// and before anybody reads it.
+pub fn keep_heard(store: &Mutex<Store>, client: &AddonClient) {
+    // Taken with the store held: what is cleared meanwhile doesn't come back.
+    let store = store.lock().unwrap();
+    if let Err(e) = store.record_health(&client.take_heard()) {
+        tracing::warn!(error = %e, "could not keep how the add-ons answered");
+    }
+}
+
+/// How each add-on of `addons` that gives sources is doing here (R-ADD-12).
+pub fn health(
+    store: &Mutex<Store>,
+    client: &AddonClient,
+    addons: &[Addon],
+    utc_offset: i32,
+) -> Result<Vec<AddonHealth>> {
+    keep_heard(store, client);
+    store.lock().unwrap().health(addons, utc_offset)
+}
+
+/// Forgets what was learned and seen of the sources (Settings, **Reset source history**).
+pub fn forget_history(
+    store: &Mutex<Store>,
+    client: &AddonClient,
+    cache: &SourceCache,
+) -> Result<()> {
+    let store = store.lock().unwrap();
+    cache.clear();
+    drop(client.take_heard());
+    store.clear_source_history()
+}
+
 /// Who watches, on what and over which network: what automatic mode learns is kept apart by them.
 #[derive(Debug, Clone, Default)]
 pub struct Here {
@@ -527,6 +563,20 @@ pub struct Report<'a> {
 }
 
 impl Report<'_> {
+    /// What it says of the add-on's health: nothing when the file came and this device is what
+    /// couldn't play it.
+    fn events(&self) -> Vec<Event> {
+        let event = |what, ms| Event::new(&self.source.addon_url, what, ms);
+        match self.went {
+            Went::Played if self.ms > 0 => {
+                vec![event(What::Played, 0), event(What::Picture, self.ms)]
+            }
+            Went::Played => vec![event(What::Played, 0)],
+            Went::Failed => vec![event(What::Dropped, 0)],
+            Went::Undecoded | Went::TooBig => Vec::new(),
+        }
+    }
+
     fn teach(&self, store: &Store, here: &Here) -> Result<()> {
         let start = match self.went {
             Went::Played => Start::Played(self.ms),
@@ -566,6 +616,20 @@ pub struct Watched {
     /// How often it stopped for data, and for how many seconds in all: not after a jump.
     pub waits: u32,
     pub waited: f64,
+}
+
+impl Watched {
+    /// What it says of the health of the add-on behind the source.
+    fn events(&self, addon_url: &str) -> [Event; 2] {
+        let event = |what, count, secs: f64| Event {
+            count,
+            ..Event::new(addon_url, what, (secs.max(0.0) * 1000.0) as u64)
+        };
+        [
+            event(What::Watched, 1, self.secs),
+            event(What::Stopped, self.waits, self.waited),
+        ]
+    }
 }
 
 #[cfg(test)]
@@ -869,6 +933,88 @@ mod tests {
             tell(&store, &file, Went::Failed);
         }
         assert!(first().ends_with("/other"));
+    }
+
+    /// From what the add-ons answer and what the player says to what a person reads.
+    #[tokio::test]
+    async fn health_comes_from_the_answers_and_from_the_player() {
+        use crate::health::{HealthState, Trouble};
+        use wiremock::matchers::path_regex;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let serving = async |answer: ResponseTemplate| {
+            let server = MockServer::start().await;
+            let streams = Mock::given(path_regex("^/stream/")).respond_with(answer);
+            streams.mount(&server).await;
+            let mut addon = addon(&format!("{}/manifest.json", server.uri()));
+            addon.manifest = serde_json::from_value(serde_json::json!({
+                "id": server.uri(), "name": "A", "types": ["movie"], "resources": ["stream"]
+            }))
+            .unwrap();
+            (server, addon)
+        };
+        let found = serde_json::json!({ "streams": [{ "url": "https://x.example/1" }] });
+        let (_a, fine) = serving(ResponseTemplate::new(200).set_body_json(found)).await;
+        let (_b, broken) = serving(ResponseTemplate::new(503)).await;
+        let store = Store::open_in_memory().unwrap();
+        for a in [&fine, &broken] {
+            store.upsert_addon(a).unwrap();
+        }
+        let (store, client, cache) = (
+            Mutex::new(store),
+            AddonClient::default(),
+            SourceCache::default(),
+        );
+        let addons = [broken.clone(), fine.clone()];
+        let read = || health(&store, &client, &addons, 0).unwrap();
+        // Alone with the broken one nobody can tell: it may be the internet of this home.
+        for _ in 0..3 {
+            assert!(client.streams(&broken, "movie", "tt1").await.is_err());
+        }
+        assert_eq!(read()[0].asked, 0);
+        for _ in 0..3 {
+            client.streams(&fine, "movie", "tt1").await.unwrap();
+        }
+        let played = source(&fine.transport_url, web("1", "Site 1080p"), &[]);
+        for (went, ms) in [
+            (Went::Played, 1800),
+            (Went::Played, 0),
+            (Went::Failed, 0),
+            (Went::TooBig, 0),
+        ] {
+            let report = Report {
+                source: &played,
+                went,
+                ms,
+            };
+            cache
+                .report(&store.lock().unwrap(), &here(), &report)
+                .unwrap();
+        }
+        let watched = Watched {
+            length: 6000.0,
+            secs: 3000.0,
+            waits: 2,
+            waited: 9.0,
+            ..Default::default()
+        };
+        cache
+            .ran(&store.lock().unwrap(), &here(), &played, &watched)
+            .unwrap();
+        let told = read();
+        assert_eq!((told[0].state, told[0].asked), (HealthState::Down, 3));
+        assert_eq!(told[0].troubles[0].trouble, Trouble::Broken);
+        let fine = &told[1];
+        assert_eq!((fine.state, fine.answered), (HealthState::Good, 3));
+        assert!(fine.answer_ms.is_some());
+        assert_eq!(
+            (fine.played, fine.failed, fine.picture_ms),
+            (2, 1, Some(1800))
+        );
+        assert_eq!((fine.watched_secs, fine.stops), (3000, 2));
+        // Reset in Settings: nothing is left, not even what was still to be written down.
+        client.streams(&addons[1], "movie", "tt1").await.unwrap();
+        forget_history(&store, &client, &cache).unwrap();
+        assert!(read().iter().all(|a| a.asked == 0 && a.played == 0));
     }
 
     /// A film left on another network than it played on says nothing of either.

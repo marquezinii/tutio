@@ -405,7 +405,7 @@ mod tests {
         // Nothing names the add-on that was here, its key included, nor what played from it.
         let backup = serde_json::to_string(&s.export().unwrap()).unwrap();
         assert!(!backup.contains("key=123"), "{backup}");
-        for table in ["cache", "source_stats", "link_stats"] {
+        for table in ["cache", "source_stats", "link_stats", "source_health"] {
             let left: i64 = s
                 .conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))

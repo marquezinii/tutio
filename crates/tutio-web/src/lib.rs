@@ -142,6 +142,7 @@ pub const COMMANDS: &[&str] = &[
     "language_set",
     "subs_remember",
     "source_stats_clear",
+    "sources_health",
     "import_origins",
     "import_stremio",
     "backup_export",
@@ -481,6 +482,7 @@ impl Web {
                 ok(self.subs_remember(arg::<Option<String>>(a, "lang")?.as_deref())?)
             }
             "source_stats_clear" => ok(self.source_stats_clear()?),
+            "sources_health" => ok(self.sources_health(arg(a, "utcOffset")?)?),
             // Importing and backups.
             "import_origins" => ok(serde_json::json!({ "nuvio": null })),
             "import_stremio" => ok(self.import_stremio(a).await?),

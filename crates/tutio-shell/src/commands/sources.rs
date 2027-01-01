@@ -1,23 +1,34 @@
 //! Automatic mode: every addon's links for a title, ranked best-first for this person and
 //! device, and the reports that teach the ranking what plays here.
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tutio_core::autopick::{Binge, Candidate, Prefs, Timing};
+use tutio_core::health::AddonHealth;
+use tutio_core::rt::BoxFuture;
 use tutio_core::sources::{self, Ask, PickedFor, Report, Watched, Went};
 use tutio_core::types::Stream;
 
 use super::playback::prefs::player_prefs;
 use super::{CmdResult, err};
-use crate::state::Shared;
+use crate::state::{AppState, Shared};
 
 /// The person's preferences for automatic mode, for the title `id` on this device.
 fn prefs_for(state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
     player_prefs(state).source_prefs(&state.language(), id, binge, cfg!(target_os = "android"))
 }
 
-/// The add-ons are asked in the background: whoever waits may stop before the last answers.
-fn in_background(work: tutio_core::rt::BoxFuture<()>) {
-    tauri::async_runtime::spawn(work);
+/// The add-ons are asked in the background: whoever waits may stop before the last answers. Once it
+/// is over, how each of them answered is written down.
+fn in_background(app: &AppHandle) -> impl Fn(BoxFuture<()>) + use<> {
+    let app = app.clone();
+    move |work| {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            work.await;
+            let state = app.state::<AppState>();
+            sources::keep_heard(&state.store, &state.client);
+        });
+    }
 }
 
 /// Automatic mode: every addon's streams for `id`, ranked best-first for this person and
@@ -62,7 +73,7 @@ pub async fn auto_sources(
             beside.as_ref(),
             ahead.unwrap_or(false),
             &history,
-            in_background,
+            in_background(&app),
         )
         .await
         .map_err(err)
@@ -72,14 +83,21 @@ pub async fn auto_sources(
 #[tauri::command]
 pub async fn addons_answer(state: Shared<'_>) -> CmdResult<bool> {
     let addons = state.enabled_addons().await;
-    Ok(state.client.any_answers(&addons).await)
+    let answers = state.client.any_answers(&addons).await;
+    sources::keep_heard(&state.store, &state.client);
+    Ok(answers)
 }
 
 /// Gather `id`'s links ahead of time (the title whose page is open, or the next episode during
 /// this one's credits), so it starts as soon as it is asked for: a play meanwhile joins it.
 /// Returns how many addons answered with links.
 #[tauri::command]
-pub async fn prefetch_sources(state: Shared<'_>, kind: String, id: String) -> CmdResult<usize> {
+pub async fn prefetch_sources(
+    app: AppHandle,
+    state: Shared<'_>,
+    kind: String,
+    id: String,
+) -> CmdResult<usize> {
     state.check_kids_title(&kind, &id).await?;
     let prefs = prefs_for(&state, &id, None);
     let addons = state.enabled_addons().await;
@@ -92,7 +110,7 @@ pub async fn prefetch_sources(state: Shared<'_>, kind: String, id: String) -> Cm
         browser: None,
         timing: Timing::default(),
     };
-    let gathering = state.sources.gathering(&ask, in_background);
+    let gathering = state.sources.gathering(&ask, in_background(&app));
     Ok(gathering.wait_for_all().await.len())
 }
 
@@ -153,7 +171,13 @@ pub async fn source_ran(
 
 #[tauri::command]
 pub fn source_stats_clear(state: Shared<'_>) -> CmdResult<()> {
-    let store = state.store.lock().unwrap();
-    state.sources.clear();
-    store.clear_source_history().map_err(err)
+    sources::forget_history(&state.store, &state.client, &state.sources).map_err(err)
+}
+
+/// How each installed add-on that gives sources has answered and played on this device lately
+/// (R-ADD-12). `utc_offset`: how many minutes the person's clock is ahead of UTC, for their days.
+#[tauri::command]
+pub async fn sources_health(state: Shared<'_>, utc_offset: i32) -> CmdResult<Vec<AddonHealth>> {
+    let addons = state.addons.read().await.clone();
+    sources::health(&state.store, &state.client, &addons, utc_offset).map_err(err)
 }

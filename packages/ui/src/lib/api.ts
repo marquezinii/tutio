@@ -259,6 +259,8 @@ export const api = {
   /** How a source that played went on until it was left (`player/run.ts`). */
   sourceRan: (source: Candidate, watched: Watched) => invoke("source_ran", { source, watched }).catch(() => {}),
   clearSourceStats: () => invoke("source_stats_clear"),
+  /** How each add-on that gives sources has been doing on this device (R-ADD-12). */
+  sourcesHealth: () => invoke("sources_health", { utcOffset: -new Date().getTimezoneOffset() }),
   addonsAccess: () => invoke("addons_editable"),
   search: (query: string) =>
     invoke("search", { query }),

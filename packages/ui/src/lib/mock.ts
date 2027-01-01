@@ -10,6 +10,7 @@ import { mockSaga } from "./mockSaga";
 import { mockAnswers, mockAsked, mockCommand, mockHeights, mockLetGo, mockListen as playerListen, mockPlay, mockReported, mockSet, mockSkipSegments, mockTorrent } from "./mockPlayer";
 import type {
   Addon,
+  AddonHealth,
   CalendarEpisode,
   CatalogRef,
   EpisodeRef,
@@ -52,6 +53,33 @@ const PREVIEW: Addon = {
     behaviorHints: NO_HINTS,
   },
 };
+// `?health=down`: that add-on worked for weeks and stopped answering two days ago; `=new`: it was
+// hardly used yet. Otherwise it does well, as most do.
+const healthFlag = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("health");
+function mockHealth(): AddonHealth {
+  const fresh = healthFlag === "new";
+  const down = healthFlag === "down";
+  const days = Array.from({ length: 30 }, (_, i) => {
+    const asked = fresh ? Number(i === 29) : i % 7 === 3 ? 0 : 2 + ((i * 5) % 7);
+    const answered = down && i > 27 ? 0 : asked - (!fresh && i % 11 === 5 ? 1 : 0);
+    return { asked, answered, answerMs: answered ? 1200 + ((i * 370) % 1500) : null };
+  });
+  const sum = (of: "asked" | "answered") => days.slice(-7).reduce((n, d) => n + d[of], 0);
+  return {
+    addonUrl: PREVIEW.transportUrl,
+    state: fresh ? "unknown" : down ? "down" : "good",
+    asked: sum("asked"),
+    answered: sum("answered"),
+    answerMs: 1840,
+    troubles: down ? [{ trouble: "unreachable", count: 8 }, { trouble: "timeout", count: 1 }] : [],
+    played: fresh ? 0 : 11,
+    failed: fresh ? 0 : 1,
+    pictureMs: fresh ? null : 3210,
+    watchedSecs: fresh ? 0 : 19_200,
+    stops: fresh ? 0 : 2,
+    days,
+  };
+}
 const loadAddons = () =>
   (addons ??= get<Manifest>(CINEMETA).then((manifest) => [
     { transportUrl: CINEMETA, manifest: { ...manifest, behaviorHints: { ...NO_HINTS, ...manifest.behaviorHints } }, enabled: true },
@@ -500,6 +528,7 @@ const handlers: Handlers = {
   source_report: ({ went }) => mockReported(went),
   source_ran: () => {},
   source_stats_clear: () => {},
+  sources_health: () => (withSources ? [mockHealth()] : []),
   streams: () => 0,
   // The backend's order, short (crates/tutio-core/src/relevance.rs): the first title of each
   // kind called what was typed, else the first that opens with it; its row goes first.

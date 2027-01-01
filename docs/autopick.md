@@ -73,7 +73,8 @@ play ─► gather (every addon at once) ─► rank ─► player tries the bes
   Each app says which network it is on (`tutio_shell::Platform::network`).
 - `crates/tutio-core/src/store/cache.rs`: the history (`source_stats` per add-on and kind of source,
   server, network, format and pace, `link_stats` per source, `source_habits` per profile, all faded
-  with time).
+  with time). What a person reads on the Add-ons page is another record, which the ranking doesn't use
+  ([source-health.md](source-health.md)).
 - `packages/ui/src/routes/player/+page.svelte`: the attempts, timeouts and reports;
   `packages/ui/src/lib/player/attempt.ts`: when a source that showed its picture can be credited
   to its add-on (`pastClip`, `isPlaylist`); `packages/ui/src/lib/player/run.ts`: how often a source

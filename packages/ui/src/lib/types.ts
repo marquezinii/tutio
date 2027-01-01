@@ -514,6 +514,37 @@ export interface Watched {
   waited: number;
 }
 
+/** How a source add-on is doing on this device, in a word (`tutio_core::health`). */
+export type HealthState = "unknown" | "good" | "slow" | "empty" | "sources_fail" | "failing" | "down";
+
+/** Why a request to an add-on failed. */
+export type Trouble = "timeout" | "unreachable" | "refused" | "busy" | "broken" | "garbled";
+
+export interface HealthDay {
+  asked: number;
+  answered: number;
+  answerMs: number | null;
+}
+
+/** How a source add-on answered and its sources played here in the last 7 days; `days`: the last
+ * 30, today last. */
+export interface AddonHealth {
+  addonUrl: string;
+  state: HealthState;
+  asked: number;
+  answered: number;
+  answerMs: number | null;
+  /** The most frequent first. */
+  troubles: { trouble: Trouble; count: number }[];
+  /** How many times one of its sources played, and failed. */
+  played: number;
+  failed: number;
+  pictureMs: number | null;
+  watchedSecs: number;
+  stops: number;
+  days: HealthDay[];
+}
+
 export interface AddonsAccess {
   editable: boolean;
   locked: boolean;

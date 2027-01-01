@@ -194,6 +194,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::sources::source_report,
             commands::sources::source_ran,
             commands::sources::source_stats_clear,
+            commands::sources::sources_health,
             commands::addons::addons_editable,
             commands::browse::search,
             commands::localize::localize,

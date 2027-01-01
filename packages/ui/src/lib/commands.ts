@@ -7,6 +7,7 @@
 import type { Channel } from "@tauri-apps/api/core";
 import type {
   Addon,
+  AddonHealth,
   AddonResult,
   AddonsAccess,
   Binge,
@@ -210,6 +211,7 @@ export type Commands = {
   source_report: Cmd<{ source: Candidate; went: Went; ms: number; pickedFor: PickedFor | null }, void>;
   source_ran: Cmd<{ source: Candidate; watched: Watched }, void>;
   source_stats_clear: Cmd<None, void>;
+  sources_health: Cmd<{ utcOffset: number }, AddonHealth[]>;
   streams: Cmd<{ kind: string; id: string; onResult: Channel<AddonResult<Stream[]>> }, number>;
   calendar: Cmd<{ retry: boolean }, Calendar>;
   search: Cmd<{ query: string }, SearchResults>;
@@ -364,6 +366,7 @@ const names: { [K in CommandName]: true } = {
   source_report: true,
   source_ran: true,
   source_stats_clear: true,
+  sources_health: true,
   streams: true,
   calendar: true,
   search: true,
