@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { EPISODES, FILMS, pause, playSeries, position, series, source, toCredits, watch, webVersion, type Core } from "./web";
+import { EPISODES, FILMS, pause, playSeries, position, source, toCredits, webVersion, type Core } from "./web";
 
 // Predictive Preloading (docs/predictive-preloading.md): near the end of an episode the next one is
 // made ready behind it, and it plays from what was opened. When each step is due: preload.test.ts.
@@ -32,6 +32,11 @@ const pastTheMiddle = async (page: Page) => {
   await page.evaluate(() => (document.querySelector("video")!.currentTime = 45));
   await expect.poll(() => position(page)).toBeGreaterThan(45.5);
 };
+const seekTo = (page: Page, secs: number) => page.evaluate((s) => void (document.querySelector("video")!.currentTime = s), secs);
+const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+/** How each try at a file was reported. */
+const reports = (core: Core, file: string) =>
+  core.asked.filter((a) => a.cmd === "source_report" && (a.args.source as { stream: { url: string } }).stream.url === `${FILMS}/${file}`).map((a) => [a.args.went, a.args.ms]);
 const nextEpisode = async (page: Page) => {
   await page.mouse.move(300, 300);
   await page.getByRole("button", { name: "Next episode", exact: true }).click();
@@ -62,8 +67,21 @@ test("the next episode is opened behind this one, and plays from what was opened
   expect(askedFor(core, "auto_sources")).toHaveLength(1);
   // What came of the file is there until the film has it: a browser shares it between the two only
   // while both are (not in this test, where the cache is off because the test answers for the servers).
-  const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
-  expect(seen).toEqual(["film loadeddata", "ahead loadeddata", "film emptied", "film loadeddata", "ahead emptied"]);
+  expect(await seen(page)).toEqual(["film loadeddata", "ahead loadeddata", "film emptied", "film loadeddata", "ahead emptied"]);
+});
+
+test("how fast an episode opened ahead starts says nothing of its server", async ({ page, context }) => {
+  // Long enough to be an episode, not a "downloading…" clip.
+  const core = await webVersion(context, { "tt5000:1:1": { secs: 600 }, [NEXT]: { secs: 600 } });
+  core.answers.web_opens_ahead = true;
+  const files = await opened(context);
+  await playSeries(page, core);
+  await expect.poll(() => reports(core, "tt5000:1:1")).toEqual([["played", expect.any(Number)]]);
+  expect(reports(core, "tt5000:1:1")[0][1]).toBeGreaterThan(0);
+  await seekTo(page, 570);
+  await expect.poll(() => files.length).toBe(1);
+  await nextEpisode(page);
+  await expect.poll(() => reports(core, NEXT)).toEqual([["played", 0]]);
 });
 
 test("a film the browser never loads to its end doesn't keep the next one waiting", async ({ page, context }) => {
@@ -71,16 +89,46 @@ test("a film the browser never loads to its end doesn't keep the next one waitin
   core.answers.web_opens_ahead = true;
   core.answers.skip_segments = [{ kind: "credits", start: 700, end: 1200, sure: false }];
   const files = await opened(context);
-  const seekTo = (secs: number) => page.evaluate((s) => void (document.querySelector("video")!.currentTime = s), secs);
   await playSeries(page, core);
   await expect.poll(() => core.asked.some((a) => a.cmd === "skip_segments")).toBe(true);
-  await seekTo(645);
+  await seekTo(page, 645);
   await expect.poll(() => askedFor(core, "prefetch_sources").length).toBe(1);
   await page.waitForTimeout(1500);
   expect(files).toEqual([]);
-  await seekTo(656);
+  await seekTo(page, 656);
   await expect.poll(() => files.length).toBe(1);
   expect(await page.evaluate(() => document.querySelector("video")!.buffered.end(0))).toBeLessThan(1100);
+});
+
+test("the film's own server is asked for the next one only once it has given the whole film", async ({ page, context }) => {
+  const core = await webVersion(context, { ...EPISODES, "tt5000:1:1": { secs: 1200 } });
+  // The core's rule: one viewer at a time.
+  core.answers.web_opens_ahead = ({ beside }: { beside: unknown }) => !beside;
+  core.answers.skip_segments = [{ kind: "credits", start: 700, end: 1200, sure: false }];
+  const files = await opened(context);
+  const beside = () => offered(core).map((a) => (a.args.beside as { url: string } | null)?.url ?? null);
+  await playSeries(page, core);
+  await expect.poll(() => core.asked.some((a) => a.cmd === "skip_segments")).toBe(true);
+  await seekTo(page, 656);
+  await expect.poll(beside).toEqual([`${FILMS}/tt5000:1:1`]);
+  await page.waitForTimeout(1500);
+  expect(files).toEqual([]);
+  await seekTo(page, 1150);
+  await expect.poll(() => files.length).toBe(1);
+  expect(beside()).toEqual([`${FILMS}/tt5000:1:1`, null]);
+});
+
+test("back to an earlier part of the film, what was opened is let go of", async ({ page, context }) => {
+  const core = await webVersion(context, EPISODES);
+  core.answers.web_opens_ahead = true;
+  await videos(page);
+  await playSeries(page, core);
+  await pastTheMiddle(page);
+  await expect.poll(() => seen(page)).toContain("ahead loadeddata");
+  await seekTo(page, 5);
+  await expect.poll(() => seen(page)).toContain("ahead emptied");
+  await pastTheMiddle(page);
+  await expect.poll(() => offered(core).length).toBe(2);
 });
 
 test("the countdown at the end goes on to what was opened too", async ({ page, context }) => {
@@ -110,51 +158,60 @@ test("a source that has to wait for its turn isn't touched, and the next episode
 
 test("one that won't open is told apart, and the next best is opened in its place", async ({ page, context }) => {
   const core = await webVersion(context, EPISODES);
-  core.answers.web_opens_ahead = ({ stream }: { stream: { url: string } }) => {
-    if (stream.url.endsWith("gone")) throw "http_error: 404";
-    return true;
-  };
+  core.answers.web_opens_ahead = true;
   await playSeries(page, core);
+  // Its server has it no more.
   core.answers.auto_sources = [source("gone"), source(NEXT)];
   const files = await opened(context);
   await pastTheMiddle(page);
   await expect.poll(() => files.length).toBe(1);
   expect(offered(core).map((a) => (a.args.stream as { url: string }).url)).toEqual([`${FILMS}/gone`, `${FILMS}/${NEXT}`]);
-  expect(core.asked.filter((a) => a.cmd === "source_report").map((a) => (a.args.source as { stream: { url: string } }).stream.url)).toContain(`${FILMS}/gone`);
+  expect(reports(core, "gone")).toEqual([["failed", 0]]);
+  await nextEpisode(page);
+  expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/${NEXT}`);
 });
 
 test("what was opened and plays no more gives way to another source", async ({ page, context }) => {
-  // Opened by the core, and gone when its turn comes.
-  const core = await webVersion(context, { ...EPISODES, "other.wav": { secs: 80 } });
+  // Opened ahead, and gone when its turn comes.
+  const core = await webVersion(context, { ...EPISODES, "soon-gone": { secs: 80 }, "other.wav": { secs: 80 } });
   core.answers.web_opens_ahead = true;
+  await videos(page);
   await playSeries(page, core);
-  const ready = source("soon-gone");
-  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [source("other.wav")] : [ready]);
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [source("other.wav")] : [source("soon-gone")]);
   let gone = false;
+  let refused = 0;
   await context.route(`${FILMS}/soon-gone`, (route) => {
-    if (gone) return route.fulfill({ status: 404 });
-    return route.fulfill({ status: 200, contentType: "audio/wav", body: Buffer.from("UklGRg==", "base64") });
+    if (!gone) return route.fallback();
+    refused++;
+    return route.fulfill({ status: 404 });
   });
   await pastTheMiddle(page);
-  await expect.poll(() => offered(core).length).toBeGreaterThan(0);
+  await expect.poll(() => seen(page)).toContain("ahead loadeddata");
+  const before = askedFor(core, "auto_sources").length;
   gone = true;
   await nextEpisode(page);
   await expect.poll(() => position(page)).toBeGreaterThan(0.2);
   expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/other.wav`);
+  // It was tried first, with nobody asked for a choice before that.
+  expect(refused).toBeGreaterThan(0);
+  expect(reports(core, "soon-gone")).toEqual([["failed", 0]]);
+  expect(askedFor(core, "auto_sources").slice(before).map((a) => a.args.exclude)).toEqual([[`${FILMS}/soon-gone`]]);
 });
 
-test("another episode than the next one doesn't play the source opened for it", async ({ page, context }) => {
+test("another episode than the next one doesn't play the source opened for it, which is let go of", async ({ page, context }) => {
   const core = await webVersion(context, EPISODES);
   core.answers.web_opens_ahead = true;
-  const files = await opened(context);
+  await videos(page);
   await playSeries(page, core);
   await pastTheMiddle(page);
-  await expect.poll(() => files.length).toBe(1);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/detail\//);
-  await watch(page, series());
+  await expect.poll(() => seen(page)).toContain("ahead loadeddata");
+  await page.mouse.move(300, 300);
+  await page.getByRole("button", { name: "Episodes", exact: true }).click();
+  await page.getByRole("dialog", { name: "Episodes" }).getByRole("button", { name: /Part 3/ }).click();
+  await expect(page).toHaveURL(/v=tt5000%3A1%3A3/);
   await expect(pause(page)).toBeVisible();
-  expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/tt5000:1:1`);
+  expect(await page.evaluate(() => document.querySelector("video")!.src)).toBe(`${FILMS}/tt5000:1:3`);
+  await expect.poll(() => seen(page)).toContain("ahead emptied");
 });
 
 test("with the next episode not starting by itself, only its links are gathered", async ({ page, context }) => {

@@ -200,9 +200,9 @@ export function mockStop() {
   loadedTo = arrived = null;
 }
 
-export function mockPreload(stream: Stream, videoId: string): boolean {
-  ahead.push(`${videoId} ${stream.url ?? stream.infoHash}`);
-  return true;
+export function mockPreload(stream: Stream | null, videoId: string): boolean {
+  if (stream) ahead.push(`${videoId} ${stream.url ?? stream.infoHash}`);
+  return !!stream;
 }
 export const mockAsked = (ahead: boolean) => void asked.push(ahead ? "ahead" : "now");
 export const mockReported = (outcome: string) => void reports.push(outcome);

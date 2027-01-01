@@ -39,6 +39,10 @@ impl Swarm {
 
     /// A torrent of `shared`, a file or a folder of the seeder's, with these `files` in it.
     async fn of(what: &str, shared: &str, files: &[&str]) -> Self {
+        Self::sized(what, shared, files, FILM).await
+    }
+
+    async fn sized(what: &str, shared: &str, files: &[&str], len: usize) -> Self {
         let root = std::env::temp_dir().join(format!(
             "tutio-swarm-{what}-{}-{:x}",
             std::process::id(),
@@ -48,7 +52,7 @@ impl Swarm {
         for file in files {
             let path = root.join("seed").join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, film(0..FILM)).unwrap();
+            std::fs::write(path, film(0..len)).unwrap();
         }
         let made = create_torrent(
             &root.join("seed").join(shared),
@@ -151,6 +155,24 @@ impl Swarm {
             .open(&self.source(), &FileHint::default())
             .await
             .unwrap()
+    }
+
+    /// How much of each file is here.
+    fn here(&self, engine: &StreamEngine) -> Vec<u64> {
+        engine.torrent(&self.hash).unwrap().stats().file_progress
+    }
+
+    /// Waits for `bytes` of a file, and then as a film goes on once it is all here: librqbit lets go
+    /// of whoever has it all at that very moment, and a file asked for right then is asked of nobody.
+    async fn came(&self, engine: &StreamEngine, file: usize, bytes: usize) {
+        timeout(SOON * 4, async {
+            while self.here(engine)[file] < bytes as u64 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("it never came");
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
     /// The torrent's metadata and this seeder's address, which nothing else would give here.
@@ -527,30 +549,26 @@ async fn sharing_leaves_room_on_the_line() {
     ours.stop().await;
 }
 
+fn episode(n: u32) -> FileHint {
+    FileHint {
+        name: None,
+        episode: Some((Some(1), n)),
+    }
+}
+
+const PACK: [&str; 2] = ["pack/Show.S01E01.mkv", "pack/Show.S01E02.mkv"];
+
 /// Predictive Preloading (`docs/predictive-preloading.md`) in a season pack: the next episode comes
 /// beside the one playing, which loses nothing, and starts from what came of it, with nobody left to
 /// fetch it from again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_next_episode_of_a_pack_comes_beside_the_one_playing() {
-    let files = ["pack/Show.S01E01.mkv", "pack/Show.S01E02.mkv"];
-    let swarm = Swarm::of("next", "pack", &files).await;
+    let swarm = Swarm::of("next", "pack", &PACK).await;
     let seeder = swarm.seeder(0, None).await;
     let engine = swarm.engine().await;
     swarm.meet(&engine, &seeder).await;
-    let episode = |n| FileHint {
-        name: None,
-        episode: Some((Some(1), n)),
-    };
-    let here = || engine.torrent(&swarm.hash).unwrap().stats().file_progress;
-    let whole = async |n: usize| {
-        timeout(SOON * 2, async {
-            while here()[n] < FILM as u64 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("an episode never came")
-    };
+    let here = || swarm.here(&engine);
+    let done = || engine.stats(&swarm.hash).unwrap().done;
     let read = async |opened: &OpenedStream| {
         let mut bytes = vec![0; FILM];
         let mut player = watch(opened).await;
@@ -562,15 +580,16 @@ async fn the_next_episode_of_a_pack_comes_beside_the_one_playing() {
     };
 
     let first = engine.open(&swarm.source(), &episode(1)).await.unwrap();
-    whole(0).await;
-    assert!(engine.stats(&swarm.hash).unwrap().done);
+    swarm.came(&engine, 0, FILM).await;
+    assert!(done());
     assert_eq!(here()[1], 0, "nothing of the next one yet");
 
     let ahead = engine
         .open_next(&swarm.source(), &episode(2))
         .await
         .unwrap();
-    whole(1).await;
+    assert!(done(), "the one playing still takes no more of the network");
+    swarm.came(&engine, 1, FILM).await;
     assert!(read(&first).await, "the one playing is as it was");
 
     seeder.stop().await;
@@ -581,15 +600,88 @@ async fn the_next_episode_of_a_pack_comes_beside_the_one_playing() {
     );
     // The one that ended, and what was opened ahead, are let go of.
     engine.close(&swarm.hash).await.unwrap();
-    engine.close(&swarm.hash).await.unwrap();
+    engine.close_next(&swarm.hash).await.unwrap();
     assert!(read(&second).await, "fetched all over again");
 
     // Any other episode gets a fresh copy, as it always did: the watched ones go.
     let third = engine.open(&swarm.source(), &episode(1)).await.unwrap();
     assert_eq!(here(), [0, 0], "watched episodes stay on the disk");
-    drop(third);
+    assert_ne!(
+        third.url, first.url,
+        "a player may hold what it read of the old"
+    );
     engine.close(&swarm.hash).await.unwrap();
     engine.close(&swarm.hash).await.unwrap();
     assert!(engine.torrent(&swarm.hash).is_none());
+    engine.shutdown().await;
+}
+
+/// The film may need the connection again, and the person may never get to the next episode: only its
+/// beginning comes before its turn, and the rest of it once it plays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_beginning_of_the_next_episode_comes_ahead() {
+    const EPISODE: usize = 40 << 20;
+    const BEGINNING: usize = 32 << 20;
+    let swarm = Swarm::sized("beginning", "pack", &PACK, EPISODE).await;
+    let seeder = swarm.seeder(0, None).await;
+    let engine = swarm.engine().await;
+    swarm.meet(&engine, &seeder).await;
+
+    let ahead = engine.open_next(&swarm.source(), &episode(2)).await;
+    swarm.came(&engine, 1, BEGINNING).await;
+    let here = swarm.here(&engine);
+    assert_eq!(here, [0, BEGINNING as u64], "more than its beginning came");
+
+    let second = engine.open(&swarm.source(), &episode(2)).await.unwrap();
+    assert_eq!(second.url, ahead.unwrap().url);
+    swarm.came(&engine, 1, EPISODE).await;
+    engine.shutdown().await;
+}
+
+/// At its turn, an episode opened ahead needs room only for what is still to come of it; without
+/// that much, the episodes watched make place first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_episode_opened_ahead_needs_room_only_for_what_is_still_to_come() {
+    let swarm = Swarm::of("full", "pack", &PACK).await;
+    let engine = swarm.engine().await;
+    let left = |bytes: u64| *engine.free.lock().unwrap() = Some(DISK_RESERVE + bytes);
+
+    for whole in [true, false] {
+        let seeder = swarm.seeder(0, None).await;
+        swarm.meet(&engine, &seeder).await;
+        left(FILM as u64);
+        engine.open(&swarm.source(), &episode(1)).await.unwrap();
+        swarm.came(&engine, 0, FILM).await;
+        left(FILM as u64 - 1);
+        let refused = engine.open_next(&swarm.source(), &episode(2)).await;
+        assert_eq!(refused.unwrap_err().to_string(), "no_space");
+        if !whole {
+            seeder.stop().await;
+        }
+        left(FILM as u64);
+        engine
+            .open_next(&swarm.source(), &episode(2))
+            .await
+            .unwrap();
+        if whole {
+            swarm.came(&engine, 1, FILM).await;
+        }
+
+        left(0);
+        let second = engine.open(&swarm.source(), &episode(2)).await;
+        if whole {
+            second.unwrap();
+            assert_eq!(swarm.here(&engine), [FILM as u64; 2]);
+            engine.close(&swarm.hash).await.unwrap();
+            seeder.stop().await;
+        } else {
+            assert_eq!(second.unwrap_err().to_string(), "no_space");
+            let left: u64 = swarm.here(&engine).iter().sum();
+            assert_eq!(left, 0, "what was watched had to make place");
+        }
+        engine.close_next(&swarm.hash).await.unwrap();
+        engine.close(&swarm.hash).await.unwrap();
+        assert!(engine.torrent(&swarm.hash).is_none());
+    }
     engine.shutdown().await;
 }

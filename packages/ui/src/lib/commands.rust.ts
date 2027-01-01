@@ -166,7 +166,7 @@ export type RustCommands = {
   player_set: { args: { name: string; value: string }; ret: void };
   player_stop: { args: void; ret: void };
   prefetch_sources: { args: { kind: string; id: string }; ret: number };
-  preload: { args: { stream: StreamIn; videoId: string }; ret: boolean };
+  preload: { args: { stream?: StreamIn | null; videoId: string; beside?: StreamIn | null }; ret: boolean };
   profile_create: { args: { name: string; color: string; avatar?: string | null }; ret: ProfileOut };
   profile_delete: { args: { id: number }; ret: void };
   profile_switch: { args: { id: number; pin?: string | null }; ret: void };

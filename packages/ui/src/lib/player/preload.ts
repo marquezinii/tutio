@@ -13,8 +13,12 @@ const NEAR_SECS = 45;
 /** What was chosen holds for as long as what was seen of its file (`HOLDS` in the core's
  * `autopick/looks.rs`). */
 const CHOSEN_FOR_MS = 3 * 60_000;
-/** Nobody had a source: how long until it is worth asking again. */
+/** What was opened is played for as long as the links it was chosen from: an older one may be dead,
+ * with the person looking at it. */
+const OPEN_FOR_MS = 10 * 60_000;
+/** Nobody had a source: how long until it is worth asking again, and how often. */
 const ASK_AGAIN_MS = 30_000;
+const ASKS = 3;
 /** How many sources are tried ahead: a list of dead ones is no reason to open them all. */
 const TRIES = 3;
 
@@ -29,6 +33,8 @@ export interface Playing {
   /** The player holds all it takes for now, and the connection keeps up with the film. A browser never
    * takes more than some seconds of it (Chromium: ten). */
   full: boolean;
+  /** It stopped for data. */
+  waiting: boolean;
 }
 
 /** What is done for the next episode, each by the backend. */
@@ -37,8 +43,11 @@ export interface Steps {
   gather: () => Promise<unknown>;
   /** The best sources for it, best first, away from the server of the one playing. */
   choose: () => Promise<Candidate[]>;
-  /** Opens one behind the film. False: this one has to wait for its turn. Fails when it won't play. */
-  open: (source: Candidate) => Promise<boolean>;
+  /** Opens one behind the film. `beside`: the film still needs its server. False: this one has to
+   * wait, for that film to be loaded or for its turn. Fails when it won't play. */
+  open: (source: Candidate, beside: boolean) => Promise<boolean>;
+  /** Lets go of what was opened, or is being opened. */
+  drop: () => Promise<unknown>;
   /** One wouldn't open. Answers whether another may. */
   broke: (source: Candidate, error: unknown) => Promise<boolean>;
 }
@@ -47,9 +56,14 @@ export class PredictivePreload {
   private gathering: Promise<unknown> | null = null;
   private chosen: { sources: Candidate[]; at: number } | null = null;
   private opened: Candidate | null = null;
+  private openedAt = 0;
   private busy = false;
   private over = false;
+  /** The best source may only be opened once the film is loaded. */
+  private patient = false;
   private restsUntil = 0;
+  /** How often nobody had a source. */
+  private empty = 0;
   /** Bumped when what was opened is gone: whatever is under way is for nothing. */
   private turn = 0;
 
@@ -57,22 +71,30 @@ export class PredictivePreload {
 
   /** The source opened ahead, or being opened: the next episode plays from it. */
   get source(): Candidate | null {
-    return this.opened;
+    return this.stale ? null : this.opened;
+  }
+
+  private get stale(): boolean {
+    return Date.now() - this.openedAt >= OPEN_FOR_MS;
   }
 
   /**
    * Told where the episode is as it plays; does what is due. `all`: the next one starts by itself, so
    * it is also chosen and opened. Otherwise only its links are gathered.
    */
-  follow({ time, duration, credits = duration, loaded, full }: Playing, all: boolean): void {
+  follow({ time, duration, credits = duration, loaded, full, waiting }: Playing, all: boolean): void {
+    if (duration <= 0) return;
     // Always past the episode's middle: a short one is all "near the end".
-    if (duration <= 0 || time / duration < 0.5) return;
-    if (time < Math.min(duration - GATHER_SECS, credits - GATHER_BEFORE_CREDITS)) return;
+    const due = time / duration >= 0.5 && time >= Math.min(duration - GATHER_SECS, credits - GATHER_BEFORE_CREDITS);
+    // The film went back to where there is a lot of it still to come, or has to have the connection
+    // for itself again.
+    if (this.opened && (!due || (waiting && !loaded) || this.stale)) return this.letGo();
+    if (!due) return;
     this.gathering ??= this.steps.gather().catch(() => {});
     if (!all || this.busy || this.over || Date.now() < this.restsUntil) return;
     const near = time >= Math.min(credits, duration) - NEAR_SECS;
     // Never beside a film that is taking all the connection gives: it would be the one to stop.
-    if (loaded || (near && full)) void this.run(() => this.open());
+    if (loaded || (near && full && !waiting && !this.patient)) void this.run(() => this.open(loaded));
     else if (near && !this.choice()) void this.run(() => this.choose());
   }
 
@@ -81,14 +103,22 @@ export class PredictivePreload {
   reset(): void {
     this.turn++;
     this.opened = null;
-    this.busy = this.over = false;
+    this.busy = this.over = this.patient = false;
+  }
+
+  private letGo(): void {
+    this.reset();
+    void this.run(() => this.steps.drop().catch(() => {}));
   }
 
   private async run(step: () => Promise<unknown>): Promise<void> {
     const turn = this.turn;
     this.busy = true;
-    await step();
-    if (turn === this.turn) this.busy = false;
+    try {
+      await step();
+    } finally {
+      if (turn === this.turn) this.busy = false;
+    }
   }
 
   /** What was chosen, while it holds. */
@@ -97,30 +127,38 @@ export class PredictivePreload {
   }
 
   private async choose(): Promise<Candidate[]> {
+    const turn = this.turn;
     // There is time to hear every add-on, and the best source may be the slowest one's.
     await this.gathering;
     const sources = await this.steps.choose().catch(() => []);
     if (sources.length) this.chosen = { sources, at: Date.now() };
-    else this.restsUntil = Date.now() + ASK_AGAIN_MS;
+    else if (++this.empty < ASKS) this.restsUntil = Date.now() + ASK_AGAIN_MS;
+    else if (turn === this.turn) this.over = true;
     return sources;
   }
 
-  private async open(): Promise<void> {
+  private async open(loaded: boolean): Promise<void> {
     const turn = this.turn;
     const sources = this.choice() ?? (await this.choose());
+    if (!sources.length) return;
     for (const source of sources.slice(0, TRIES)) {
       if (turn !== this.turn) return;
       this.opened = source;
+      this.openedAt = Date.now();
       try {
-        // One that waits for its turn is still the best: none is opened in its place.
-        if (!(await this.steps.open(source)) && turn === this.turn) this.opened = null;
+        // One that has to wait is still the best: none is opened in its place.
+        if (!(await this.steps.open(source, !loaded)) && turn === this.turn) {
+          this.opened = null;
+          this.patient = !loaded;
+          if (this.patient) return;
+        }
         break;
       } catch (e) {
         if (turn !== this.turn) return;
         this.opened = null;
-        if (!(await this.steps.broke(source, e))) break;
+        if (!(await this.steps.broke(source, e).catch(() => false))) break;
       }
     }
-    if (turn === this.turn) this.over = sources.length > 0;
+    if (turn === this.turn) this.over = true;
   }
 }

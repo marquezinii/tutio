@@ -79,6 +79,11 @@ fn server(s: &Stream) -> Option<String> {
     web.then(|| format!("{host}:{port}"))
 }
 
+/// Whether the two are on one server that may let in only one viewer at a time.
+pub(super) fn same_server(a: &Stream, b: &Stream) -> bool {
+    server(a).is_some_and(|a| Some(a) == server(b))
+}
+
 /// Whether a look could tell something of this source.
 pub fn may_look(s: &Stream) -> bool {
     server(s).is_some()

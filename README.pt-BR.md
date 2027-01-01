@@ -121,7 +121,7 @@ O **Smart Buffer** evita que o filme pare. Quando a conexão falha, o Tutio carr
 depois de uma parada, espera ter o bastante para não parar de novo em seguida.
 
 O **Predictive Preloading** deixa o próximo episódio pronto antes de o atual acabar: acha a fonte, abre e começa
-a carregar por trás do filme, quando ele não precisa mais da conexão. Aí o próximo começa na hora.
+a carregar por trás do filme, quando ele já tem tudo de que precisa. Aí o próximo começa na hora.
 
 O **Source Health Engine** mostra de quem é a culpa. A página Addons diz como cada addon de fontes foi nos
 últimos 30 dias: quantas vezes e em quanto tempo respondeu, o que deu errado e como as fontes dele

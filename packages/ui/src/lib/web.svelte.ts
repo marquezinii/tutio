@@ -72,7 +72,7 @@ const LOCAL: Local = {
   player_set: ({ name, value }) => webSet(name, value),
   player_stop: () => webStop(),
   // Whether it may is the core's rule.
-  preload: async ({ stream }) => (await askWorker("web_opens_ahead", { stream })) === true && webPreload(stream),
+  preload: ({ stream, beside }) => webPreload(stream, () => askWorker("web_opens_ahead", { stream, beside })),
 };
 
 /** Not in a browser: Nuvio's data is another app's files on a disk the page can't read;

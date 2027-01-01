@@ -963,6 +963,52 @@ fn what_was_loaded_for_later_goes_with_a_stop_or_another_title() {
     until("another title let go of it", || {
         night.open.load(Ordering::SeqCst) == 0
     });
+
+    // It was to start, and somebody left at that very moment.
+    begin();
+    p.load(&night.second, None).unwrap();
+    p.stop().unwrap();
+    until("a stop right after let go of it", || {
+        night.open.load(Ordering::SeqCst) == 0
+    });
+}
+
+/// The film needs the connection again: the next one is no longer to come, and Smart Buffer has its
+/// say again.
+#[test]
+fn what_waits_can_be_called_off() {
+    let Some((p, rx)) = player() else { return };
+    let night = evening(Duration::ZERO, 60);
+    let of = |name| p.get_property(name).unwrap().unwrap();
+    p.set_buffer(Buffer {
+        ahead: Ahead::Most,
+        wait: 1.0,
+    })
+    .unwrap();
+    let most = of("demuxer-max-bytes");
+    p.load(&night.first, Some(0.0)).unwrap();
+    wait_for(&rx, 20, "the first episode", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    assert!(p.load_next(&night.second).unwrap());
+    assert_ne!(of("demuxer-max-bytes"), most);
+    let asked = || night.asked.load(Ordering::SeqCst);
+    until("the next one is asked for", || asked() > 0);
+    std::thread::sleep(Duration::from_millis(300));
+    p.drop_next().unwrap();
+    assert_eq!(of("playlist-count"), "1");
+    assert_eq!(of("path"), night.first);
+    assert_eq!(of("demuxer-max-bytes"), most);
+
+    // Near the end again. What mpv still holds of it may be cut off by now.
+    let before = asked();
+    assert!(p.load_next(&night.second).unwrap());
+    p.load(&night.second, Some(0.0)).unwrap();
+    wait_for(&rx, 20, "the next episode", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    assert_eq!(of("path"), night.second);
+    assert!(asked() > before, "it went on from what was let go of");
 }
 
 /// mpv sends the headers it has with whatever it asks for: a film's key never goes to the server of

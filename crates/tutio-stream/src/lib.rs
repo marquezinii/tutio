@@ -115,6 +115,21 @@ pub struct StreamEngine {
     next_folder: AtomicU64,
     /// The torrents closed lately, newest first.
     closed: Mutex<VecDeque<ClosedTorrent>>,
+    /// What plays after the film playing ([`StreamEngine::open_next`]).
+    ahead: Mutex<Option<Ahead>>,
+    /// The free space a test says there is.
+    #[cfg(test)]
+    free: Mutex<Option<u64>>,
+}
+
+/// A file opened ahead, one at a time.
+struct Ahead {
+    info_hash: String,
+    file_idx: usize,
+    /// A stream standing at the file's first byte: librqbit fetches the 32 MB after the place of each
+    /// one, also of a file that isn't chosen, and nothing else of it. It takes one of the permits
+    /// `server::MAX_STREAMS` counts with.
+    _reading: Box<dyn Send>,
 }
 
 /// What is kept of a torrent after it closes: enough to open it again without asking anybody
@@ -393,6 +408,9 @@ impl StreamEngine {
             holders: Default::default(),
             next_folder: AtomicU64::new(0),
             closed: Default::default(),
+            ahead: Default::default(),
+            #[cfg(test)]
+            free: Default::default(),
         })
     }
 
@@ -402,9 +420,9 @@ impl StreamEngine {
         self.open_for(source, hint, Turn::Now).await
     }
 
-    /// [`open`](Self::open) for what plays after this: its download starts beside the film playing,
-    /// which keeps every file it has, also in the same season pack. Opened when its turn comes, it
-    /// goes on from what is here. Matched by a [`close`](Self::close) of its own.
+    /// [`open`](Self::open) for what plays after this: only its beginning is downloaded, beside the film
+    /// playing, which keeps every file it has, also in the same season pack. Opened when its turn
+    /// comes, it goes on from what is here. Matched by a [`close_next`](Self::close_next).
     pub async fn open_next(&self, source: &TorrentSource, hint: &FileHint) -> Result<OpenedStream> {
         self.open_for(source, hint, Turn::Next).await
     }
@@ -491,11 +509,13 @@ impl StreamEngine {
         };
         let wanted = (source, hint, turn);
         match self.prepare(&handle, added, wanted, &mut guard).await {
-            Ok((file_idx, file_name)) => {
+            Ok((copy, file_idx, file_name)) => {
                 guard.disarm();
                 Ok(OpenedStream {
+                    // Each copy of a torrent has an address of its own: a player that kept the
+                    // connection to one deleted since would go on from it, up to where it was cut.
                     url: format!(
-                        "http://{}/{}/{}/{}",
+                        "http://{}/{}/{}/{}?{copy}",
                         self.addr, self.state.token, info_hash, file_idx
                     ),
                     info_hash,
@@ -590,6 +610,11 @@ impl StreamEngine {
         handle: Arc<librqbit::ManagedTorrent>,
         file_idx: usize,
     ) -> Result<(Arc<librqbit::ManagedTorrent>, bool)> {
+        // Opened ahead: what came of it isn't fetched all over again, where there is room for the
+        // rest of it beside what was watched.
+        if self.is_ahead(&handle, file_idx) && self.fits(to_come(&handle, file_idx)?) {
+            return Ok((handle, false));
+        }
         let progress = handle.stats().file_progress;
         let torrent = handle.with_metadata(|m| m.torrent_bytes.clone())?;
         if !needs_fresh_copy(handle.only_files().as_deref(), &progress, file_idx)
@@ -606,6 +631,7 @@ impl StreamEngine {
             .closing
             .insert(key.clone());
         let _closing = Closing::new(&self.holders, &key);
+        self.forget_ahead(&key);
         let peers = live_peers(&handle);
         tracing::info!(
             stale = stale_bytes(&progress, file_idx),
@@ -634,15 +660,15 @@ impl StreamEngine {
         Ok((fresh, true))
     }
 
-    /// Pick the file, check it fits and start downloading it. The URL names the torrent by
-    /// hash, so a fresh copy made here serves it just the same.
+    /// Pick the file, check it fits and start downloading it. Answers which copy of the torrent it is
+    /// in, a fresh one maybe, and the file.
     async fn prepare(
         &self,
         handle: &Arc<librqbit::ManagedTorrent>,
         added: bool,
         (source, hint, turn): (&TorrentSource, &FileHint, Turn),
         guard: &mut HoldGuard,
-    ) -> Result<(usize, String)> {
+    ) -> Result<(usize, usize, String)> {
         let session = &self.state.session;
         let mut files: Vec<(String, u64)> = handle.with_metadata(|m| {
             m.file_infos
@@ -657,17 +683,18 @@ impl StreamEngine {
             None if files.is_empty() => bail!("torrent has no files"),
             None => pick_file(&files, hint).context("episode_not_in_torrent")?,
         };
-        let mut wanted = HashSet::from([file_idx]);
+        let mut chosen = HashSet::from([file_idx]);
         // Before the space check, so the watched episodes it drops count as free.
-        let handle = if added {
-            handle.clone()
-        } else if turn == Turn::Next {
-            // What plays may come from this torrent too: its files stay.
-            wanted.extend(handle.only_files().unwrap_or_default());
-            let left = bytes_besides(&handle.stats().file_progress, |i| wanted.contains(&i));
-            if left >= LEFT_LIMIT {
+        let handle = if turn == Turn::Next {
+            // What plays may come from this torrent too: its files stay. Of this one only the
+            // beginning comes, for being read, so it isn't chosen.
+            chosen = HashSet::from_iter(handle.only_files().unwrap_or_default());
+            let kept = |i| i == file_idx || chosen.contains(&i);
+            if bytes_besides(&handle.stats().file_progress, kept) >= LEFT_LIMIT {
                 bail!("no_space");
             }
+            handle.clone()
+        } else if added {
             handle.clone()
         } else {
             let (fresh, swapped) = self.without_other_files(handle.clone(), file_idx).await?;
@@ -678,13 +705,11 @@ impl StreamEngine {
         };
         let handle = &handle;
 
-        // Checked before any byte is written. When the disk can't be read, try anyway.
-        if let Ok(available) = fs4::available_space(&self.cache_dir) {
-            let len = files[file_idx].1;
-            if !fits_on_disk(len, available) {
-                tracing::warn!(len, available, "not enough free space for this torrent");
-                bail!("no_space");
-            }
+        // Checked before any byte is written. What is here already takes no more room.
+        let to_come = to_come(handle, file_idx)?;
+        if !self.fits(to_come) {
+            tracing::warn!(to_come, "not enough free space for this torrent");
+            bail!("no_space");
         }
 
         handle
@@ -692,11 +717,44 @@ impl StreamEngine {
             .await
             .context("checking torrent data")?;
         session
-            .update_only_files(handle, &wanted)
+            .update_only_files(handle, &chosen)
             .await
             .context("selecting file")?;
+        let info_hash = handle.info_hash().as_string();
+        if turn == Turn::Next {
+            let reading = handle.clone().stream(file_idx).await?;
+            *self.ahead.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ahead {
+                info_hash,
+                file_idx,
+                _reading: Box::new(reading),
+            });
+        } else {
+            self.forget_ahead(&info_hash);
+        }
         self.wake(handle).await.context("starting torrent")?;
-        Ok((file_idx, files.swap_remove(file_idx).0))
+        Ok((handle.id(), file_idx, files.swap_remove(file_idx).0))
+    }
+
+    fn is_ahead(&self, handle: &librqbit::ManagedTorrent, file_idx: usize) -> bool {
+        let ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
+        ahead.as_ref().is_some_and(|a| {
+            a.file_idx == file_idx && a.info_hash == handle.info_hash().as_string()
+        })
+    }
+
+    /// Nothing more is fetched of what was opened ahead from this torrent.
+    fn forget_ahead(&self, info_hash: &str) {
+        let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
+        ahead.take_if(|a| a.info_hash == info_hash);
+    }
+
+    /// Whether this many more bytes fit on the disk. When it can't be read, they are tried.
+    fn fits(&self, to_come: u64) -> bool {
+        #[cfg(test)]
+        if let Some(free) = *self.free.lock().unwrap() {
+            return fits_on_disk(to_come, free);
+        }
+        fs4::available_space(&self.cache_dir).map_or(true, |free| fits_on_disk(to_come, free))
     }
 
     fn torrent(&self, info_hash: &str) -> Option<Arc<librqbit::ManagedTorrent>> {
@@ -790,11 +848,19 @@ impl StreamEngine {
             return Ok(());
         }
         let _closing = Closing::new(&self.holders, &key);
+        self.forget_ahead(&key);
         self.remember(key.clone());
         self.state
             .session
             .delete(TorrentIdOrHash::Hash(id), true)
             .await
+    }
+
+    /// [`close`](Self::close) for what [`open_next`](Self::open_next) opened: it also stops coming
+    /// where the film playing holds the same season pack.
+    pub async fn close_next(&self, info_hash: &str) -> Result<()> {
+        self.forget_ahead(info_hash);
+        self.close(info_hash).await
     }
 
     /// Stop every torrent and the HTTP server, then delete the cache. Called on app exit.
@@ -803,6 +869,7 @@ impl StreamEngine {
         // Cut live HTTP stream tasks first so they drop open librqbit file handles before
         // `session.stop()` and `clear_cache()` (important on Windows).
         cancel_live(&self.state.live);
+        self.ahead.lock().unwrap_or_else(|e| e.into_inner()).take();
         self.state.session.stop().await;
         if let Err(e) = clear_cache(&self.cache_dir).await {
             tracing::warn!(error = %format!("{e:#}"), "torrent cache not cleared");
@@ -922,6 +989,14 @@ fn live_peers(handle: &librqbit::ManagedTorrent) -> Vec<SocketAddr> {
         .collect()
 }
 
+/// Bytes of file `file_idx` that aren't here yet.
+fn to_come(handle: &librqbit::ManagedTorrent, file_idx: usize) -> Result<u64> {
+    let len = handle.with_metadata(|m| m.file_infos.get(file_idx).map_or(0, |f| f.len))?;
+    // None before the torrent's folder was looked at.
+    let here = handle.stats().file_progress.get(file_idx).copied();
+    Ok(len.saturating_sub(here.unwrap_or(0)))
+}
+
 /// Bytes downloaded for the files that aren't `kept`.
 fn bytes_besides(file_progress: &[u64], kept: impl Fn(usize) -> bool) -> u64 {
     let others = file_progress.iter().enumerate().filter(|(i, _)| !kept(*i));
@@ -934,11 +1009,9 @@ fn stale_bytes(file_progress: &[u64], file_idx: usize) -> u64 {
 }
 
 /// Whether a reused torrent should be swapped for a fresh copy holding only `file_idx`: it was
-/// downloading other files and not this one, and they hold a lot of data. One opened ahead
-/// ([`StreamEngine::open_next`]) is not fetched all over again.
+/// downloading another file, and the other files hold a lot of data.
 fn needs_fresh_copy(only_files: Option<&[usize]>, file_progress: &[u64], file_idx: usize) -> bool {
-    !only_files.is_some_and(|files| files.contains(&file_idx))
-        && stale_bytes(file_progress, file_idx) >= STALE_LIMIT
+    only_files != Some(&[file_idx][..]) && stale_bytes(file_progress, file_idx) >= STALE_LIMIT
 }
 
 #[cfg(test)]
@@ -1182,8 +1255,6 @@ mod tests {
         // The same episode again, or little to gain: keep the torrent (and its peers).
         assert!(!needs_fresh_copy(Some(&[1]), &[big, 5, 0], 1));
         assert!(!needs_fresh_copy(Some(&[0]), &[big - 1, 0, 0], 1));
-        // Opened ahead: what came of it stays.
-        assert!(!needs_fresh_copy(Some(&[0, 1]), &[big, big, 0], 1));
         // Data of the file wanted now doesn't count.
         assert!(!needs_fresh_copy(Some(&[0]), &[0, big * 4], 1));
         // Nothing selected yet (all files): its data counts too.

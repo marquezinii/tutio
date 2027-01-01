@@ -758,8 +758,10 @@
     const key = current ? streamKey(current.stream) : "";
     if (current && shownKey && shownKey !== key) flash("sources", t("player.switched", { source: candidateLabel(current) }), 3500);
     shownKey = key;
-    // Opened again after a drop: its add-on had its credit. 0: played, in a time nobody knows.
-    creditDue = again ? null : away ? 0 : Date.now() - attemptStart;
+    // Opened again after a drop: its add-on had its credit. 0: played, in a time nobody knows, or that
+    // says nothing of its server: it was opened before its turn.
+    const ahead = !!request?.ready && streamKey(request.ready.stream) === key;
+    creditDue = again ? null : away || ahead ? 0 : Date.now() - attemptStart;
     creditFrom = null;
     settleCredit();
     if (stayPaused) {
@@ -891,13 +893,15 @@
       request && following
         ? api.autoSources(request.meta.type, following.id, [], current && bingeOf(current), runtimeMins ?? null, current?.stream ?? null, true)
         : Promise.resolve([]),
-    open: (source) => (following && !exiting ? api.preload(source.stream, following.id) : Promise.resolve(false)),
+    open: (source, beside) =>
+      following && !exiting ? api.preload(source.stream, following.id, beside ? (current?.stream ?? null) : null) : Promise.resolve(false),
+    drop: () => api.preload(null, following?.id ?? "", null),
     broke: async (source, error) => {
       // This device's own doing: any other would fail the same way, or this one play later, with this
       // episode's room.
       if (/unavailable|no_space|torrent_busy/.test(String(error)) || !(await connected()) || exiting) return false;
       // As if it had been played and failed: the next choice counts with it.
-      await api.sourceReport(source, wentBadly({ onlyIt: false, unshown: false, credited: false }));
+      await api.sourceReport(source, wentBadly({ onlyIt: false, unshown: undecoded(String(error)), credited: false }));
       return !exiting;
     },
   });
@@ -912,7 +916,10 @@
     if (!automatic || !following || !gotPicture || exiting) return;
     const credits = segments.find((s) => s.kind === "credits")?.start;
     // Android's player opens nothing ahead.
-    preload.follow({ time, duration, credits, loaded: allHere(), full: full && !run.struggling() }, autoNext && !sparing && !isAndroid);
+    // Right after a jump, what the player last said of its buffer was about the place it left.
+    const keepsUp = full && !run.struggling() && !run.jumping;
+    const film = { time, duration, credits, loaded: allHere(), full: keepsUp, waiting: status === "buffering" };
+    preload.follow(film, autoNext && !sparing && !isAndroid);
   }
 
   // The next episode was already queued for the credits the film is in now.
@@ -1148,6 +1155,8 @@
             smartBuffer.waiting(e.value, run.starved, automatic && (pickedByHand() || !failover.leavesSlow));
             playedTime.rest();
             if (status !== "error" && gotPicture) status = e.value ? "buffering" : "playing";
+            // What is open behind it gives way at once: no second of the film passes until then.
+            if (e.value) makeNextReady();
             break;
           case "volume":
             volume = engine.volume = Math.round((e.value as number) ?? 100);
@@ -1200,7 +1209,7 @@
             break;
           }
           case "eof-reached":
-            // keep-open=yes means mpv pauses on the last frame instead of sending end-file.
+            // mpv pauses on the last frame (keep-open) instead of sending end-file.
             if (e.value === true && status !== "error" && gotPicture) ended();
             // Seeking back from the end (← during the countdown) means "keep watching".
             else if (e.value === false && ending) {

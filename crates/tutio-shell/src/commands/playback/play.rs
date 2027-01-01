@@ -69,6 +69,24 @@ async fn close_torrent(state: &AppState, hash: Option<String>) {
     }
 }
 
+/// [`close_torrent`] for the one opened ahead, which also stops coming when the film plays from the
+/// same season pack.
+async fn close_ahead(state: &AppState, hash: Option<String>) {
+    if let (Some(hash), Some(engine)) = (hash, state.running_engine())
+        && let Err(e) = engine.close_next(&hash).await
+    {
+        tracing::warn!(error = %e, "closing torrent failed");
+    }
+}
+
+/// A new attempt's turn, and what was opened ahead, its own from here on. Both at once: a source
+/// still opening ahead would else be put behind this one.
+fn take_turn(state: &AppState) -> (u64, Option<String>) {
+    let _turn = state.play_lock.lock().unwrap();
+    let generation = state.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    (generation, state.next_torrent.lock().unwrap().take())
+}
+
 /// [`open_torrent`], and once more without the torrent held so far when the new one doesn't fit
 /// on the disk beside it.
 async fn open_making_room(
@@ -125,7 +143,7 @@ async fn release_torrents(state: &AppState) {
     let previous = state.active_torrent.lock().unwrap().take();
     close_torrent(state, previous).await;
     let next = state.next_torrent.lock().unwrap().take();
-    close_torrent(state, next).await;
+    close_ahead(state, next).await;
 }
 
 /// The torrent a stream plays from, and how to tell its file: in a season pack, which one is the
@@ -216,16 +234,15 @@ pub async fn play(
     // First: without a player (libmpv missing or quarantined) no link can play, and a torrent
     // would be opened for nothing.
     let player = state.player(&app).map_err(player_unavailable)?;
-    let generation = state.play_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let (generation, mut ahead) = take_turn(&state);
     let stream = &request.stream;
     let video_headers = request_headers(stream);
     // What was opened ahead is kept until this one is: most often it is the same torrent. Another
     // one leaves first, with its place on the disk.
     let torrent = torrent_of(stream, request.video_id.as_deref());
-    let mut ahead = state.next_torrent.lock().unwrap().take();
     let wanted = torrent.as_ref().and_then(|(source, _)| source.info_hash());
     if ahead != wanted {
-        close_torrent(&state, ahead.take()).await;
+        close_ahead(&state, ahead.take()).await;
     }
     let opened = match (stream.source(), &torrent) {
         // The torrent playing now stays open until the new one is ready, so the next episode of
@@ -240,7 +257,7 @@ pub async fn play(
         // A page to open in a browser, an address that is none, or nothing at all.
         _ => Err("no_playable_source".into()),
     };
-    close_torrent(&state, ahead).await;
+    close_ahead(&state, ahead).await;
     let (url, info_hash, file_name) = opened?;
     // Checked and swapped under one lock, so a stop arriving meanwhile either cancels this
     // attempt or releases what it opened.
@@ -380,14 +397,27 @@ pub async fn play(
 }
 
 /// Predictive Preloading (`docs/predictive-preloading.md`): opens the next episode's source behind
-/// the one playing, for the [`play`] that comes to start at once. Asked only once the one playing
-/// leaves the network to it. Answers whether it was; an error says why this source won't play.
+/// the one playing, for the [`play`] that comes to start at once; with no `stream`, lets go of the one
+/// opened. `beside`: the source playing, while it still needs the network. Answers whether it was
+/// opened; an error says why this source won't play.
 #[tauri::command]
-pub async fn preload(state: Shared<'_>, stream: Stream, video_id: String) -> CmdResult<bool> {
+pub async fn preload(
+    state: Shared<'_>,
+    stream: Option<Stream>,
+    video_id: String,
+    beside: Option<Stream>,
+) -> CmdResult<bool> {
     let player = state.player.lock().unwrap().clone();
-    match player {
-        Some(player) => open_ahead(&state, &player, &stream, &video_id).await,
-        None => Ok(false),
+    match (player, stream) {
+        (Some(player), Some(stream)) => {
+            open_ahead(&state, &player, &stream, &video_id, beside.as_ref()).await
+        }
+        (Some(player), None) => {
+            let left = call_off(&state, &player);
+            close_ahead(&state, left).await;
+            Ok(false)
+        }
+        (None, _) => Ok(false),
     }
 }
 
@@ -396,11 +426,13 @@ async fn open_ahead(
     player: &SharedPlayer,
     stream: &Stream,
     video_id: &str,
+    beside: Option<&Stream>,
 ) -> CmdResult<bool> {
-    if !opens_ahead(stream) {
+    if !opens_ahead(stream, beside) {
         return Ok(false);
     }
     let generation = state.play_gen.load(Ordering::SeqCst);
+    let turn = state.preload_turn.fetch_add(1, Ordering::SeqCst) + 1;
     let (url, torrent) = match (stream.source(), torrent_of(stream, Some(video_id))) {
         (_, Some((source, hint))) => {
             let engine = state.engine().await.map_err(engine_unavailable)?;
@@ -410,21 +442,41 @@ async fn open_ahead(
         (StreamSource::Http(url), _) if web_url(url) => (url.to_owned(), None),
         _ => return Ok(false),
     };
-    // Under the lock a play and a stop take: whoever came meanwhile knew nothing of this one.
-    let (loads, left) = {
-        let _turn = state.play_lock.lock().unwrap();
-        if state.play_gen.load(Ordering::SeqCst) != generation {
-            (Ok(false), torrent)
-        } else {
-            let loads = player.load_next(&url).map_err(err);
-            // A torrent comes by itself, whether the player reads it yet or not.
-            let loads = loads.map(|reads| reads || torrent.is_some());
-            let mut next = state.next_torrent.lock().unwrap();
-            (loads, std::mem::replace(&mut *next, torrent))
-        }
-    };
-    close_torrent(state, left).await;
+    let (loads, left) = put_behind(state, player, (generation, turn), &url, torrent);
+    close_ahead(state, left).await;
     loads
+}
+
+/// Gives the player what was opened ahead, unless a play, a stop or another preload came since
+/// `asked`: they knew nothing of this one. Answers too which torrent is to be closed: this one then,
+/// else the one it takes the place of.
+fn put_behind(
+    state: &AppState,
+    player: &SharedPlayer,
+    asked: (u64, u64),
+    url: &str,
+    torrent: Option<String>,
+) -> (CmdResult<bool>, Option<String>) {
+    let _turn = state.play_lock.lock().unwrap();
+    let now = (&state.play_gen, &state.preload_turn);
+    if (now.0.load(Ordering::SeqCst), now.1.load(Ordering::SeqCst)) != asked {
+        return (Ok(false), torrent);
+    }
+    // A torrent comes by itself, whether the player reads it yet or not.
+    let loads = player.load_next(url).map_err(err);
+    let loads = loads.map(|reads| reads || torrent.is_some());
+    let mut next = state.next_torrent.lock().unwrap();
+    (loads, std::mem::replace(&mut *next, torrent))
+}
+
+/// Nothing is to play next, also nothing that is still opening. Answers which torrent is to be closed.
+fn call_off(state: &AppState, player: &SharedPlayer) -> Option<String> {
+    let _turn = state.play_lock.lock().unwrap();
+    state.preload_turn.fetch_add(1, Ordering::SeqCst);
+    if let Err(e) = player.drop_next() {
+        tracing::warn!(error = %e, "the player kept what it had opened ahead");
+    }
+    state.next_torrent.lock().unwrap().take()
 }
 
 #[tauri::command]
@@ -542,8 +594,12 @@ mod tests {
     use std::time::Duration;
 
     use tutio_core::Store;
+    use tutio_core::types::Stream;
 
-    use super::{header_fields, make_room, open_ahead, request_headers, still_gone_after};
+    use super::{
+        call_off, header_fields, make_room, open_ahead, put_behind, release_torrents,
+        request_headers, still_gone_after, take_turn,
+    };
     use crate::player::{FakePlayer, SharedPlayer};
     use crate::state::AppState;
 
@@ -584,20 +640,64 @@ mod tests {
         let state = AppState::for_tests(Store::open_in_memory().unwrap());
         let fake = Arc::new(FakePlayer::default());
         let player: SharedPlayer = fake.clone();
-        let source = |json| serde_json::from_value(json).unwrap();
+        let source = |json| serde_json::from_value::<Stream>(json).unwrap();
         let web = source(serde_json::json!({"url": "https://site.example/e2.mkv"}));
         let later = source(
             serde_json::json!({"name": "[RD download] A", "url": "https://a.example/e2.mkv"}),
         );
         let asked = || std::mem::take(&mut *fake.0.lock().unwrap());
 
-        assert_eq!(open_ahead(&state, &player, &web, "tt1:1:2").await, Ok(true));
-        assert_eq!(asked(), [["load-next", "https://site.example/e2.mkv"]]);
-        assert_eq!(
-            open_ahead(&state, &player, &later, "tt1:1:2").await,
-            Ok(false)
-        );
-        assert!(asked().is_empty());
+        let open = async |source, beside| {
+            let opened = open_ahead(&state, &player, source, "tt1:1:2", beside).await;
+            (opened, asked())
+        };
+        let loaded = || vec![vec!["load-next".to_owned(), web.url.clone().unwrap()]];
+        assert_eq!(open(&web, None).await, (Ok(true), loaded()));
+        assert_eq!(open(&later, None).await, (Ok(false), Vec::new()));
+        // The film still needs that very server.
+        assert_eq!(open(&web, Some(&web)).await, (Ok(false), Vec::new()));
+    }
+
+    /// Opening takes its time: what the person did meanwhile counts, and no torrent is left behind.
+    #[tokio::test]
+    async fn what_opens_ahead_gives_way_to_what_came_meanwhile() {
+        let state = AppState::for_tests(Store::open_in_memory().unwrap());
+        let fake = Arc::new(FakePlayer::default());
+        let player: SharedPlayer = fake.clone();
+        let asked = || std::mem::take(&mut *fake.0.lock().unwrap());
+        let now = || {
+            (
+                state.play_gen.load(Ordering::SeqCst),
+                state.preload_turn.load(Ordering::SeqCst),
+            )
+        };
+        let next = || state.next_torrent.lock().unwrap().clone();
+        let put = |at, hash: &str| put_behind(&state, &player, at, "url", Some(hash.to_owned()));
+        let some = |hash: &str| Some(hash.to_owned());
+
+        assert_eq!(put(now(), "a"), (Ok(true), None));
+        assert_eq!(put(now(), "b"), (Ok(true), some("a")), "one at a time");
+        assert_eq!((next(), asked().len()), (some("b"), 2));
+
+        // The next episode started: what was opened is its own, and what still opens is closed.
+        let before = now();
+        assert_eq!(take_turn(&state), (before.0 + 1, some("b")));
+        assert_eq!(put(before, "c"), (Ok(false), some("c")));
+        assert_eq!((next(), asked().len()), (None, 0));
+
+        // Called off, also in the middle of an opening.
+        put(now(), "d").0.unwrap();
+        let before = now();
+        assert_eq!(call_off(&state, &player), some("d"));
+        assert_eq!(put(before, "e"), (Ok(false), some("e")));
+        assert_eq!(asked(), [vec!["load-next", "url"], vec!["drop-next"]]);
+
+        // The player is left.
+        put(now(), "f").0.unwrap();
+        *state.active_torrent.lock().unwrap() = some("film");
+        release_torrents(&state).await;
+        assert_eq!(next(), None);
+        assert_eq!(*state.active_torrent.lock().unwrap(), None);
     }
 
     /// The torrent stops only for whoever is still away when the time is over.

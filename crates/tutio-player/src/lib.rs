@@ -254,6 +254,8 @@ struct Loading {
     from_first: Mutex<bool>,
     /// mpv was given a file to open ahead, and nothing has opened since.
     next: AtomicBool,
+    /// It may still have that file open: only opening another one closes it.
+    held: AtomicBool,
     /// What Smart Buffer asked for last.
     buffer: Mutex<Option<Buffer>>,
 }
@@ -461,15 +463,38 @@ impl Player {
         self.command(&["playlist-clear"])?;
         self.command(&["loadfile", url, "append"])?;
         self.loading.next.store(true, Ordering::SeqCst);
+        self.loading.held.store(true, Ordering::SeqCst);
         self.tell_buffer()?;
         Ok(true)
+    }
+
+    /// What waits to play next won't. mpv closes what it loaded of it only as another file opens, and
+    /// takes no more of it than its buffer holds. Should the same one play after all, it is opened
+    /// anew: by then its connection may be gone, and it would end where that was cut.
+    pub fn drop_next(&self) -> Result<()> {
+        if self.loading.next.swap(false, Ordering::SeqCst) {
+            self.command(&["playlist-clear"])?;
+            // There and back: touching this option is what has mpv throw it away.
+            let from_first = *self
+                .loading
+                .from_first
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.open_from_first(!from_first)?;
+            self.open_from_first(from_first)?;
+            self.tell_buffer()?;
+        }
+        Ok(())
     }
 
     /// Stops what plays, and lets go of what was loaded to play next.
     pub fn stop(&self) -> Result<()> {
         self.command(&["stop"])?;
-        if self.loading.next.swap(false, Ordering::SeqCst) {
+        // Also right after a `load`, which mpv may not have got to yet.
+        if self.loading.held.swap(false, Ordering::SeqCst) {
             self.command(&["loadfile", NOTHING, "replace"])?;
+        }
+        if self.loading.next.swap(false, Ordering::SeqCst) {
             self.tell_buffer()?;
         }
         Ok(())

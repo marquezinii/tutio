@@ -40,6 +40,10 @@ impl tutio_shell::Player for Mpv {
         Ok(self.0.load_next(url)?)
     }
 
+    fn drop_next(&self) -> anyhow::Result<()> {
+        Ok(self.0.drop_next()?)
+    }
+
     fn get<'a>(&'a self, name: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
         Box::pin(async move { Ok(self.0.get_property(name)?) })
     }

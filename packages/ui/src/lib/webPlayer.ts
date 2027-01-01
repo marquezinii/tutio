@@ -736,27 +736,38 @@ function dropWaiting() {
   v.load();
 }
 
-/** Opens the next episode behind the film and loads its beginning, as much as the browser likes.
- * False when it can't: hls.js' playlists are fed to the one `<video>` that plays them. */
-export async function webPreload(stream: Stream): Promise<boolean> {
+/** Counts what was asked to be opened ahead: only the last one is. */
+let preloads = 0;
+
+/** Opens the next episode behind the film and loads its beginning, as much as the browser likes; with
+ * no `stream`, lets go of the one opened. `may`: whether the core lets it be opened now. False when it
+ * can't be: hls.js' playlists are fed to the one `<video>` that plays them. Fails when it won't play. */
+export async function webPreload(stream: Stream | null, may: () => Promise<unknown>): Promise<boolean> {
   dropWaiting();
-  const address = stream.url;
-  if (!address || isPlaylist(address)) return false;
-  const mine = generation;
+  const film = generation;
+  const mine = ++preloads;
+  const still = () => film === generation && mine === preloads;
+  const address = stream?.url;
+  if (!address || isPlaylist(address) || (await may()) !== true || !still()) return false;
+  // Asked for as it will be when it plays, or it is another file to the browser.
+  const shared = mode !== "original" && soundCapable() && (await allowsCors(address));
+  if (!still()) return false;
   const v = (waiting = document.createElement("video"));
   v.preload = "auto";
   v.muted = true;
-  // Asked for as it will be when it plays, or it is another file to the browser.
-  if (mode !== "original" && soundCapable() && (await allowsCors(address))) v.crossOrigin = "anonymous";
-  if (mine !== generation || v !== waiting) return false;
+  if (shared) v.crossOrigin = "anonymous";
   const opened = await new Promise<boolean>((done) => {
     v.addEventListener("loadedmetadata", () => done(true), { once: true });
     v.addEventListener("error", () => done(false), { once: true });
     setTimeout(done, PRELOAD_MS, false);
     v.src = address;
   });
+  const error = v.error;
   if (!opened && v === waiting) dropWaiting();
-  return opened && v === waiting;
+  if (!error) return opened && v === waiting;
+  // As the film it has other ways to open: `broke` without its sound taken, `asPlaylist`.
+  if (shared || (feedsHls() && (await opensAsPlaylist(address))) || !still()) return false;
+  throw mediaError(error);
 }
 
 /** Starts `stream`, at `resumeAt` seconds; the title's events follow as "player" events. */

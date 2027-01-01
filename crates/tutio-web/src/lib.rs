@@ -333,7 +333,13 @@ impl Web {
                 ok(())
             }
             "web_subtitles" => ok(self.web_subtitles(a).await?),
-            "web_opens_ahead" => ok(tutio_core::autopick::opens_ahead(&arg(a, "stream")?)),
+            "web_opens_ahead" => {
+                let beside: Option<tutio_core::types::Stream> = arg(a, "beside")?;
+                ok(tutio_core::autopick::opens_ahead(
+                    &arg(a, "stream")?,
+                    beside.as_ref(),
+                ))
+            }
             "web_sound" => {
                 let mode: String = arg(a, "mode")?;
                 let mode = tutio_core::sound::SoundMode::parse(&mode);

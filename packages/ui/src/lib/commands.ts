@@ -281,7 +281,7 @@ export type Commands = {
   player_command: Cmd<{ args: string[] }, void>;
   player_set: Cmd<{ name: string; value: string }, void>;
   player_stop: Cmd<None, void>;
-  preload: Cmd<{ stream: Stream; videoId: string }, boolean>;
+  preload: Cmd<{ stream: Stream | null; videoId: string; beside: Stream | null }, boolean>;
   /** `null`: no torrent plays, or it isn't live yet (before its metadata arrives). */
   torrent_stats: Cmd<None, LiveStats | null>;
   torrent_rest: Cmd<None, void>;

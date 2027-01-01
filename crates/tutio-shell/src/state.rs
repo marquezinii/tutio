@@ -43,6 +43,9 @@ pub struct AppState {
     /// The torrent opened for the next episode while this one plays (Predictive Preloading). The
     /// next play takes its place, and a stop closes it.
     pub next_torrent: Mutex<Option<String>>,
+    /// Bumped by every source opened ahead or called off: the last one asked for is the one that
+    /// stays, however long an earlier one takes to open.
+    pub preload_turn: std::sync::atomic::AtomicU64,
     /// Bumped whenever the player screen is left or is back: a torrent's rest still waiting for
     /// its time is called off. Held while the torrent is stopped or started, so one never
     /// overtakes the other.
@@ -204,6 +207,7 @@ impl AppState {
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
             next_torrent: Mutex::new(None),
+            preload_turn: Default::default(),
             torrent_turn: Default::default(),
             play_gen: Default::default(),
             sub_picks: Default::default(),
@@ -555,6 +559,7 @@ impl AppState {
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
             next_torrent: Mutex::new(None),
+            preload_turn: Default::default(),
             torrent_turn: Default::default(),
             play_gen: Default::default(),
             sub_picks: Default::default(),

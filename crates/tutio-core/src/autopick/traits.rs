@@ -2,6 +2,7 @@
 //! whether a link is a cinema recording or a torrent.
 
 use super::container::picture_class;
+use super::looks::same_server;
 use crate::types::{Stream, StreamSource, is_web_url};
 
 /// Facts read from an addon's free-form stream labels.
@@ -566,8 +567,12 @@ pub(super) fn maybe_debrid(s: &Stream) -> bool {
 /// playing (Predictive Preloading, `docs/predictive-preloading.md`). Not from a debrid copy that
 /// isn't known to be there: asking would start a download on the person's account, for an episode
 /// they may not get to. Nor from one that needs request headers of its own: the player would send
-/// them (often a key) with whatever it opens meanwhile.
-pub fn opens_ahead(s: &Stream) -> bool {
+/// them (often a key) with whatever it opens meanwhile. `beside`: the source of a film that still
+/// needs its server, which is not asked for a second one.
+pub fn opens_ahead(s: &Stream, beside: Option<&Stream>) -> bool {
+    if beside.is_some_and(|film| same_server(film, s)) {
+        return false;
+    }
     if is_torrent(s) {
         return true;
     }
@@ -1322,7 +1327,7 @@ mod tests {
 
     #[test]
     fn only_what_costs_nobody_anything_opens_before_its_turn() {
-        let opens = |json| opens_ahead(&serde_json::from_value(json).unwrap());
+        let opens = |json| opens_ahead(&serde_json::from_value(json).unwrap(), None);
         let hash = "a".repeat(40);
         for ahead in [
             serde_json::json!({"name": "Site 1080p", "url": "https://site.example/e2.mkv"}),
@@ -1341,6 +1346,33 @@ mod tests {
             serde_json::json!({"externalUrl": "https://netflix.example"}),
         ] {
             assert!(!opens(waits.clone()), "{waits}");
+        }
+    }
+
+    /// Some servers let one viewer in at a time. A debrid service is no such server.
+    #[test]
+    fn a_film_still_loading_has_its_server_to_itself() {
+        let source = |json| serde_json::from_value::<Stream>(json).unwrap();
+        let web = |url: &str| source(serde_json::json!({ "url": url }));
+        let debrid = |n: u32| {
+            let url = format!("https://a.example/e{n}");
+            source(serde_json::json!({"name": "[RD+] Torrentio", "url": url}))
+        };
+        let hash = "a".repeat(40);
+        let pack = |file: u32| source(serde_json::json!({"infoHash": hash, "fileIdx": file}));
+        let film = web("https://site.example/e1.mkv");
+        assert!(!opens_ahead(
+            &web("https://site.example:443/e2.mkv"),
+            Some(&film)
+        ));
+        for (next, film) in [
+            (web("https://site.example/e2.mkv"), None),
+            (web("https://site.example:8443/e2.mkv"), Some(&film)),
+            (web("https://other.example/e2.mkv"), Some(&film)),
+            (debrid(2), Some(&debrid(1))),
+            (pack(2), Some(&pack(1))),
+        ] {
+            assert!(opens_ahead(&next, film), "{next:?} beside {film:?}");
         }
     }
 }

@@ -23,6 +23,10 @@ pub trait Player: Send + Sync {
     fn load_next(&self, _url: &str) -> anyhow::Result<bool> {
         Ok(false)
     }
+    /// What was given to [`Self::load_next`] is no longer to come.
+    fn drop_next(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// Reads a property in mpv's string form. Async: on a phone the answer crosses to Kotlin.
     fn get<'a>(&'a self, name: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>>;
 }
@@ -53,6 +57,9 @@ impl Player for FakePlayer {
     fn load_next(&self, url: &str) -> anyhow::Result<bool> {
         self.command(&["load-next", url])?;
         Ok(true)
+    }
+    fn drop_next(&self) -> anyhow::Result<()> {
+        self.command(&["drop-next"])
     }
     fn get<'a>(&'a self, _: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
         Box::pin(async { Ok(None) })
