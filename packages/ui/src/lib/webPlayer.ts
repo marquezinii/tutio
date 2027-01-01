@@ -89,6 +89,9 @@ const HLS_AHEAD: Record<BufferAsk["ahead"], number> = { normal: 30, more: 90, mo
 let speed = 1;
 /** The film stopped for data and hasn't gone on. */
 let dry = false;
+/** How far it was loaded then, in seconds. Chromium only guesses that, from the bytes it has and as
+ * if each second of the film took as many: in a film with a heavy start it says too much. */
+let driedAt = 0;
 /** Looks whether enough came, while the film waits for more than it needs to go on. */
 let filling: ReturnType<typeof setInterval> | undefined;
 
@@ -106,7 +109,7 @@ function fill(v: HTMLVideoElement) {
  * over (by up to 2 s), but never at speed 0. */
 function filled(v: HTMLVideoElement): boolean {
   const end = bufferedEnd(v);
-  if (end - v.currentTime >= buffer.wait || end >= v.duration - 0.5) return true;
+  if (end - Math.max(v.currentTime, driedAt) >= buffer.wait || end >= v.duration - 0.5) return true;
   if (!hls) return v.networkState === v.NETWORK_IDLE;
   return Array.from({ length: v.buffered.length }, (_, i) => v.buffered.start(i)).some((start) => start > end && start - end < 2);
 }
@@ -429,6 +432,7 @@ function element(): HTMLVideoElement {
   v.addEventListener("seeked", () => mine() && shownPicture && emit({ type: "playbackRestart" }));
   v.addEventListener("waiting", () => {
     if (!mine()) return;
+    if (!dry) driedAt = bufferedEnd(v);
     dry = true;
     prop("paused-for-cache", true);
     fill(v);
@@ -457,7 +461,9 @@ function element(): HTMLVideoElement {
     if (!mine()) return;
     if (filling) {
       stopFilling();
-      prop("paused-for-cache", false);
+      // The film still waits, now for what is there. Firefox doesn't say so again, and no browser
+      // has to say that it goes on where there was enough all along.
+      v.addEventListener("seeked", () => mine() && v.readyState >= v.HAVE_FUTURE_DATA && prop("paused-for-cache", false), { once: true });
     }
     dry = false;
     // The place asked for, at once (as mpv does): if the source breaks on the jump, the next

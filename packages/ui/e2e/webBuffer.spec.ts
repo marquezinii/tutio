@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { source, watch, webVersion } from "./web";
 
 // Smart Buffer in the browser version's player (src/lib/webPlayer.ts), in a real browser: films from
 // a server that sends as much as the test lets it. How much to ask for is `player/buffer.test.ts`.
@@ -22,6 +23,13 @@ HEAD.writeUInt16LE(4, 32);
 HEAD.writeUInt16LE(16, 34);
 HEAD.write("data", 36);
 HEAD.writeUInt32LE(SECS * PER_SEC, 40);
+/** The same film with 20 s' worth of bytes more at its start. Chromium guesses how far a film is loaded
+ * from its bytes, as if each second took as many: here, as in any film whose start is heavier than
+ * the rest, it says some 20 s too much. */
+const JUNK = Buffer.alloc(32_768);
+JUNK.write("JUNK", 0);
+JUNK.writeUInt32LE(JUNK.length - 8, 4);
+const HEAVY = Buffer.concat([HEAD.subarray(0, 36), ...Array.from({ length: Math.round((20 * PER_SEC) / JUNK.length) }, () => JUNK), HEAD.subarray(36)]);
 const PIECE = readFileSync(new URL("./fixtures/tone.mpegts", import.meta.url));
 
 let server: Server;
@@ -34,7 +42,10 @@ let pieces = new Set<string>();
 test.beforeAll(async () => {
   server = createServer(async (req, res) => {
     const path = req.url ?? "";
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    // fickle.wav: the page may ask for it, and then not read it (as in webSound.spec.ts).
+    if (path !== "/fickle.wav" || req.headers.range === "bytes=0-1") res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Headers", "Range");
+    if (req.method === "OPTIONS") return res.writeHead(204).end();
     if (path.endsWith(".m3u8")) {
       // A piece the server says it lacks leaves a hole of a second and a half after each.
       const lacks = path.startsWith("/holes") ? "#EXT-X-DISCONTINUITY\n#EXT-X-GAP\n#EXTINF:1.5,\n/none\n" : "";
@@ -45,16 +56,17 @@ test.beforeAll(async () => {
       pieces.add(path);
       return res.writeHead(200, { "Content-Type": "video/mp2t" }).end(PIECE);
     }
-    const length = HEAD.length + SECS * PER_SEC;
+    const head = path === "/heavy.wav" ? HEAVY : HEAD;
+    const length = head.length + SECS * PER_SEC;
     const from = Number(req.headers.range?.match(/bytes=(\d+)-/)?.[1] ?? 0);
     res.writeHead(206, { "Content-Type": "audio/wav", "Accept-Ranges": "bytes", "Content-Range": `bytes ${from}-${length - 1}/${length}`, "Content-Length": length - from });
     let sent = from;
-    if (sent < HEAD.length) {
-      res.write(HEAD.subarray(sent));
-      sent = HEAD.length;
+    if (sent < head.length) {
+      res.write(head.subarray(sent));
+      sent = head.length;
     }
     while (sent < length && !res.destroyed) {
-      const now = Math.min(65_536, HEAD.length + upTo * PER_SEC - sent, length - sent);
+      const now = Math.min(65_536, head.length + upTo * PER_SEC - sent, length - sent);
       if (now <= 0) await new Promise((r) => setTimeout(r, 20));
       else {
         sent += now;
@@ -89,7 +101,7 @@ async function open(page: Page, file: string, secs = 6) {
     const [player, events] = await Promise.all([load("/src/lib/webPlayer.ts"), load("/src/lib/webEvents.ts")]);
     const heard: Harness["events"] = [];
     events.webListen("player", (e: { payload: Harness["events"][number] }) => heard.push(e.payload));
-    player.playerWorker(async () => null);
+    player.playerWorker(async (cmd: string) => (cmd === "web_sound" ? { voiceDb: 0, restDb: 0, rest: null, surround: null } : null));
     Object.assign(globalThis, { harness: { events: heard, player } });
   });
   await page.getByRole("button").click();
@@ -186,6 +198,67 @@ test("a jump in the middle of the wait ends it", async ({ page }) => {
   await goesOn(page, 1);
   expect((await film(page)).pos).toBeLessThan(5);
   expect((await film(page)).rate).toBe(1);
+});
+
+test("a sound mode picked in the middle of the wait, that the film can't have, doesn't leave it standing", async ({ page }) => {
+  await open(page, "/fickle.wav");
+  await ask(page, "most", 10);
+  await stopped(page);
+  await set(page, "speed", "1.5");
+  const { pos } = await standsStill(page, 500);
+  await set(page, "sound-mode", "night");
+  // It is loaded again as it was, without the mode.
+  expect(await page.evaluate(() => harness.events.filter((e) => e.name === "sound-available").map((e) => e.value))).toEqual([false, true, false]);
+  expect((await film(page)).rate).toBe(1.5);
+  upTo += 30;
+  await goesOn(page, pos);
+  expect((await film(page)).rate).toBe(1.5);
+});
+
+test("a jump to where nothing is loaded is a wait too, also where the browser doesn't say so again", async ({ page }) => {
+  await open(page, "/film.wav");
+  // Firefox, in the middle of a wait.
+  await page.evaluate(() => document.addEventListener("waiting", (e) => (e.target as HTMLVideoElement).seeking && e.stopImmediatePropagation(), true));
+  await ask(page, "most", 10);
+  await stopped(page);
+  await standsStill(page, 500);
+  await page.evaluate(() => harness.player.webCommand(["seek", "300", "absolute"]));
+  await page.waitForTimeout(1000);
+  // Told that it goes on, the page would wait for it for ever.
+  expect((await film(page)).waiting).toBe(true);
+  upTo = 330;
+  await goesOn(page, 300);
+  expect((await film(page)).rate).toBe(1);
+});
+
+test("what the browser guesses to be loaded is no reason to go on: what came since the stop is", async ({ page }) => {
+  await open(page, "/heavy.wav");
+  await ask(page, "most", 10);
+  await stopped(page);
+  const ahead = await page.evaluate(() => {
+    const v = document.querySelector("video")!;
+    return v.buffered.end(v.buffered.length - 1) - v.currentTime;
+  });
+  expect(ahead).toBeGreaterThan(15);
+  upTo += 5;
+  const { pos } = await standsStill(page, 1500);
+  upTo += 30;
+  await goesOn(page, pos);
+});
+
+test("nor is it to look for another source any later", async ({ page, context }) => {
+  upTo = 8;
+  const core = await webVersion(context);
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => {
+    const film = source("heavy.wav");
+    return exclude.length ? [] : [{ ...film, stream: { ...film.stream, url: `${at}/heavy.wav` } }];
+  };
+  const looked = () => core.asked.filter((a) => a.cmd === "auto_sources").length;
+  await page.addInitScript(() => document.addEventListener("waiting", (e) => Object.assign(window, { stoppedAt: (e.target as HTMLVideoElement).currentTime }), true));
+  await watch(page);
+  await expect.poll(() => page.evaluate(() => (window as { stoppedAt?: number }).stoppedAt ?? 0), { timeout: 20_000 }).toBeGreaterThan(5);
+  // After 2.5 s of a source that sends nothing, as ever (player/stall.ts).
+  await expect.poll(looked, { timeout: 5000 }).toBeGreaterThan(1);
 });
 
 test("a hole between two pieces of a playlist is jumped over, not waited for", async ({ page }) => {

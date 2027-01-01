@@ -374,3 +374,33 @@ test("a playlist's own subtitles are off until chosen, and one is on at a time",
   await pick(/^Off$/);
   await expect.poll(on).toEqual([]);
 });
+
+// The first mode has the film loaded again in a way that lets its sound be shaped: a wait, and not
+// the connection's (Smart Buffer, src/lib/player/buffer.ts).
+test("picking a sound mode says nothing of the connection", async ({ page, context }) => {
+  await webVersion(context, { "a.wav": { cors: true } });
+  await watch(page);
+  await expect(pause(page)).toBeVisible();
+  // Past the opening, whose waits never count.
+  await expect.poll(() => position(page), { timeout: 15_000 }).toBeGreaterThan(5.5);
+  // The film stops for data with 6 s loaded: after a first stop of its own that is enough to go on (4 s),
+  // after a second one it isn't (10 s).
+  const standsStill = async () => {
+    await page.evaluate(() => {
+      const video = document.querySelector("video")!;
+      const end = video.currentTime + 6;
+      Object.defineProperty(video, "buffered", { configurable: true, value: { length: 1, start: () => 0, end: () => end } });
+      Object.defineProperty(video, "networkState", { configurable: true, value: video.NETWORK_LOADING });
+      video.dispatchEvent(new Event("waiting"));
+    });
+    await page.waitForTimeout(1000);
+    return page.evaluate(() => document.querySelector("video")!.playbackRate === 0);
+  };
+  await page.getByRole("button", { name: "Audio & subtitles" }).click();
+  await page.getByRole("menuitemradio", { name: "Night" }).click();
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")!.crossOrigin)).toBe("anonymous");
+  const before = await position(page);
+  await expect.poll(() => position(page), { timeout: 10_000 }).toBeGreaterThan(before + 5.5);
+  expect(await standsStill()).toBe(false);
+  expect(await standsStill()).toBe(true);
+});

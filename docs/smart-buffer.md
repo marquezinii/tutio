@@ -71,6 +71,14 @@ HLS tocado pelo hls.js o quanto se carrega também muda; se o navegador fica sem
 recua sozinho. Um buraco entre dois pedaços da lista não é falta de dados: ali não se espera, porque o
 hls.js só o pula com o filme andando.
 
+Dois navegadores pedem cuidado:
+
+- **O Chromium adivinha** até onde um arquivo comum está carregado, pelos bytes, como se todo segundo do
+  filme pesasse o mesmo. Num filme de início pesado ele já disse 27 s quando o filme parou aos 13 s. Por isso só
+  conta o que chegou **depois** da parada, tanto para seguir quanto para saber se a espera é do Tutio.
+- **O Firefox não avisa de novo** que espera quando a pessoa pula no meio de uma parada. O player não diz que
+  o filme seguiu até ele poder seguir; do contrário ninguém veria uma fonte morta.
+
 No Android nada muda: o app está em pausa e o Media3 tem as regras dele.
 
 ## Onde está cada parte
@@ -114,4 +122,5 @@ a cada parada. Havia uma segunda fonte à disposição do Smart Buffer, e o film
   muda é parar poucas vezes em vez de muitas; o tempo parado no total fica parecido, ou um pouco maior.
 - A primeira falha da noite ainda pode parar o filme, se vier antes de qualquer aviso.
 - Num canal ao vivo só existe o que já foi ao ar: carregar mais longe não é possível, e só a espera vale.
-- Num arquivo comum no navegador, quem decide o quanto carrega é ele.
+- Num arquivo comum no navegador, quem decide o quanto carrega é ele. No Chromium os segundos de espera são a
+  estimativa dele: numa cena pesada, 4 s dele são menos que 4 s de filme.

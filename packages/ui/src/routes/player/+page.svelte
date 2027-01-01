@@ -332,9 +332,10 @@
   let loadedThen = 0;
   /** Data still comes for a film that stands still: its source is slow, not dead. */
   const sending = () => buffered > loadedThen + 0.5;
-  /** There is enough to go on: standing still now is Smart Buffer waiting for more. Android's
-   * player has a rule of its own for that. */
-  const enough = () => !isAndroid && buffered - time >= 1;
+  /** There is enough to go on: standing still now is Smart Buffer waiting for more. Only what came
+   * since counts: Chromium may say that more was loaded than there was (webPlayer.ts, `driedAt`).
+   * Android's player has a rule of its own for that. */
+  const enough = () => !isAndroid && buffered - Math.max(time, loadedThen) >= 1;
   /** The player holds as much of the film as it may (Windows says so). */
   let full = false;
   /** The source playing was picked in the list, by hand. */
@@ -1636,6 +1637,7 @@
       playedFrom ??= resumeAt ?? null;
       stalled.moved();
       run.jumped();
+      smartBuffer.jumped();
     }
     sendToPlayer(api.playerCommand(...args), playerFailed);
   };
