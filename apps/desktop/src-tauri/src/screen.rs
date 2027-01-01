@@ -1,0 +1,354 @@
+//! This computer's screens: whether each takes HDR, whether Windows has it in HDR now and how
+//! bright it gets (`tutio_core::hdr` says what that is worth), and turning its HDR on and off, as
+//! Settings › Display does.
+
+use tauri::{AppHandle, Manager};
+use tutio_shell::hdr::Screen;
+
+/// A screen, and the name Windows knows it by, the same one every time it is plugged in there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub path: String,
+    pub screen: Screen,
+}
+
+/// The screens in use, the one Tutio is on first. Empty where nobody says.
+pub fn all(app: &AppHandle) -> Vec<Found> {
+    #[cfg(windows)]
+    {
+        let window = app.get_webview_window("main").and_then(|w| w.hwnd().ok());
+        system::all(window.map(|w| w.0 as isize))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Vec::new()
+    }
+}
+
+/// As the shared app asks for them (`tutio_shell::Platform`).
+pub fn screens(app: &AppHandle) -> Vec<Screen> {
+    all(app).into_iter().map(|found| found.screen).collect()
+}
+
+/// Turns the HDR of the screen `path` on or off; whether Windows did. Takes about a second, with
+/// the screen dark.
+pub fn set_hdr(path: &str, on: bool) -> bool {
+    #[cfg(windows)]
+    return system::set_hdr(path, on);
+    #[cfg(not(windows))]
+    {
+        let _ = (path, on);
+        false
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    use std::collections::HashMap;
+
+    use tutio_shell::hdr::{Screen, told_nits};
+    use windows::Win32::Devices::Display::{
+        DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+        DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
+        DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
+        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME,
+        DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes,
+        QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    };
+    use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LUID};
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput6};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
+    };
+    use windows::core::Interface;
+
+    use super::Found;
+
+    /// Windows 11 24H2's own (wingdi.h), which the crate doesn't have yet. Before it, "advanced
+    /// color" was one thing with HDR; since, a screen with no HDR may have it too.
+    const GET_COLOR_2: DISPLAYCONFIG_DEVICE_INFO_TYPE = DISPLAYCONFIG_DEVICE_INFO_TYPE(15);
+    const SET_HDR: DISPLAYCONFIG_DEVICE_INFO_TYPE = DISPLAYCONFIG_DEVICE_INFO_TYPE(16);
+
+    /// `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Color2 {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        flags: u32,
+        encoding: i32,
+        bits: u32,
+        /// 0: SDR, 1: wide colour, 2: HDR.
+        mode: i32,
+    }
+
+    /// `DISPLAYCONFIG_SET_HDR_STATE`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct SetHdr {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        enable: u32,
+    }
+
+    /// Where Windows sends a picture: the side of a cable it is asked about.
+    type End = (LUID, u32);
+
+    fn header<T>(
+        kind: DISPLAYCONFIG_DEVICE_INFO_TYPE,
+        end: End,
+    ) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
+        DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: kind,
+            size: size_of::<T>() as u32,
+            adapterId: end.0,
+            id: end.1,
+        }
+    }
+
+    const OK: i32 = ERROR_SUCCESS.0 as i32;
+
+    fn text(wide: &[u16]) -> String {
+        let end = wide.iter().position(|c| *c == 0).unwrap_or(wide.len());
+        String::from_utf16_lossy(&wide[..end])
+    }
+
+    /// The screens in use: where each one's picture comes from, and where it goes.
+    fn paths() -> Vec<(End, End)> {
+        let (mut n, mut modes) = (0, 0);
+        // SAFETY: both counts outlive the call.
+        if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n, &mut modes) }
+            != ERROR_SUCCESS
+        {
+            return Vec::new();
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); n as usize];
+        let mut info = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+        // SAFETY: each buffer has the room its count says.
+        let answer = unsafe {
+            QueryDisplayConfig(
+                QDC_ONLY_ACTIVE_PATHS,
+                &mut n,
+                paths.as_mut_ptr(),
+                &mut modes,
+                info.as_mut_ptr(),
+                None,
+            )
+        };
+        if answer != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        paths.truncate(n as usize);
+        let ends = |p: DISPLAYCONFIG_PATH_INFO| {
+            (
+                (p.sourceInfo.adapterId, p.sourceInfo.id),
+                (p.targetInfo.adapterId, p.targetInfo.id),
+            )
+        };
+        paths.into_iter().map(ends).collect()
+    }
+
+    /// What the screen is called, and its path.
+    fn named(target: End) -> Option<(String, String)> {
+        let mut name = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+            header: header::<DISPLAYCONFIG_TARGET_DEVICE_NAME>(
+                DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                target,
+            ),
+            ..Default::default()
+        };
+        // SAFETY: the header says what follows it, and how long it is.
+        let answer = unsafe { DisplayConfigGetDeviceInfo(&mut name.header) };
+        (answer == OK).then(|| {
+            (
+                text(&name.monitorFriendlyDeviceName),
+                text(&name.monitorDevicePath),
+            )
+        })
+    }
+
+    /// `\\.\DISPLAY1`: how the window's side and DXGI call it.
+    fn display(source: End) -> String {
+        let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+            header: header::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>(
+                DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                source,
+            ),
+            ..Default::default()
+        };
+        // SAFETY: as above.
+        unsafe { DisplayConfigGetDeviceInfo(&mut name.header) };
+        text(&name.viewGdiDeviceName)
+    }
+
+    /// Before 24H2, and after it: whether the screen takes HDR, and whether it is on.
+    fn old_hdr(flags: u32) -> (bool, bool) {
+        let bit = |n: u32| flags & (1 << n) != 0;
+        // Wide colour enforced: managed colours on a screen with no HDR. Force-disabled: a policy.
+        let hdr = bit(0) && !bit(2) && !bit(3);
+        (hdr, hdr && bit(1))
+    }
+
+    fn new_hdr(flags: u32, mode: i32) -> (bool, bool) {
+        let bit = |n: u32| flags & (1 << n) != 0;
+        (bit(4) && !bit(3), mode == 2)
+    }
+
+    fn color_2(target: End) -> Option<Color2> {
+        let mut color = Color2 {
+            header: header::<Color2>(GET_COLOR_2, target),
+            ..Default::default()
+        };
+        // SAFETY: as above; a Windows that doesn't know it refuses it.
+        let answer = unsafe { DisplayConfigGetDeviceInfo(&mut color.header) };
+        (answer == OK).then_some(color)
+    }
+
+    fn hdr(target: End) -> (bool, bool) {
+        if let Some(color) = color_2(target) {
+            return new_hdr(color.flags, color.mode);
+        }
+        let mut color = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
+            header: header::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(
+                DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                target,
+            ),
+            ..Default::default()
+        };
+        // SAFETY: as above, and every bit of the union is a number.
+        unsafe {
+            match DisplayConfigGetDeviceInfo(&mut color.header) == OK {
+                true => old_hdr(color.Anonymous.value),
+                false => (false, false),
+            }
+        }
+    }
+
+    /// How bright each display gets, by its name. From Windows' HDR calibration where somebody did
+    /// it, else from what the screen says of itself.
+    fn brightness() -> HashMap<String, f64> {
+        let mut found = HashMap::new();
+        // SAFETY: plain calls on interfaces that count their own references.
+        unsafe {
+            let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
+                return found;
+            };
+            for a in 0.. {
+                let Ok(adapter) = factory.EnumAdapters1(a) else {
+                    break;
+                };
+                for o in 0.. {
+                    let Ok(output) = adapter.EnumOutputs(o) else {
+                        break;
+                    };
+                    let desc = output.cast::<IDXGIOutput6>().and_then(|o| o.GetDesc1());
+                    if let Ok(d) = desc
+                        && let Some(nits) = told_nits(
+                            d.MaxLuminance.into(),
+                            d.MaxFullFrameLuminance.into(),
+                            d.MinLuminance.into(),
+                        )
+                    {
+                        found.insert(text(&d.DeviceName), nits);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// The display `window` is on, or is nearest to.
+    fn under(window: isize) -> Option<String> {
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: Windows checks the window, and `cbSize` says which of the two structs this is.
+        let answer = unsafe {
+            let monitor = MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTONEAREST);
+            GetMonitorInfoW(monitor, (&raw mut info).cast::<MONITORINFO>())
+        };
+        answer.as_bool().then(|| text(&info.szDevice))
+    }
+
+    pub fn all(window: Option<isize>) -> Vec<Found> {
+        let here = window.and_then(under);
+        let bright = brightness();
+        let mut found: Vec<(bool, Found)> = paths()
+            .into_iter()
+            .filter_map(|(source, target)| {
+                let (name, path) = named(target)?;
+                let (hdr, on) = hdr(target);
+                let display = display(source);
+                let screen = Screen::new(name, hdr, on, bright.get(&display).copied());
+                Some((here.as_ref() == Some(&display), Found { path, screen }))
+            })
+            .collect();
+        found.sort_by_key(|(here, _)| !here);
+        found.into_iter().map(|(_, screen)| screen).collect()
+    }
+
+    pub fn set_hdr(path: &str, on: bool) -> bool {
+        let is = |target: &End| named(*target).is_some_and(|(_, p)| p == path);
+        let Some(target) = paths().into_iter().map(|(_, t)| t).find(is) else {
+            return false;
+        };
+        // SAFETY: each header says what follows it, and how long it is.
+        let answer = unsafe {
+            if color_2(target).is_some() {
+                let state = SetHdr {
+                    header: header::<SetHdr>(SET_HDR, target),
+                    enable: on.into(),
+                };
+                DisplayConfigSetDeviceInfo(&state.header)
+            } else {
+                let mut state = DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE {
+                    header: header::<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>(
+                        DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
+                        target,
+                    ),
+                    ..Default::default()
+                };
+                state.Anonymous.value = on.into();
+                DisplayConfigSetDeviceInfo(&state.header)
+            }
+        };
+        if answer != OK {
+            tracing::warn!(error = answer, on, "Windows didn't change the screen's HDR");
+        }
+        answer == OK
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Two screens of one computer (Windows 11, 2027-01-01): one that takes HDR, and one that
+        /// only has its colours managed, which the older question takes for the same thing.
+        #[test]
+        fn hdr_is_told_from_managed_colours() {
+            assert_eq!(new_hdr(0b0101_0001, 0), (true, false));
+            assert_eq!(new_hdr(0b0100_0101, 0), (false, false));
+            assert_eq!(new_hdr(0b0111_0011, 2), (true, true));
+            assert_eq!(old_hdr(0b001), (true, false));
+            assert_eq!(old_hdr(0b101), (false, false));
+            assert_eq!(old_hdr(0b011), (true, true));
+            // A policy, or the battery, keeps it off.
+            assert_eq!(new_hdr(0b0001_1001, 0), (false, false));
+            assert_eq!(old_hdr(0b1001), (false, false));
+        }
+
+        /// Whatever screens this computer has, or none: each with its own path, asked and nothing
+        /// changed.
+        #[test]
+        fn the_screens_of_this_computer_are_read() {
+            let found = all(None);
+            for f in &found {
+                println!("{f:?}");
+                assert!(!f.path.is_empty());
+                assert!(f.screen.nits.is_none_or(|n| n > 0.0));
+                assert!(f.screen.hdr || !f.screen.on);
+            }
+            assert!(!set_hdr("no such screen", true));
+        }
+    }
+}

@@ -621,6 +621,8 @@ fn browser_evenings() {
         ac3: true,
         eac3: true,
         hls: true,
+        dolby_vision: true,
+        hdr: true,
     };
     println!("\n### Browser evenings ({CORPUS} evenings, seed {SEED})\n");
     println!(

@@ -40,12 +40,16 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 # Whether the connection is metered (a phone's hotspot): background downloads wait for another.
 # How much room the disk has for the package and the installer's copy of it, and whether the
 # window is maximized. And the media keys and Windows' media panel (Media, Storage_Streams for
-# the poster, Win32_System_WinRT), and the computer going to sleep (Win32_System_Power).
+# the poster, Win32_System_WinRT), and the computer going to sleep (Win32_System_Power). And the
+# screens: their HDR and how bright they get (Win32_Devices_Display, Win32_Graphics_*).
 windows = { version = "0.101", features = [
     "Media",
     "Networking_Connectivity",
     "Storage_Streams",
+    "Win32_Devices_Display",
     "Win32_Foundation",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
     "Win32_Storage_FileSystem",
     "Win32_System_Power",
     "Win32_System_WinRT",

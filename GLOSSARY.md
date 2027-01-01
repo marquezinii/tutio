@@ -276,6 +276,11 @@ Who decodes a film (graphics card or processor) and how it is drawn, found out o
 kind of film (codec, size, frames a second) by the frames it loses while it plays, and remembered there.
 _Avoid_: benchmark, hardware acceleration (that is only one of its choices)
 
+**Smart HDR** (HDR quando a tela mostra de verdade):
+A film's HDR format told from the file, what each screen really does with HDR, and Windows' own HDR turned
+on for the film when the screen **gains** from it and the person said it may.
+_Avoid_: HDR mode, tone mapping (that is what happens when the screen doesn't gain)
+
 **Source history** (histórico das fontes):
 What one **Device** has learned about how each **Add-on**'s **Sources** played there, fading
 with time; it shapes the next ranking. It never leaves the device.

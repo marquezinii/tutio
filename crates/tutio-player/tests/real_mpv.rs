@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use tutio_player::{Ahead, Buffer, Player, PlayerError, PlayerEvent, PlayerOptions};
+use tutio_player::{Ahead, Buffer, Hdr, Player, PlayerError, PlayerEvent, PlayerOptions};
 
 fn library() -> Option<PathBuf> {
     if !cfg!(windows) {
@@ -791,6 +791,39 @@ fn limits_in_mpv_conf_are_never_changed() {
     let get = |name| p.get_property(name).unwrap().unwrap();
     assert_eq!(get("demuxer-max-bytes"), (40 << 20).to_string());
     assert!(get("cache-pause-wait").starts_with("10"));
+}
+
+/// A clip whose picture is in HDR, by the curve of its brightness.
+fn in_hdr(curve: &str) -> String {
+    format!(
+        "{CLIP},format=yuv420p10,setparams=color_primaries=bt2020:color_trc={curve}:colorspace=bt2020nc"
+    )
+}
+
+/// The app hears of each film's HDR once its picture is there, of one alike the last too, and of a
+/// film with none. Nothing goes to a screen here, so nothing is shown in HDR.
+#[test]
+fn the_hdr_of_each_film_is_told() {
+    let Some((p, rx)) = player() else { return };
+    let (pq, hlg) = (in_hdr("smpte2084"), in_hdr("arib-std-b67"));
+    for (url, film) in [
+        (pq.as_str(), Some(Hdr::Hdr10)),
+        (&pq, Some(Hdr::Hdr10)),
+        (&hlg, Some(Hdr::Hlg)),
+        (CLIP, None),
+    ] {
+        p.load(url, None).unwrap();
+        let told = wait_for(&rx, 20, "word of its HDR", |e| match e {
+            PlayerEvent::Hdr { .. } => true,
+            // Only the app hears of what it is told by.
+            PlayerEvent::Property { name, .. } => {
+                assert!(!name.ends_with("gamma"), "{name}");
+                false
+            }
+            _ => false,
+        });
+        assert_eq!(told, PlayerEvent::Hdr { film, shown: false }, "{url}");
+    }
 }
 
 /// What Decoder AutoTune learned, as the app gets it.

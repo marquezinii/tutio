@@ -4,6 +4,7 @@
 mod asleep;
 mod discord;
 mod download;
+mod hdr;
 mod installs;
 mod links;
 mod media;
@@ -12,6 +13,7 @@ mod network;
 mod pace;
 mod place;
 mod player;
+mod screen;
 mod updater;
 
 use tauri::{Window, WindowEvent};
@@ -51,10 +53,14 @@ pub fn run() {
                 links::addon_links_set,
                 links::addon_link_take
             ]),
-            on_start: asleep::watch,
+            on_start: |app| {
+                asleep::watch(app);
+                hdr::undo_last(app);
+            },
             open_window: place::open_window,
             in_foreground: tutio_shell::always_in_foreground,
             network: network::current,
+            screens: screen::screens,
         },
     );
 }

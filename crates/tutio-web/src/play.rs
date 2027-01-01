@@ -79,8 +79,12 @@ impl Web {
     }
 
     fn source_prefs(&self, id: &str, binge: Option<Binge>) -> Prefs {
-        self.prefs()
-            .source_prefs(&self.language(), id, binge, false)
+        Prefs {
+            hdr: self.caps().hdr,
+            ..self
+                .prefs()
+                .source_prefs(&self.language(), id, binge, false)
+        }
     }
 
     /// The manual list: every add-on's sources for `id`, sent to the page as each add-on answers

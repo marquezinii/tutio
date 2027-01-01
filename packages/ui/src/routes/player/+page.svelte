@@ -12,6 +12,8 @@
     // In GB, up to 8, where the browser says: Windows' own does.
     ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4,
   );
+  // Whether the person was asked about HDR since Tutio opened: one question, not one a film.
+  let askedHdr = false;
   const LIVE_TYPES = new Set(["tv", "channel"]);
   // Surely not live: with nowhere to resume they start at 0, named. Anything else is left to the
   // player, which opens a live stream at what is on now (R-PLAY-16).
@@ -21,7 +23,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { errorText, errorTextOr, locale, t } from "#lib/i18n/index.svelte.ts";
-  import { activeProfile, viewer } from "#lib/session.svelte.ts";
+  import { activeProfile, isKids, viewer } from "#lib/session.svelte.ts";
   import { numbered, trackLabel } from "#lib/langs.ts";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -36,6 +38,7 @@
   import type { Playback } from "#lib/commands.ts";
   import { type Before, FINISHED, endOf, episodeToQueue, hasSeasons, nextEpisode, nextToPlay } from "#lib/episodes.ts";
   import { loadPlayerPrefs, playerPrefs, savePlayerPrefs } from "#lib/playerPrefs.svelte.ts";
+  import { type FilmHdr, hdrName, hdrShown, nitsOf } from "#lib/hdr.ts";
   import { candidateLabel, isPlaylist, keepsSavedPlace, noneLeft, pastClip, progressRow, samePlace, type SavedPlace, sourcesPage, undecoded, wentBadly } from "#lib/player/attempt.ts";
   import { playerKeyAction } from "#lib/player/keys.ts";
   import { autoSkipper } from "#lib/player/autoSkip.ts";
@@ -224,6 +227,11 @@
   // only shape the sound of some sources and says so for each ("sound-available").
   const sound = $derived(soundMode(playerPrefs));
   let soundOffered = $state(!inWeb);
+  // The film's HDR and what the screen makes of it (Windows, docs/smart-hdr.md), and the question
+  // whether Tutio may turn HDR on, over the picture for a while.
+  let hdr = $state.raw<FilmHdr | null>(null);
+  let asksHdr = $state(false);
+  const ASKS_HDR_MS = 20_000;
   // Android: the film in a small window over other apps (PlayerPlugin.kt). Nothing of the page
   // shows there (the app hides the WebView); its menus close and its controls rest.
   let pip = $state(engine.pip);
@@ -591,6 +599,7 @@
     if (!same) subDelay = audioDelay = 0;
     stuck = torrentDone = false;
     chapters = [];
+    hdr = null;
     segments = [];
     segmentsAsked = "";
     skipper.reset();
@@ -1065,7 +1074,7 @@
     if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
   }
 
-  const FILE_PROPS = ["time-pos", "seek-refused", "duration", "demuxer-cache-time", "demuxer-cache-idle", "paused-for-cache", "eof-reached", "track-list", "chapter-list", "decoder-overwhelmed"];
+  const FILE_PROPS = ["time-pos", "seek-refused", "duration", "demuxer-cache-time", "demuxer-cache-idle", "paused-for-cache", "eof-reached", "track-list", "chapter-list", "decoder-overwhelmed", "hdr"];
   function onEvent(e: PlayerEvent) {
     const aboutFile = e.type !== "property" || FILE_PROPS.includes(e.name);
     if (aboutFile && !attemptLive) return;
@@ -1223,6 +1232,13 @@
           case "decoder-overwhelmed":
             if (e.value) void tooHeavy(e.value as Overwhelmed);
             break;
+          case "hdr":
+            hdr = e.value as FilmHdr | null;
+            // What it costs (a dark moment, a setting of Windows) is for a grown-up to weigh.
+            if (!hdr?.offer || askedHdr || isKids()) break;
+            askedHdr = asksHdr = true;
+            setTimeout(() => (asksHdr = false), ASKS_HDR_MS);
+            break;
           case "track-list": {
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];
             const better = dub.settle(attempt, tracks);
@@ -1359,8 +1375,9 @@
     upNext = null;
   }
 
-  /** Esc and Android's Back on the next episode's card: it goes, and the film stays. */
+  /** Esc and Android's Back on the card over the picture: it goes, and the film stays. */
   function closeCard() {
+    if (hdrQuestion) return void (asksHdr = false);
     if (upNext) resumeAfterEnd();
     // Nor does the one over the credits take the place of the one at the end.
     creditsChosen = true;
@@ -1473,6 +1490,15 @@
     });
   }
 
+  /** The answer to the question about HDR: for this film, and for the ones to come. */
+  function answerHdr(on: boolean) {
+    asksHdr = false;
+    savePlayerPrefs({ smartHdr: on })
+      .catch(() => false)
+      .then((saved) => saved || flash("info", t("settings.notSaved"), 2500));
+    sendToPlayer(api.playerSet("smart-hdr", on ? "yes" : "no"), playerFailed);
+  }
+
   function stepSpeed(dir: -1 | 1) {
     const i = SPEEDS.findIndex((s) => s >= speed - 0.01);
     const at = i < 0 ? SPEEDS.length - 1 : i;
@@ -1536,6 +1562,7 @@
   const nextInCredits = $derived(
     credits && offerNext({ segments, time, duration, following, autoNext, dismissed: creditsChosen }) ? following : null,
   );
+  const hdrQuestion = $derived(asksHdr && mayOffer && !nextInCredits && !menu);
   // The controls are over the film, waiting for data too: what is offered sits above them.
   const barUp = $derived(showUi || status !== "playing" || !!upNext);
   const SKIP_LABEL = { intro: "player.skipIntro", recap: "player.skipRecap", credits: "player.skipCredits" } as const;
@@ -1890,7 +1917,7 @@
       step,
       duration,
       menuOpen: !!menu,
-      cardOpen: !!nextInCredits || !!upNext,
+      cardOpen: !!nextInCredits || !!upNext || hdrQuestion,
       fullscreen,
       onButton: e.target instanceof HTMLButtonElement,
       f11: isDesktopApp,
@@ -2394,6 +2421,11 @@
             <Icon name="sources" />
             {#if sourceLabel}<span>{sourceLabel}</span>{/if}
           </button>
+          {#if hdr}
+            {@const how = t(hdrShown(hdr), nitsOf(hdr.screen))}
+            <!-- A button, so that the keyboard and a finger get to the reason too. -->
+            <button class="ctl hdr" class:adapted={!hdr.shown} onclick={() => flash("info", how, 4000)} aria-label="{hdrName(hdr)}: {how}" data-tip={how}>{hdrName(hdr)}</button>
+          {/if}
           {#if peers}<p class="peers">{peers}</p>{/if}
           <div class="spacer"></div>
           {#if following && !upNext && !nextInCredits}
@@ -2485,6 +2517,17 @@
         {/if}
       </section>
     {/if}
+  {:else if hdr && hdrQuestion}
+    <section class="up-next in-credits bare ask" class:raised={barUp} aria-label="Smart HDR">
+      <div class="up-text">
+        <b>{t("hdr.ask", { format: hdrName(hdr) })}</b>
+        <small>{t("hdr.askText")}</small>
+        <div class="up-actions">
+          <button class="btn primary small" onclick={() => answerHdr(true)}>{t("hdr.turnOn")}</button>
+          <button class="btn small" onclick={() => answerHdr(false)}>{t("hdr.keepOff")}</button>
+        </div>
+      </div>
+    </section>
   {:else if skippable && skippable.kind !== "scene" && (barUp || staysOver(skippable, time, creditsChosen)) && menu !== "cast" && menu !== "tracks" && menu !== "speed"}
     <button class="skip" class:raised={barUp} class:told={scene} onclick={skipSegment} aria-keyshortcuts="S">
       <span>
@@ -2500,6 +2543,7 @@
     {#if upNext}{t("player.upNext")}: {epCode(upNext.video)} {upNext.video.title ?? ""}.{/if}
     {#if nextInCredits}{t("player.upNext")}: {epCode(nextInCredits)} {nextInCredits.title ?? ""}.{/if}
     {#if scene && !creditsChosen}{t("player.sceneAfter")}{/if}
+    {#if hdr && hdrQuestion}{t("hdr.ask", { format: hdrName(hdr) })} {t("hdr.askText")}{/if}
   </div>
   <!-- A phone's controls have no volume. An iPhone starts a film muted when nobody touched the
        page lately: this is how its sound comes on (a tap, which is what the browser wants). -->
@@ -2973,6 +3017,13 @@
   .in-credits .up-actions {
     flex-wrap: wrap;
   }
+  /* A question, not a title: read whole. */
+  .ask {
+    max-width: min(400px, calc(100vw - 48px));
+  }
+  .ask b {
+    white-space: normal;
+  }
   .up-scene {
     grid-column: 1 / -1;
     display: flex;
@@ -3093,6 +3144,18 @@
   }
   .ctl.source:not(:has(span)) {
     padding: 0 11px;
+  }
+  .ctl.hdr {
+    width: auto;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  /* In HDR it is as bright as the other buttons; adapted to the screen, it steps back. */
+  .ctl.hdr.adapted:not(:hover, :focus-visible) {
+    color: rgba(245, 245, 245, 0.62);
   }
   .source :global(svg) {
     flex: 0 0 auto;

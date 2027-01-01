@@ -53,6 +53,7 @@ const PLAYER: Readers<PlayerPrefs> = {
   subPos: amount,
   subBold: flag,
   hwdec: flag,
+  smartHdr: flag,
   volume: amount,
   normalize: flag,
   soundMode: oneOf("original", "voices", "night"),

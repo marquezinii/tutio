@@ -122,6 +122,15 @@ pub(super) fn apply_player_prefs(
             "auto-safe"
         },
     );
+    // Windows: whether Smart HDR may turn the screen's HDR on for a film in HDR.
+    set(
+        "smart-hdr",
+        match prefs.smart_hdr {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "ask",
+        },
+    );
     // The starting volume is for the first title a player gets; after that the volume the person
     // set in the player carries on to the next episode and to source switches. Counted here and
     // not where players are built: the page builds one (subtitle margin) before the first play.

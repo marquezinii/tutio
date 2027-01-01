@@ -76,6 +76,7 @@ export type ProgressOut = { videoId: string; metaId: string; metaType: string; n
 export type ReasonOut = { why: "title"; how: DidOut; id: string; type: string; name: string; poster: string | null; episodes: number } | { why: "person"; name: string; directs: boolean; titles: NamedOut[] } | { why: "genre"; genre: string; type: string; decade: number | null; finished: boolean; count: number } | { why: "origin"; language: string; count: number } | { why: "popular" } | { why: "unfinished"; minutes: number } | { why: "next" } | { why: "saved"; at: number | null } | { why: "unlike"; titles: NamedOut[] };
 export type RowOut = { reason: ReasonOut; shares: string[]; items: MetaPreviewOut[] };
 export type SagaOut = { name: string; parts: MetaPreviewOut[]; current: string | null; seen: string[]; next: string | null };
+export type ScreenOut = { name: string; hdr: boolean; on: boolean; nits: number | null; gains: boolean };
 export type SearchResultsOut = { top: MetaPreviewOut[]; rows: SearchRowOut[] };
 export type SearchRowOut = { catalog: CatalogRefOut; result: AddonResultOut<MetaPreviewOut[]> };
 export type SeenMarkIn = { itemId: string; metaId: string; metaType: string; name: string; markedAt?: number };
@@ -177,6 +178,7 @@ export type RustCommands = {
   progress_remove: { args: { metaId: string }; ret: void };
   progress_save: { args: { progress: ProgressIn; playback?: string | null; profile?: string | null; played?: PlayedIn | null; unmoved?: boolean | null }; ret: void };
   saga: { args: { title: TitleRefIn; locale: string }; ret: SagaOut | null };
+  screens: { args: void; ret: ScreenOut[] };
   search: { args: { query: string }; ret: SearchResultsOut };
   seen_titles: { args: void; ret: string[] };
   setting_get: { args: { key: string }; ret: string | null };

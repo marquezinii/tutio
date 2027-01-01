@@ -13,8 +13,14 @@ use super::{CmdResult, err};
 use crate::state::{AppState, Shared};
 
 /// The person's preferences for automatic mode, for the title `id` on this device.
-fn prefs_for(state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
-    player_prefs(state).source_prefs(&state.language(), id, binge, cfg!(target_os = "android"))
+fn prefs_for(app: &AppHandle, state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
+    let player = player_prefs(state);
+    let turns_on = player.smart_hdr == Some(true);
+    let here = (state.screens)(app).into_iter().next();
+    Prefs {
+        hdr: here.is_some_and(|screen| screen.shows(turns_on)),
+        ..player.source_prefs(&state.language(), id, binge, cfg!(target_os = "android"))
+    }
 }
 
 /// The add-ons are asked in the background: whoever waits may stop before the last answers. Once it
@@ -53,7 +59,7 @@ pub async fn auto_sources(
     too_heavy: Option<TooHeavy>,
 ) -> CmdResult<Vec<Candidate>> {
     state.check_kids_title(&kind, &id).await?;
-    let mut prefs = prefs_for(&state, &id, binge);
+    let mut prefs = prefs_for(&app, &state, &id, binge);
     prefs.secs = minutes.map(|m| m * 60.0);
     prefs.too_heavy = too_heavy;
     let addons = state.enabled_addons().await;
@@ -103,7 +109,7 @@ pub async fn prefetch_sources(
     id: String,
 ) -> CmdResult<usize> {
     state.check_kids_title(&kind, &id).await?;
-    let prefs = prefs_for(&state, &id, None);
+    let prefs = prefs_for(&app, &state, &id, None);
     let addons = state.enabled_addons().await;
     let down = sources::down(&state.store, &state.client, &addons);
     let ask = Ask {
@@ -134,7 +140,7 @@ pub async fn source_report(
 ) -> CmdResult<()> {
     let here = state.here(&app).await;
     if let Some(title) = picked_for.filter(|_| went == Went::Played) {
-        let prefs = prefs_for(&state, &title.id, None);
+        let prefs = prefs_for(&app, &state, &title.id, None);
         let addons = state.enabled_addons().await;
         let ask = Ask {
             client: &state.client,

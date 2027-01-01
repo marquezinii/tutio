@@ -20,9 +20,10 @@ use tauri::{AppHandle, Manager, Wry};
 
 pub use closing::{OpenWindow, open_again, open_as_configured};
 pub use player::{BoxFuture, NewPlayer, Player, SharedPlayer};
-/// The clock, Discord's "Watching" rules and which links install an add-on, for the desktop app
+/// The clock, Discord's "Watching" rules, what a screen's HDR is worth and which links install an
+/// add-on, for the desktop app
 /// (which reaches the core only through here).
-pub use tutio_core::{addon::install_link, clock, presence};
+pub use tutio_core::{addon::install_link, clock, hdr, presence};
 
 /// Process start, for the startup-time measurement reported by `app_ready`.
 pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();
@@ -52,6 +53,9 @@ pub struct Platform {
     /// Which network this device is on, in whatever words tell it from the others here (they stay
     /// on the device, hashed): automatic mode learns apart what plays on each. `None`: unknown.
     pub network: state::NetworkOf,
+    /// The device's screens, the one Tutio is on first: whether each shows HDR, and how well. Empty
+    /// where nobody says.
+    pub screens: state::ScreensOf,
 }
 
 /// For platforms whose app is always "on screen" while it runs (desktop windows).
@@ -170,6 +174,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
         open_window,
         in_foreground,
         network,
+        screens,
     } = platform;
     let new_player = std::sync::Mutex::new(Some(new_player));
 
@@ -229,6 +234,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::settings::player_prefs_set,
             commands::settings::language_get,
             commands::settings::language_set,
+            commands::settings::screens,
             commands::playback::subtitles::subs_remember,
             commands::backup::import_origins,
             commands::backup::import_nuvio,
@@ -303,7 +309,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             }
             let new_player = new_player.lock().unwrap().take().expect("setup runs once");
             // Not `?`: an Err from setup becomes a panic inside Tauri, and the app would vanish.
-            let state = match state::AppState::init(app.handle(), new_player, network) {
+            let state = match state::AppState::init(app.handle(), new_player, network, screens) {
                 Ok(state) => state,
                 // A phone has no message box: the page shows the reason (start_error) and
                 // every other command fails for want of the app state.

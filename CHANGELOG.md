@@ -17,6 +17,10 @@ numbers are stamped by CI when a release is published.
 - **Decoder AutoTune: the best way to play on your computer.** If a film loses frames, Tutio finds out
   whether decoding or drawing it is too slow, changes that while it plays and remembers it. When nothing
   on the device keeps up, automatic mode goes on with a lighter source. Settings tell what it found.
+- **Smart HDR: HDR when your screen really shows it.** The player says whether a film is in HDR10, HDR10+
+  or Dolby Vision, and how your screen is showing it. If HDR is off in Windows and the screen is worth it,
+  Tutio asks once, then turns it on for those films and off again when you leave. Automatic mode prefers
+  HDR sources there, and a browser no longer gets Dolby Vision it would show in purple and green.
 - **Closing Tutio while a film opens no longer crashes it.** That crash also kept a waiting update from
   being installed.
 - **See how your add-ons are doing.** On the Add-ons page, each one that gives sources says whether it is

@@ -32,8 +32,9 @@
   import { install, pwa } from "#lib/pwa.svelte.ts";
   import { SOUND_MODES, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { filmVolume } from "#lib/filmVolume.svelte.ts";
+  import { nitsOf, screenHdr } from "#lib/hdr.ts";
   import { DECODER_KEY, decodedHere, type Decoded, type Way } from "#lib/decoder.ts";
-  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SoundMode, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
+  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, ScreenInfo, SoundMode, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
   import type { MessageKey } from "#lib/i18n/en.ts";
 
   const MAX_VOLUME = maxVolume(inWeb);
@@ -276,6 +277,7 @@
       api.discordAvailable().then((ok) => (discordOffered = ok)).catch(() => {});
       api.setting(DISCORD_KEY).then((v) => (discord = v === "1")).catch(() => {});
       api.addonLinksOn().then((on) => (links = on)).catch(() => {});
+      api.screens().then((all) => (screens = all)).catch(() => {});
     }
     loadSaved();
     refreshUpdates();
@@ -343,6 +345,8 @@
   const ANISKIP_KEY = "skip.aniskip";
   // What Decoder AutoTune found out about this computer.
   let decoded = $state.raw<Decoded[]>([]);
+  // What this computer's screens do with HDR.
+  let screens = $state.raw<ScreenInfo[]>([]);
   const DECODED: Record<Way, MessageKey> = {
     card: "settings.decodedCard",
     cardLight: "settings.decodedCardLight",
@@ -847,6 +851,18 @@
               {#each decoded as d (d.film)}<small>{t(DECODED[d.way], { film: d.film })}</small>{/each}
             </div>
             <button class="btn small" onclick={decodeAnew}>{t("settings.decodedAgain")}</button>
+          </div>
+        {/if}
+
+        {#if screens.some((s) => s.gains)}
+          {@render option("hdr.smart", "hdr.smartHint", prefs.smartHdr ?? false, (e) => setPref("smartHdr", on(e)))}
+        {/if}
+        {#if screens.length}
+          <div class="option">
+            <div class="option-text">
+              <b>{t("hdr.screens")}</b>
+              {#each screens as s, i (i)}<small>{t(screenHdr(s), { name: s.name || t("hdr.thisScreen"), ...nitsOf(s) })}</small>{/each}
+            </div>
           </div>
         {/if}
       {/if}

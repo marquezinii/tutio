@@ -29,6 +29,8 @@ pub(super) fn allowed_property(name: &str) -> bool {
             // How much of the film to keep loaded, in words the player keeps within bounds
             // (packages/ui/src/lib/player/buffer.ts). Not on Android, which looks after its own.
             | "buffer"
+            // Windows only: whether Smart HDR may turn the screen's HDR on.
+            | "smart-hdr"
             // Sync, in seconds (packages/ui/src/lib/player/delay.ts). Android has no audio delay.
             | "sub-delay"
             | "audio-delay"

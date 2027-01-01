@@ -448,6 +448,8 @@ export interface PlayerPrefs {
   subPos?: number;
   subBold?: boolean;
   hwdec?: boolean;
+  /** Windows: HDR is turned on in the system for HDR films (lib/hdr.ts). Unset: the player asks. */
+  smartHdr?: boolean;
   /** Volume each title starts at (0-130). */
   volume?: number;
   /** What `soundMode` was before there were modes: true reads as night (lib/player/sound.ts). */
@@ -578,6 +580,19 @@ export type SettingKey =
 
 /** What the page may change in the player: the shell's `allowed_property` and `sound-mode`
  * (scripts/command-types.test.mjs checks they agree). */
+/** One of this computer's screens, by what it says of itself (`tutio_core::hdr::Screen`). */
+export interface ScreenInfo {
+  /** Empty when it doesn't say. */
+  name: string;
+  hdr: boolean;
+  /** Windows has it in HDR now. */
+  on: boolean;
+  /** The brightest it gets, when it says. */
+  nits: number | null;
+  /** HDR films look better in HDR on it. */
+  gains: boolean;
+}
+
 export type PlayerProperty =
   | "volume"
   | "pause"
@@ -594,7 +609,8 @@ export type PlayerProperty =
   | "now-playing"
   | "pip"
   | "pip-labels"
-  | "sound-mode";
+  | "sound-mode"
+  | "smart-hdr";
 
 export interface HomePrefs {
   /** Catalog keys (`transportUrl|type|id`) hidden from the home screen. */

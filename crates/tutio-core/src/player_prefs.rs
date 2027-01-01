@@ -34,6 +34,9 @@ pub struct PlayerPrefs {
     pub sub_bold: Option<bool>,
     #[serde(deserialize_with = "lenient")]
     pub hwdec: Option<bool>,
+    /// Windows: turn HDR on for the films in HDR, on a screen that shows it. Unset: never asked.
+    #[serde(deserialize_with = "lenient")]
+    pub smart_hdr: Option<bool>,
     /// Volume each title starts at (0-130).
     #[serde(deserialize_with = "lenient")]
     pub volume: Option<u32>,

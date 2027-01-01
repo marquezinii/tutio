@@ -115,6 +115,8 @@ pub struct Prefs {
     pub binge: Option<Binge>,
     /// A phone or tablet: AV1, Dolby Vision and 10-bit HEVC often decode badly there.
     pub mobile: bool,
+    /// The screen shows HDR, and films gain from it there (`tutio_core::hdr`).
+    pub hdr: bool,
     /// The person's language group (`pt`), to compare with what a file says of its sound.
     pub listens: &'static str,
     /// What of this title this device just didn't keep up with: only lighter sources are chosen.
@@ -458,6 +460,10 @@ fn quality_points(q: Quality, res: u32) -> f64 {
     }
 }
 
+/// What HDR is worth on a screen that shows it: more than any other tie-breaker, and less than a
+/// resolution, a language or a server that has the file.
+const HDR: f64 = 6.0;
+
 /// Points for where the file was ripped from: a tie-breaker between links alike otherwise.
 fn release_points(r: Release) -> f64 {
     match r {
@@ -628,6 +634,9 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
         }
     }
     points += release_points(t.source);
+    if prefs.hdr && t.hdr {
+        points += HDR;
+    }
     // Two pictures side by side, on a flat screen.
     if t.three_d {
         points -= 35.0;
@@ -1909,6 +1918,30 @@ mod tests {
         let ranked = rank(&list, &history, &Prefs::default());
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].addon_url, "solid");
+    }
+
+    #[test]
+    fn a_screen_that_shows_hdr_gets_it_between_sources_alike() {
+        let on = |hdr: bool, one: &str, other: &str| {
+            let (one, other) = (http(one, "https://x/sdr"), http(other, "https://x/hdr"));
+            let list = vec![found("a", 0, vec![one, other])];
+            let prefs = Prefs {
+                quality: Quality::Best,
+                hdr,
+                ..Prefs::default()
+            };
+            hashes(&rank(&list, &History::default(), &prefs))[0].to_string()
+        };
+        let (sdr, hdr10) = ("Movie 2160p BluRay", "Movie 2160p WEB-DL HDR10+");
+        assert_eq!(on(true, sdr, hdr10), "https://x/hdr");
+        assert_eq!(on(false, sdr, hdr10), "https://x/sdr");
+        // Dolby Vision alone counts for less: the desktop's player shows it, and a browser that
+        // doesn't never gets this far (`browser_playable`).
+        let (web, dv) = ("Movie 2160p WEB-DL", "Movie 2160p WEB-DL DV");
+        assert_eq!(on(true, web, dv), "https://x/hdr");
+        assert_eq!(on(false, web, dv), "https://x/sdr");
+        // The sharper picture is still the better one.
+        assert_eq!(on(true, sdr, "Movie 1080p HDR"), "https://x/sdr");
     }
 
     #[test]

@@ -718,6 +718,62 @@ test("Settings tell what plays best on this computer, and can have it tested aga
   await expect(page.getByText("The next videos will be tested again.")).toBeVisible();
 });
 
+// Smart HDR (docs/smart-hdr.md): the app finds out what the film and the screen are, and turns HDR on
+// (apps/desktop/src-tauri/src/hdr.rs); the page shows it, and asks once whether it may.
+const TV = { name: "TV", hdr: true, on: false, nits: 800, gains: true };
+type Told = Parameters<MockControls["hdr"]>[0];
+const filmHdr = (page: Page, told: Told) => page.evaluate((t) => (window as unknown as Mock).tutioMock.hdr(t), told);
+const smartHdr = (page: Page) => page.locator("label.switch", { hasText: "Automatic HDR (Smart HDR)" }).getByRole("checkbox");
+const question = (page: Page) => page.getByRole("region", { name: "Smart HDR" });
+
+test("an HDR film asks once whether Tutio may turn HDR on, and Settings keep the answer", async ({ page }) => {
+  await playMock(page);
+  await expect(page.getByRole("button", { name: /HDR/ })).toHaveCount(0);
+  await filmHdr(page, { format: "hdr10Plus", shown: false, screen: TV, offer: true });
+  await expect(page.getByRole("button", { name: "HDR10+: Adapted to this screen: HDR is off in Windows" })).toBeVisible();
+  await expect(question(page)).toContainText("This video is in HDR10+, and your screen shows HDR");
+  await question(page).getByRole("button", { name: "Turn on HDR" }).click();
+  await expect(question(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "HDR10+: Showing in HDR" })).toBeVisible();
+  // A film without it has no badge.
+  await filmHdr(page, null);
+  await expect(page.getByRole("button", { name: /HDR/ })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.locator('a[href="/settings"]').last().click();
+  await expect(smartHdr(page)).toBeChecked();
+  const screens = page.locator(".option", { hasText: "Your screens and HDR" });
+  await expect(screens.locator("small")).toHaveText([
+    "Living room TV: shows HDR, up to 800 nits",
+    "Desk monitor: takes HDR, but is too dim to gain from it (248 nits)",
+    "This computer's screen: no HDR",
+  ]);
+});
+
+test("the question about HDR goes with Esc or by itself, and isn't asked again", async ({ page }) => {
+  await playMock(page);
+  const told: Told = { format: "dolbyVision", shown: false, screen: TV, offer: true };
+  await filmHdr(page, told);
+  await expect(question(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(question(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Dolby Vision: / })).toBeVisible();
+  await filmHdr(page, told);
+  await expect(question(page)).toHaveCount(0);
+  // Not an answer: nothing was chosen for the films to come.
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.locator('a[href="/settings"]').last().click();
+  await expect(smartHdr(page)).not.toBeChecked();
+});
+
+test("unanswered, the question about HDR leaves the picture", async ({ page }) => {
+  await playMock(page);
+  await filmHdr(page, { format: "hdr10", shown: false, screen: TV, offer: true });
+  await expect(question(page)).toBeVisible();
+  await page.clock.runFor(21_000);
+  await expect(question(page)).toHaveCount(0);
+});
+
 test("a source that sends again keeps the film, however often it stopped", async ({ page }) => {
   await playMock(page);
   for (let i = 0; i < 4; i++) {

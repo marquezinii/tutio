@@ -346,6 +346,8 @@ export const api = {
     invoke("device_insets"),
   /** Desktop: whether this build can show "Watching" on Discord (an app ID is built in). */
   discordAvailable: () => invoke("discord_available"),
+  /** Windows app: this computer's screens, the one Tutio is on first. */
+  screens: () => invoke("screens"),
   /** Desktop: what plays now (`null`: nothing). The backend decides whether Discord hears it. */
   discordPresence: (now: NowPlaying | null) => invoke("discord_presence", { now }),
   /** Windows app: whether the "Install" buttons of add-on pages (stremio:// links) open Tutio. */

@@ -3,6 +3,8 @@
 use super::{CmdResult, err};
 use crate::state::Shared;
 use serde_json::Value;
+use tauri::AppHandle;
+use tutio_core::hdr::Screen;
 use tutio_core::keys;
 
 /// The session token, the sync server and the active profile have their own commands with
@@ -27,6 +29,12 @@ pub fn setting_set(state: Shared<'_>, key: String, value: String) -> CmdResult<(
         return Err(code.into());
     }
     store.set_setting(&key, &value).map_err(err)
+}
+
+/// This device's screens, the one Tutio is on first (Smart HDR, docs/smart-hdr.md).
+#[tauri::command]
+pub async fn screens(app: AppHandle, state: Shared<'_>) -> CmdResult<Vec<Screen>> {
+    Ok((state.screens)(&app))
 }
 
 /// The player's preferences in force for whoever is using Tutio: this device's and their own

@@ -127,6 +127,10 @@ O **Decoder AutoTune** acha o melhor jeito de tocar cada tipo de filme no seu co
 separa o que é lento, decodificar ou desenhar, troca o certo com o filme tocando e lembra disso. Quando nada no
 aparelho dá conta, o modo automático segue com uma fonte mais leve.
 
+O **Smart HDR** reconhece HDR10, HDR10+ e Dolby Vision pelo próprio arquivo, e se a sua tela mostra HDR de
+verdade ou só aceita o sinal. Quando mostra, o Tutio pode ligar o HDR do Windows para o filme e desligar
+depois; quando não, a imagem é adaptada, e o player diz por quê.
+
 O **Source Health Engine** mostra de quem é a culpa. A página Addons diz como cada addon de fontes foi nos
 últimos 30 dias: quantas vezes e em quanto tempo respondeu, o que deu errado e como as fontes dele
 tocaram. O modo automático não espera por um que está fora do ar. Nada disso sai do seu aparelho.

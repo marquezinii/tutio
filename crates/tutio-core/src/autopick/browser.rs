@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::traits::{has_word, label};
+use super::traits::{self, has_word, label};
 use crate::types::{Stream, StreamSource};
 
 /// What this browser's `<video>` decodes, measured by the page (`canPlayType` and
@@ -17,6 +17,10 @@ pub struct BrowserCaps {
     /// H.265 (only with a hardware decoder, on most browsers).
     pub hevc: bool,
     pub av1: bool,
+    /// Dolby Vision with no HDR10 under it: elsewhere it shows in purple and green.
+    pub dolby_vision: bool,
+    /// Not a format: the screen is in HDR, and the browser shows films in it.
+    pub hdr: bool,
     /// Dolby Digital (AC-3) and Dolby Digital Plus (E-AC-3): Edge and Safari on some systems.
     pub ac3: bool,
     pub eac3: bool,
@@ -72,6 +76,7 @@ pub fn browser_playable(stream: &Stream, caps: &BrowserCaps) -> Result<(), Unpla
     let missing = [
         (any(&["x265", "h265", "h.265", "hevc"]), caps.hevc),
         (any(&["av1"]), caps.av1),
+        (traits::hdr(&text).1, caps.dolby_vision),
         // Hi10P H.264: no browser decodes it.
         (any(&["hi10", "hi10p"]), false),
         (any(&["dts", "dts-hd", "dts-x", "dtsx", "dts-ma"]), false),
@@ -125,6 +130,8 @@ mod tests {
             ac3: true,
             eac3: true,
             hls: true,
+            dolby_vision: true,
+            hdr: true,
         }
     }
 
@@ -235,6 +242,17 @@ mod tests {
             json!({"url": "https://c.example/a.mp4", "behaviorHints": {"filename": "Film.AV1.mp4"}}),
         );
         assert_eq!(browser_playable(&av1, &none), Err(Unplayable::Codec));
+        // Dolby Vision alone shows in purple and green; with HDR10 under it, that is what shows.
+        let titled = |title| stream(json!({"url": "https://c.example/a.mp4", "title": title}));
+        let hevc = BrowserCaps {
+            hevc: true,
+            ..none.clone()
+        };
+        let alone = titled("Film 2160p WEB-DL DV HEVC");
+        assert_eq!(browser_playable(&alone, &hevc), Err(Unplayable::Codec));
+        assert_eq!(browser_playable(&alone, &every()), Ok(()));
+        let both = titled("Film 2160p WEB-DL DV HDR10 HEVC");
+        assert_eq!(browser_playable(&both, &hevc), Ok(()));
     }
 
     #[test]

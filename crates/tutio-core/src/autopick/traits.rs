@@ -28,6 +28,8 @@ pub struct Traits {
     /// A stereoscopic release (two pictures side by side or stacked).
     pub three_d: bool,
     pub av1: bool,
+    /// Any kind of HDR, Dolby Vision included.
+    pub hdr: bool,
     /// Dolby Vision with no HDR10 layer to fall back on: wrong colours on most screens.
     pub dolby_vision_only: bool,
     /// HEVC in 10 bits: heavy for phones without a hardware decoder for it.
@@ -349,7 +351,7 @@ pub(super) fn read(s: &Stream, text: &str) -> Traits {
         .or_else(|| loose_size(text));
     let torrent = is_torrent(s);
     let any = |words: &[&str]| words.iter().any(|w| has_word(text, w));
-    let hdr = any(&["hdr", "hdr10", "hdr10plus"]);
+    let (hdr, dolby_vision_only) = hdr(text);
     Traits {
         resolution,
         vague,
@@ -362,10 +364,20 @@ pub(super) fn read(s: &Stream, text: &str) -> Traits {
         episodes: episode_tags(text),
         three_d: any(&["3d", "hsbs", "half-sbs", "h-sbs", "half-ou", "h-ou"]),
         av1: any(&["av1"]),
-        dolby_vision_only: !hdr && any(&["dv", "dovi", "dolby vision", "dolbyvision"]),
+        hdr,
+        dolby_vision_only,
         hevc_10bit: any(&["x265", "h265", "h.265", "hevc"])
             && any(&["10bit", "10-bit", "10 bit", "hi10", "hi10p"]),
     }
+}
+
+/// Whether a label says the picture is in HDR, and whether that is Dolby Vision alone, with no HDR10
+/// layer under it.
+pub(super) fn hdr(text: &str) -> (bool, bool) {
+    let any = |words: &[&str]| words.iter().any(|w| has_word(text, w));
+    let plain = any(&["hdr", "hdr10", "hdr10plus", "hlg"]);
+    let dolby_vision = any(&["dv", "dovi", "dolby vision", "dolbyvision"]);
+    (plain || dolby_vision, dolby_vision && !plain)
 }
 
 /// The picture's height class a label names. A frame ("1280×534") is measured on the file, so it
@@ -1317,6 +1329,18 @@ mod tests {
         assert!(t("Movie 2160p DV").dolby_vision_only);
         assert!(!t("Movie 2160p DV HDR10").dolby_vision_only);
         assert!(!t("Movie 2160p DVDRip").dolby_vision_only);
+        for hdr in [
+            "4K HDR",
+            "2160p HDR10+",
+            "2160p HLG",
+            "2160p DV",
+            "2160p DoVi HDR10",
+        ] {
+            assert!(t(hdr).hdr, "{hdr}");
+        }
+        for sdr in ["Movie 2160p SDR", "Movie 1080p HDRip", "Movie DVDRip"] {
+            assert!(!t(sdr).hdr, "{sdr}");
+        }
         assert!(t("Movie 1080p AV1").av1);
         assert!(t("Movie 1080p x265 10bit").hevc_10bit);
         assert!(!t("Movie 1080p x265").hevc_10bit);

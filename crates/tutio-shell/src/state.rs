@@ -12,6 +12,9 @@ use crate::player::{BoxFuture, NewPlayer, SharedPlayer};
 /// Which network this device is on ([`crate::Platform::network`]).
 pub type NetworkOf = fn(&AppHandle) -> BoxFuture<'static, Option<String>>;
 
+/// This device's screens ([`crate::Platform::screens`]).
+pub type ScreensOf = fn(&AppHandle) -> Vec<tutio_core::hdr::Screen>;
+
 /// A network that takes longer to name itself goes unnamed: a play waits for the answer.
 const NETWORK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -72,6 +75,7 @@ pub struct AppState {
     /// Automatic mode's links gathered lately (the next episode's, prefetched).
     pub sources: Arc<tutio_core::sources::SourceCache>,
     network: NetworkOf,
+    pub(crate) screens: ScreensOf,
     /// Held while a PIN is checked, so two tries at once can't both count from the same
     /// record (the record itself is in the store: `tutio_core::store::PinTries`).
     pub pin_turn: Mutex<()>,
@@ -174,6 +178,7 @@ impl AppState {
         app: &AppHandle,
         new_player: NewPlayer,
         network: NetworkOf,
+        screens: ScreensOf,
     ) -> anyhow::Result<Self> {
         let data_dir = app.path().app_data_dir()?;
         std::fs::create_dir_all(&data_dir)?;
@@ -219,6 +224,7 @@ impl AppState {
             cache_dir: app.path().app_cache_dir()?.join("torrents"),
             sources: Default::default(),
             network,
+            screens,
             pin_turn: Default::default(),
             trackers,
             tracker_sends: Arc::default(),
@@ -586,6 +592,7 @@ impl AppState {
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
             network: |_| Box::pin(async { None }),
+            screens: |_| Vec::new(),
             pin_turn: Default::default(),
             trackers: Arc::new(tutio_core::trackers::Trackers::new(None, None)),
             tracker_sends: Arc::default(),

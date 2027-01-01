@@ -89,6 +89,7 @@
     "allow-progress-get",
     "allow-progress-remove",
     "allow-progress-save",
+    "allow-screens",
     "allow-search",
     "allow-seen-titles",
     "allow-setting-get",

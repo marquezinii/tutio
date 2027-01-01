@@ -856,6 +856,11 @@ const handlers: Handlers = {
   },
   device_insets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   discord_available: () => true,
+  screens: () => [
+    { name: "Living room TV", hdr: true, on: false, nits: 800, gains: true },
+    { name: "Desk monitor", hdr: true, on: false, nits: 248, gains: false },
+    { name: "", hdr: false, on: false, nits: null, gains: false },
+  ],
   discord_presence: () => {},
   addon_links_on: () => linksOn,
   addon_links_set: ({ on }) => {

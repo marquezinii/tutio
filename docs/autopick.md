@@ -101,6 +101,7 @@ play ─► gather (every addon at once) ─► rank ─► player tries the bes
 | Nothing linked one episode to the next | The next episode could start from another release, language or size | `bingeGroup` and the same season pack win among sources alike |
 | "1.2 TB" read as 1.2 GB | A whole-series pack passed a 20 GB limit | `TB`, `GiB`, `kB` read right |
 | No device awareness | Dolby Vision without HDR10 in purple and green on a phone | 3D everywhere, and on phones AV1, DV-only and 10-bit HEVC, rank down |
+| The screen didn't count (2027-01-01) | On an HDR screen, the plain version of a film came before the HDR one | 6 points for HDR where the screen shows it ([Smart HDR](smart-hdr.md)): between sources alike, less than a resolution. Elsewhere nothing changes |
 | A duplicate kept whichever add-on answered first | A shared source inherited a flaky add-on's record | The best-scored copy is kept |
 
 ## What the independent review found (2026-12-20)
@@ -568,11 +569,13 @@ again as many.
 
 Browser evenings (Tutio in the browser, 2026-12-21): the batch keeps only sources
 `autopick::browser_playable` passes (no torrents, only https to a named host on the internet,
-no header proxies, no codec the browser lacks), measured on the same corpus:
+no header proxies, no codec the browser lacks), measured on the same corpus. Since 2027-01-01 a
+source in Dolby Vision alone counts as a codec too: a plain browser plays 51.3% of the sources
+instead of 53.6%, and not one evening less:
 
 | browser | evenings with a source it plays | with one that plays well | sources it plays |
 |---|---|---|---|
-| plain (H.264, AAC) | 94.2% | 90.8% | 53.6% |
+| plain (H.264, AAC) | 94.2% | 90.8% | 51.3% |
 | HEVC, AV1, Dolby audio | 94.5% | 92.8% | 82.5% |
 
 The model's evenings carry many debrid web links, so these shares say what happens *if* a

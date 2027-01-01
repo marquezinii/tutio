@@ -12,7 +12,7 @@ import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { forgetViewerStorage, inTab } from "./pageStorage";
 import { checkProgram, enterNewVersion, holdProgram, keepProgram, programStatus, watchInstall } from "./pwa.svelte";
 import { emitWeb } from "./webEvents";
-import { measureCaps, playerWorker, webCommand, webPlay, webPreload, webSet, webStop } from "./webPlayer";
+import { hdrScreen, measureCaps, playerWorker, webCommand, webPlay, webPreload, webSet, webStop } from "./webPlayer";
 
 export { webListen } from "./webEvents";
 
@@ -55,6 +55,8 @@ const LOCAL: Local = {
   update_notice: () => ({ requested: false, waitingSince: null }),
   device_insets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   discord_available: () => false,
+  // A page knows of no screen but its own, and not how bright that is.
+  screens: () => [],
   discord_presence: () => {},
   addon_links_on: () => false,
   addon_links_set: () => {},
@@ -139,6 +141,8 @@ function dropPending(reason: string) {
   pending.clear();
 }
 
+const tellCaps = () => void send("web_caps", { caps: measureCaps() }).catch(() => {});
+
 function boot(take: boolean) {
   worker = new Worker("/tutio-worker.js", { type: "module" });
   worker.onmessage = ({ data }) => {
@@ -147,7 +151,9 @@ function boot(take: boolean) {
         web.status = "ready";
         markOpened();
         // What this browser decodes, so automatic mode offers only what plays here.
-        send("web_caps", { caps: measureCaps() }).catch(() => {});
+        tellCaps();
+        // The window went to another screen, or HDR was turned on or off.
+        hdrScreen().onchange = tellCaps;
         startBackgroundSync();
         void keepProgram();
         return;

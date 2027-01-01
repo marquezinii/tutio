@@ -8,20 +8,29 @@ use tutio_player::{PlayerEvent, PlayerOptions, default_library_candidates};
 use tutio_shell::state::AppState;
 use tutio_shell::{BoxFuture, SharedPlayer};
 
-struct Mpv(tutio_player::Player);
+use crate::hdr::{self, Word};
+
+/// The screen's keeper goes first: it holds the player too.
+struct Mpv(hdr::Keeper, tutio_player::Player);
 
 impl tutio_shell::Player for Mpv {
     fn set_property(&self, name: &str, value: &str) -> anyhow::Result<()> {
         match name {
             // Not mpv's: what shapes the sound (`tutio_core::sound`'s numbers) and whether a
             // receiver gets Dolby and DTS undecoded. The player builds the filters itself.
-            "sound" => self.0.set_sound(serde_json::from_str(value)?),
-            "passthrough" => self.0.set_passthrough(value == "yes"),
+            "sound" => self.1.set_sound(serde_json::from_str(value)?),
+            "passthrough" => self.1.set_passthrough(value == "yes"),
             // What Decoder AutoTune learned here before.
-            "decoder" => self.0.remember_decoding(value),
+            "decoder" => self.1.remember_decoding(value),
+            // Whether Smart HDR may turn the screen's HDR on; neither: nobody was asked.
+            "smart-hdr" => self.0.tell(Word::Wish(match value {
+                "yes" => Some(true),
+                "no" => Some(false),
+                _ => None,
+            })),
             // Nor this: how much of the film to keep loaded, in the page's words.
-            "buffer" => self.0.set_buffer(serde_json::from_str(value)?)?,
-            _ => self.0.set_property(name, value)?,
+            "buffer" => self.1.set_buffer(serde_json::from_str(value)?)?,
+            _ => self.1.set_property(name, value)?,
         }
         Ok(())
     }
@@ -29,26 +38,30 @@ impl tutio_shell::Player for Mpv {
     fn command(&self, args: &[&str]) -> anyhow::Result<()> {
         match args {
             // With what it loaded to play next.
-            ["stop"] => self.0.stop()?,
-            _ => self.0.command(args)?,
+            ["stop"] => {
+                self.0.tell(Word::Stopped);
+                self.1.stop()?
+            }
+            _ => self.1.command(args)?,
         }
         Ok(())
     }
 
     fn load(&self, url: &str, start_secs: Option<f64>) -> anyhow::Result<()> {
-        Ok(self.0.load(url, start_secs)?)
+        self.0.tell(Word::Opening);
+        Ok(self.1.load(url, start_secs)?)
     }
 
     fn load_next(&self, url: &str) -> anyhow::Result<bool> {
-        Ok(self.0.load_next(url)?)
+        Ok(self.1.load_next(url)?)
     }
 
     fn drop_next(&self) -> anyhow::Result<()> {
-        Ok(self.0.drop_next()?)
+        Ok(self.1.drop_next()?)
     }
 
     fn get<'a>(&'a self, name: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
-        Box::pin(async move { Ok(self.0.get_property(name)?) })
+        Box::pin(async move { Ok(self.1.get_property(name)?) })
     }
 }
 
@@ -110,6 +123,8 @@ pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
         None // Linux embedding (X11 wid / Wayland render API) lands in milestone M7.
     };
     let emitter = app.clone();
+    let words = std::sync::mpsc::channel();
+    let hdr = words.0.clone();
     let player = tutio_player::Player::new(
         &default_library_candidates(&library_dirs(app)),
         PlayerOptions {
@@ -120,12 +135,19 @@ pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
         },
         move |event| match &event {
             PlayerEvent::Tuned { learned } => emitter.state::<AppState>().keep_decoding(learned),
+            PlayerEvent::Hdr { film, shown } => {
+                let _ = hdr.send(Word::Film {
+                    film: *film,
+                    shown: *shown,
+                });
+            }
             _ => {
                 let _ = emitter.emit("player", &event);
             }
         },
     )?;
-    Ok(Arc::new(Mpv(player)))
+    let keeper = hdr::keep(app.clone(), player.clone(), words);
+    Ok(Arc::new(Mpv(keeper, player)))
 }
 
 #[cfg(all(test, windows))]

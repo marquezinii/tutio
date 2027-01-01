@@ -35,6 +35,7 @@ import type {
   Profile,
   Progress,
   Saga,
+  ScreenInfo,
   SeenMark,
   Stream,
   SyncInfo,
@@ -265,6 +266,7 @@ export type Commands = {
   seen_titles: Cmd<None, string[]>;
   setting_get: Cmd<{ key: string }, string | null>;
   setting_set: Cmd<{ key: string; value: string }, void>;
+  screens: Cmd<None, ScreenInfo[]>;
   player_prefs_get: Cmd<None, unknown>;
   player_prefs_set: Cmd<{ changes: unknown }, void>;
   language_get: Cmd<None, string | null>;
@@ -419,6 +421,7 @@ const names: { [K in CommandName]: true } = {
   seen_titles: true,
   setting_get: true,
   setting_set: true,
+  screens: true,
   player_prefs_get: true,
   player_prefs_set: true,
   language_get: true,

@@ -408,6 +408,9 @@ function hlsPlayable(): boolean {
   return playsHls(document.createElement("video")) || feedsHls();
 }
 
+/** Whether films show in HDR here: Firefox and Safari have a question of their own for video. */
+export const hdrScreen = () => matchMedia("(dynamic-range: high), (video-dynamic-range: high)");
+
 /** What this browser's `<video>` decodes (`tutio_core::autopick::BrowserCaps`). */
 export function measureCaps() {
   const v = document.createElement("video");
@@ -415,6 +418,8 @@ export function measureCaps() {
   return {
     hevc: can('video/mp4; codecs="hvc1.1.6.L93.B0"') || can('video/mp4; codecs="hev1.1.6.L93.B0"'),
     av1: can('video/mp4; codecs="av01.0.05M.08"'),
+    dolbyVision: can('video/mp4; codecs="dvh1.05.06"'),
+    hdr: hdrScreen().matches,
     ac3: can('audio/mp4; codecs="ac-3"'),
     eac3: can('audio/mp4; codecs="ec-3"'),
     hls: hlsPlayable(),

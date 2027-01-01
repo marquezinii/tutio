@@ -2,6 +2,7 @@
 // screen and its controls can be reviewed and tested in a plain browser. It "plays" a silent
 // 42-minute title: the clock runs, pause/seek/volume/tracks answer like the real engine, by the
 // same "player" events. Never bundled in production builds (only `mock.ts` imports it).
+import type { FilmHdr } from "./hdr";
 import type { BufferAsk } from "./player/buffer";
 import type { Chapter, PlaybackInfo, PlayerEvent, SkipSegment, Stream } from "./types";
 
@@ -39,6 +40,8 @@ const ahead: string[] = [];
 let stops = 0;
 // How much of the film the page asked to keep loaded, in order.
 const buffers: BufferAsk[] = [];
+// The film's HDR, as the app last said it.
+let hdr: FilmHdr | null = null;
 // What the torrent engine was told about the torrent playing, in order.
 const torrent: ("rest" | "resume")[] = [];
 
@@ -179,6 +182,8 @@ const controls = {
   runsOut: (secs: number) => void (loadedTo = state.time + secs),
   /** This device can't keep up with the picture, of so many lines. */
   tooHeavy: (lines: number) => prop("decoder-overwhelmed", { lines, codec: "hevc", sure: true }),
+  /** The film is in HDR (or not, `null`), and what the screen makes of it. */
+  hdr: (told: FilmHdr | null) => prop("hdr", (hdr = told)),
   /** The sources there are from now on, best first. */
   sources: (...of: number[]) => void (heights = of),
   /** Nothing answers any more, or everything again. */
@@ -254,6 +259,9 @@ export function mockSet(name: string, value: string) {
       break;
     case "buffer":
       buffers.push(JSON.parse(value) as BufferAsk);
+      break;
+    case "smart-hdr":
+      if (hdr) prop("hdr", (hdr = { ...hdr, offer: false, shown: value === "yes" }));
       break;
     // Nothing to report: the sound has no state of its own to show (the page keeps the mode).
     case "sound-mode":
