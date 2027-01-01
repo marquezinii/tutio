@@ -76,6 +76,14 @@ describe("how much of the film is kept loaded", () => {
     expect(asked.at(-1)).toEqual(MOST);
   });
 
+  it("a_drop_that_ends_in_a_stop_counts_twice_the_warning_was_not_enough", () => {
+    play(60, 40);
+    for (let ahead = 39; ahead > 0; ahead--) play(1, ahead);
+    expect(asked).toEqual([NORMAL, MORE]);
+    buffer.waiting(true, true);
+    expect(asked).toEqual([NORMAL, MORE, MOST]);
+  });
+
   it("a_browser_that_loads_in_steps_is_no_trouble", () => {
     // hls.js at its 30 s, in pieces of 10 s; Firefox between 60 s and 30 s.
     for (let i = 0; i < 10; i++) {
@@ -127,6 +135,14 @@ describe("how much of the film is kept loaded", () => {
     pos = 10;
     play(2, 8);
     play(20, 9);
+    expect(asked).toEqual([NORMAL]);
+  });
+
+  it("so_does_a_change_that_has_the_film_fetched_again_where_it_is", () => {
+    play(60, 80);
+    // Another audio track in mpv: what was loaded goes, and comes back little by little.
+    buffer.jumped(at);
+    for (let ahead = 1; ahead < 15; ahead++) play(1, ahead);
     expect(asked).toEqual([NORMAL]);
   });
 
@@ -198,10 +214,35 @@ describe("how long a film that stopped waits for more", () => {
     buffer.waiting(false, false);
     asked = [];
     vi.advanceTimersByTime(STALL_AFTER_MS);
-    buffer.waiting(true, false);
+    buffer.waiting(true, true);
+    asked = [];
     buffer.left();
     vi.advanceTimersByTime(STALL_AFTER_MS);
     expect(asked).toEqual([]);
+  });
+
+  it("a_jump_or_an_opening_goes_on_as_soon_as_it_can_however_bad_the_connection_was", () => {
+    buffer.waiting(true, true);
+    buffer.waiting(false, false);
+    asked = [];
+    buffer.waiting(true, false);
+    expect(asked).toEqual([{ ...MORE, wait: 1 }]);
+    // Only that wait: the next stop of its own fills again, and the level is what it was.
+    buffer.waiting(false, false);
+    expect(asked.at(-1)).toEqual(MORE);
+    vi.advanceTimersByTime(STALL_AFTER_MS);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("a_jump_in_the_middle_of_a_stop_ends_the_wait_for_more", () => {
+    play(10, 40);
+    buffer.waiting(true, true);
+    asked = [];
+    pos += 600;
+    buffer.moved(pos, pos, LENGTH, false, false, (at += 250));
+    expect(asked).toEqual([{ ...MORE, wait: 1 }]);
+    vi.advanceTimersByTime(STALL_AFTER_MS);
+    expect(asked).toHaveLength(1);
   });
 
   it("the_next_source_starts_from_what_was_learned", () => {

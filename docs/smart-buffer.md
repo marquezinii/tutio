@@ -31,9 +31,11 @@ escreveu.
 
 **Sobe um nível** quando:
 
-- o filme para por falta de dados. A espera de um pulo e a da abertura não contam: essas sempre existem;
+- o filme para por falta de dados. A espera de um pulo, a da abertura e a de trocar de áudio, de legenda ou,
+  no navegador, de modo de som não contam: foi a pessoa que fez o player buscar o filme de novo;
 - ou o que está carregado está acabando: menos de 20 s e menos da metade do que já houve. É o aviso que vem
-  antes da parada, e quase sempre a evita. Uma queda só conta uma vez, por mais fundo que vá. Não vale no
+  antes da parada, e quase sempre a evita. O aviso só conta uma vez por queda, por mais fundo que ela
+  vá; se mesmo assim o filme parar, a parada também conta, porque o aviso não bastou. Não vale no
   fim do filme nem num canal ao vivo, onde sobra pouco por natureza, nem com o mpv cheio: se ele já tem
   tudo o que pode ter, há menos segundos porque a cena é mais pesada, e não por causa da rede.
 
@@ -50,6 +52,9 @@ O filme só segue com os segundos do nível, mas a espera tem limite, para não 
 - **6 s**, em geral: acaba antes dos 8 s em que outra fonte assumiria.
 - **15 s**, quando nenhuma outra vem: a fonte foi escolhida à mão no modo automático, ou o título já trocou
   duas vezes por lentidão. Aí a rede é que é lenta, e uma parada mais longa é melhor que muitas curtas.
+
+Um pulo, uma abertura ou uma troca de faixa não esperam nada disso, em nível nenhum: seguem com 1 s, como
+sempre. Encher o buffer ali só faria a pessoa esperar pelo que ela mesma pediu.
 
 Essa espera a mais é escolha do Tutio, não culpa da fonte: ela não apressa a troca por outra, e o modo
 automático não a conta como lentidão ao aprender o que cada rede aguenta.

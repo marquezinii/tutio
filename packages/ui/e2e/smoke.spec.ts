@@ -622,6 +622,41 @@ test("a film that stopped waits for enough not to stop again, says so and rememb
   expect((await film(page)).buffers.slice(-2)).toEqual([{ ahead: "more", wait: 4 }, { ahead: "more", wait: 4 }]);
 });
 
+test("a wait the person caused is not the connection's: it is short, and nothing is learned from it", async ({ page }) => {
+  await playMock(page);
+  const asked = async () => (await film(page)).buffers.at(-1);
+  const audio = page.getByRole("group", { name: "Audio", exact: true });
+  const picks = async (name: RegExp) => {
+    if (!(await audio.isVisible())) await page.getByRole("button", { name: "Audio & subtitles" }).click();
+    await audio.getByRole("menuitemradio", { name }).click();
+  };
+  await page.clock.runFor(8000);
+  // Another audio track: mpv drops what it had loaded and fetches it again.
+  for (const name of [/^Brazilian Portuguese/, /^English/]) {
+    await picks(name);
+    await filmWaits(page, true, 1.2);
+    expect(await asked()).toEqual({ ahead: "normal", wait: 1 });
+    await page.clock.runFor(2000);
+    await filmWaits(page, false);
+    await page.clock.runFor(8000);
+  }
+  // A stop of its own does count, and another track in the middle of it doesn't excuse the source.
+  await filmWaits(page, true, 1.2);
+  expect(await asked()).toEqual({ ahead: "more", wait: 4 });
+  await picks(/^Brazilian Portuguese/);
+  await page.clock.runFor(3000);
+  await expect(page.locator(".notice").getByText("Unsteady connection")).toBeVisible();
+  await filmWaits(page, false);
+  await page.clock.runFor(8000);
+  // From then on a jump still goes on as soon as it can.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ArrowRight");
+  await filmWaits(page, true, 1.2);
+  expect(await asked()).toEqual({ ahead: "more", wait: 1 });
+  await filmWaits(page, false);
+  expect(await asked()).toEqual({ ahead: "more", wait: 4 });
+});
+
 test("a source that sends again keeps the film, however often it stopped", async ({ page }) => {
   await playMock(page);
   for (let i = 0; i < 4; i++) {

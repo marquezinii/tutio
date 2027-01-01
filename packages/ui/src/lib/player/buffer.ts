@@ -90,8 +90,18 @@ export class SmartBuffer {
     }
   }
 
+  /** Somebody has the film fetched anew: a jump, or another track where it is. Nobody waits longer
+   * for that than it takes. */
+  jumped(now = performance.now()): void {
+    this.jumpedAt = now;
+    this.peak = 0;
+    this.sinking = false;
+    if (this.dry && this.level) this.hurry();
+  }
+
   /** The film stopped for want of data, or goes on. `own`: no jump and no opening, which always wait
-   * (`RunWatch.starved`); `alone`: no other source is coming to take its place. */
+   * (`RunWatch.starved`) and go on as soon as they can; `alone`: no other source is coming to take
+   * its place. */
   waiting(on: boolean, own: boolean, alone = false): void {
     if (on === this.dry) return;
     this.dry = on;
@@ -99,18 +109,20 @@ export class SmartBuffer {
     this.patience = undefined;
     if (!on) return this.level ? this.tell() : undefined;
     if (own) this.trouble(0);
-    if (this.level) this.patience = setTimeout(() => this.ask({ ...this.wants, wait: LEVELS[0].wait }), alone ? LONG_PATIENCE_MS : PATIENCE_MS);
+    if (!this.level) return;
+    if (own) this.patience = setTimeout(() => this.hurry(), alone ? LONG_PATIENCE_MS : PATIENCE_MS);
+    else this.hurry();
+  }
+
+  /** This wait is over as soon as the film can go on; the next one is as long as ever. */
+  private hurry(): void {
+    clearTimeout(this.patience);
+    this.ask({ ...this.wants, wait: LEVELS[0].wait });
   }
 
   private get wants(): BufferAsk {
     const { ahead, wait } = LEVELS[this.level];
     return { ahead: this.little && ahead === "most" ? "more" : ahead, wait };
-  }
-
-  private jumped(now: number): void {
-    this.jumpedAt = now;
-    this.peak = 0;
-    this.sinking = false;
   }
 
   private trouble(ahead: number): void {

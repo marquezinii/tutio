@@ -1404,6 +1404,8 @@
   function setSound(mode: SoundMode) {
     const was = sound;
     if (mode === was) return;
+    // A browser loads the film again to take its sound.
+    if (inWeb) fetchedAnew();
     const choose = (m: SoundMode) => savePlayerPrefs(soundPatch(m)).catch(() => false);
     choose(mode).then((saved) => {
       // It didn't save: the panel shows the mode from before, and the film goes back to it.
@@ -1637,6 +1639,14 @@
     }
     sendToPlayer(api.playerCommand(...args), playerFailed);
   };
+  /** The person's choice has the player drop what it loaded and fetch it again (mpv, for another
+   * track): that wait is no more the connection's doing than a jump's. One that was there before
+   * stays whose it was. */
+  function fetchedAnew() {
+    if (status === "buffering") return;
+    run.jumped();
+    smartBuffer.jumped();
+  }
   /** Another source is on its way to go on with the film. */
   const changing = () => (holding || !!kept) && (status === "opening" || (status === "buffering" && !gotPicture));
   /** Not before the first picture: a film paused while it loads never shows one, and the wait for
@@ -1722,6 +1732,7 @@
     if (top + on.offsetHeight > list.clientHeight) list.scrollTop = top - (list.clientHeight - on.offsetHeight) / 2;
   }
   function selectTrack(kind: "aid" | "sid", id: number | "no") {
+    if (id !== "no") fetchedAnew();
     sendToPlayer(api.playerSet(kind, String(id)), playerFailed);
     const picked = kind === "aid" && audioTracks.find((tr) => tr.id === id);
     if (picked) dub.pick(attempt, picked);
