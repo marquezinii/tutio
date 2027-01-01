@@ -1,0 +1,51 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "tutio-ui",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "packages/ui",
+        "dev"
+      ],
+      "port": 1420
+    },
+    {
+      "name": "tutio-site",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "wrangler",
+        "dev",
+        "--port",
+        "8787",
+        "--ip",
+        "127.0.0.1"
+      ],
+      "port": 8787
+    },
+    {
+      "name": "tutio-web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "apps/web/serve.mjs"
+      ],
+      "port": 4174
+    },
+    {
+      "name": "tutio-app",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "wrangler",
+        "dev",
+        "--config",
+        "app/wrangler.jsonc",
+        "--port",
+        "8788",
+        "--ip",
+        "127.0.0.1"
+      ],
+      "port": 8788
+    }
+  ]
+}
