@@ -12,7 +12,7 @@ import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { forgetViewerStorage, inTab } from "./pageStorage";
 import { checkProgram, enterNewVersion, holdProgram, keepProgram, programStatus, watchInstall } from "./pwa.svelte";
 import { emitWeb } from "./webEvents";
-import { measureCaps, playerWorker, webCommand, webPlay, webSet, webStop } from "./webPlayer";
+import { measureCaps, playerWorker, webCommand, webPlay, webPreload, webSet, webStop } from "./webPlayer";
 
 export { webListen } from "./webEvents";
 
@@ -71,6 +71,8 @@ const LOCAL: Local = {
   player_command: ({ args }) => webCommand(args),
   player_set: ({ name, value }) => webSet(name, value),
   player_stop: () => webStop(),
+  // Whether it may is the core's rule.
+  preload: async ({ stream }) => (await askWorker("web_opens_ahead", { stream })) === true && webPreload(stream),
 };
 
 /** Not in a browser: Nuvio's data is another app's files on a disk the page can't read;

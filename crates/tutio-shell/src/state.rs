@@ -40,6 +40,9 @@ pub struct AppState {
     pub sync_lock: tokio::sync::Mutex<()>,
     /// Torrent currently feeding the player, closed when playback stops.
     pub active_torrent: Mutex<Option<String>>,
+    /// The torrent opened for the next episode while this one plays (Predictive Preloading). The
+    /// next play takes its place, and a stop closes it.
+    pub next_torrent: Mutex<Option<String>>,
     /// Bumped whenever the player screen is left or is back: a torrent's rest still waiting for
     /// its time is called off. Held while the torrent is stopped or started, so one never
     /// overtakes the other.
@@ -200,6 +203,7 @@ impl AppState {
             sync_status: Mutex::new(SyncStatus::default()),
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
+            next_torrent: Mutex::new(None),
             torrent_turn: Default::default(),
             play_gen: Default::default(),
             sub_picks: Default::default(),
@@ -437,6 +441,7 @@ impl AppState {
         // The playing torrent went with its engine: a later play mustn't close the same hash
         // on the next engine (it would delete the stream it just opened).
         self.active_torrent.lock().unwrap().take();
+        self.next_torrent.lock().unwrap().take();
         if let Some(engine) = engine {
             engine.shutdown().await;
         }
@@ -549,6 +554,7 @@ impl AppState {
             sync_status: Mutex::new(SyncStatus::default()),
             sync_lock: tokio::sync::Mutex::new(()),
             active_torrent: Mutex::new(None),
+            next_torrent: Mutex::new(None),
             torrent_turn: Default::default(),
             play_gen: Default::default(),
             sub_picks: Default::default(),
@@ -596,12 +602,14 @@ mod tests {
     fn stopping_the_engine_forgets_the_playing_torrent() {
         let state = AppState::for_tests(Store::open_in_memory().unwrap());
         *state.active_torrent.lock().unwrap() = Some("ab".repeat(20));
+        *state.next_torrent.lock().unwrap() = Some("cd".repeat(20));
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap()
             .block_on(state.stop_engine());
         assert!(state.active_torrent.lock().unwrap().is_none());
+        assert!(state.next_torrent.lock().unwrap().is_none());
     }
 
     /// The add-on list read again while another add-on is being installed (what the installed

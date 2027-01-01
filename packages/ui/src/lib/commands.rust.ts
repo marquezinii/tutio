@@ -39,7 +39,7 @@ export type KidsStatusOut = { kids: boolean; blocked: KidsBlockOut | null };
 export type KnowsOut = "cold" | "thin" | "enough";
 export type LibraryItemIn = { metaId: string; metaType: string; name: string; poster?: string | null; addedAt: number };
 export type LibraryItemOut = { metaId: string; metaType: string; name: string; poster: string | null; addedAt: number };
-export type LiveStatsOut = { peers: number; speed: string };
+export type LiveStatsOut = { peers: number; speed: string; done: boolean };
 export type LocalizedOut = { name: string | null; description: string | null; poster: string | null; logo: string | null };
 export type ManifestBehaviorHintsOut = { adult: boolean; p2p: boolean; configurable: boolean; configurationRequired: boolean };
 export type ManifestCatalogOut = { type: string; id: string; name: string | null; extra: ExtraPropOut[]; extraRequired: string[]; extraSupported: string[] };
@@ -166,6 +166,7 @@ export type RustCommands = {
   player_set: { args: { name: string; value: string }; ret: void };
   player_stop: { args: void; ret: void };
   prefetch_sources: { args: { kind: string; id: string }; ret: number };
+  preload: { args: { stream: StreamIn; videoId: string }; ret: boolean };
   profile_create: { args: { name: string; color: string; avatar?: string | null }; ret: ProfileOut };
   profile_delete: { args: { id: number }; ret: void };
   profile_switch: { args: { id: number; pin?: string | null }; ret: void };

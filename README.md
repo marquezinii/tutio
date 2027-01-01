@@ -120,6 +120,9 @@ another while the film still runs, keeps the last picture on screen and goes on 
 **Smart Buffer** keeps it from stopping in the first place. When the connection falters, Tutio loads
 further ahead, and after a stop it waits for enough not to stop again right away.
 
+**Predictive Preloading** gets the next episode ready before this one ends: its source is found, opened and
+starts loading behind the film, once the film leaves the connection to it. Then it starts at once.
+
 **Source Health Engine** tells you whose fault it is. The Add-ons page says how each source add-on has been
 doing over the last 30 days: how often and how fast it answered, what went wrong and how its sources
 played. Automatic mode doesn't wait for one that is down. None of it leaves your device.

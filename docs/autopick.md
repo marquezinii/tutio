@@ -80,7 +80,9 @@ play ─► gather (every addon at once) ─► rank ─► player tries the bes
   `packages/ui/src/lib/player/attempt.ts`: when a source that showed its picture can be credited
   to its add-on (`pastClip`, `isPlaylist`); `packages/ui/src/lib/player/run.ts`: how often a source
   that plays stopped for data. Who takes over in the middle of a film, and when, is
-  `packages/ui/src/lib/player/failover.ts` ([seamless-failover.md](seamless-failover.md)).
+  `packages/ui/src/lib/player/failover.ts` ([seamless-failover.md](seamless-failover.md)); when the next
+  episode's source is chosen and opened ahead, `preload.ts`
+  ([predictive-preloading.md](predictive-preloading.md)).
 
 ## What the 2026-12-19 round changed
 

@@ -454,12 +454,12 @@ function element(): HTMLVideoElement {
   v.addEventListener("timeupdate", () => {
     if (!mine() || blind) return;
     prop("time-pos", v.currentTime);
-    prop("demuxer-cache-time", bufferedEnd(v));
+    tellLoaded(v);
     // By a hair it also moves when its speed changes.
     if (foundAt !== null && !filling && v.currentTime > foundAt + 0.2) goesOn(v);
     else if (!dry) look(v);
   });
-  v.addEventListener("progress", () => mine() && prop("demuxer-cache-time", bufferedEnd(v)));
+  v.addEventListener("progress", () => mine() && tellLoaded(v));
   v.addEventListener("playing", () => {
     if (!mine() || filling) return;
     goesOn(v);
@@ -625,6 +625,13 @@ function checkStart(v: HTMLVideoElement, mine: number, waited = 0) {
   else setTimeout(() => checkStart(v, mine, waited + 100), 100);
 }
 
+/** How far the film is loaded, and whether the browser takes no more of it for now. (What hls.js
+ * takes isn't the browser's to say.) */
+function tellLoaded(v: HTMLVideoElement) {
+  prop("demuxer-cache-time", bufferedEnd(v));
+  prop("demuxer-cache-idle", !hls && v.networkState === v.NETWORK_IDLE);
+}
+
 function bufferedEnd(v: HTMLVideoElement): number {
   for (let i = 0; i < v.buffered.length; i++) {
     if (v.buffered.start(i) <= v.currentTime + 0.5 && v.currentTime <= v.buffered.end(i)) return v.buffered.end(i);
@@ -714,6 +721,44 @@ function styleCues(p: PlayerPrefs) {
   tag.textContent = `video.web-player::cue { font-size: ${(subScale * SUB_SIZE * 100).toFixed(2)}vmin; color: ${color}; font-weight: ${p.subBold ? 700 : 400}; ${look} }`;
 }
 
+// ---- Predictive Preloading (player/preload.ts) ------------------------------------------
+/** The next episode, loading out of sight behind the film. Chromium and Firefox give what came of an
+ * address to whoever else plays it, for as long as this one is there. */
+let waiting: HTMLVideoElement | null = null;
+/** How long the next episode may take to say how long it is. */
+const PRELOAD_MS = 20_000;
+
+function dropWaiting() {
+  const v = waiting;
+  waiting = null;
+  if (!v) return;
+  v.removeAttribute("src");
+  v.load();
+}
+
+/** Opens the next episode behind the film and loads its beginning, as much as the browser likes.
+ * False when it can't: hls.js' playlists are fed to the one `<video>` that plays them. */
+export async function webPreload(stream: Stream): Promise<boolean> {
+  dropWaiting();
+  const address = stream.url;
+  if (!address || isPlaylist(address)) return false;
+  const mine = generation;
+  const v = (waiting = document.createElement("video"));
+  v.preload = "auto";
+  v.muted = true;
+  // Asked for as it will be when it plays, or it is another file to the browser.
+  if (mode !== "original" && soundCapable() && (await allowsCors(address))) v.crossOrigin = "anonymous";
+  if (mine !== generation || v !== waiting) return false;
+  const opened = await new Promise<boolean>((done) => {
+    v.addEventListener("loadedmetadata", () => done(true), { once: true });
+    v.addEventListener("error", () => done(false), { once: true });
+    setTimeout(done, PRELOAD_MS, false);
+    v.src = address;
+  });
+  if (!opened && v === waiting) dropWaiting();
+  return opened && v === waiting;
+}
+
 /** Starts `stream`, at `resumeAt` seconds; the title's events follow as "player" events. */
 export async function webPlay(stream: Stream, resumeAt: number | null, kind: string | null, videoId: string | null): Promise<PlaybackInfo> {
   if (!stream.url) throw "no_playable_source";
@@ -747,6 +792,10 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
     setLevel(Math.min(100, Math.max(0, p.volume)) / 100);
   }
   await load(v, how, startAt, mine);
+  // What was loaded ahead is this film's now, or nobody's.
+  const ahead = waiting;
+  if (ahead) v.addEventListener("loadeddata", () => ahead === waiting && dropWaiting(), { once: true });
+  if (ahead && ahead.src !== v.src) dropWaiting();
   // Before the first sound, so the film doesn't start in one mode and go on in another.
   await applySound(mine).catch(() => {});
   if (mine !== generation) throw "cancelled";
@@ -956,6 +1005,7 @@ export function webFullscreenVideo() {
 export function webStop() {
   generation++;
   dropPicture();
+  dropWaiting();
   if (video) unload(video);
   ask("sync_background", {}).catch(() => {});
 }

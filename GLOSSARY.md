@@ -266,6 +266,11 @@ How much of the film the player keeps loaded, and how much it waits for after a 
 steady the connection is.
 _Avoid_: cache, preloading
 
+**Predictive Preloading** (próximo episódio pronto antes da hora):
+The next episode's **Source** chosen, opened and its beginning loaded behind the episode that is about
+to end, so it starts as soon as it is wanted. Only in **Automatic mode**.
+_Avoid_: prefetch (that is its first step, gathering the sources), autoplay
+
 **Source history** (histórico das fontes):
 What one **Device** has learned about how each **Add-on**'s **Sources** played there, fading
 with time; it shapes the next ranking. It never leaves the device.

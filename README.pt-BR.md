@@ -120,6 +120,9 @@ acha outra com o filme ainda rodando, mantém a última imagem na tela e continu
 O **Smart Buffer** evita que o filme pare. Quando a conexão falha, o Tutio carrega mais longe à frente e,
 depois de uma parada, espera ter o bastante para não parar de novo em seguida.
 
+O **Predictive Preloading** deixa o próximo episódio pronto antes de o atual acabar: acha a fonte, abre e começa
+a carregar por trás do filme, quando ele não precisa mais da conexão. Aí o próximo começa na hora.
+
 O **Source Health Engine** mostra de quem é a culpa. A página Addons diz como cada addon de fontes foi nos
 últimos 30 dias: quantas vezes e em quanto tempo respondeu, o que deu errado e como as fontes dele
 tocaram. O modo automático não espera por um que está fora do ar. Nada disso sai do seu aparelho.

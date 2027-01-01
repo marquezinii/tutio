@@ -12,6 +12,7 @@ mod sound;
 
 use std::ffi::{CStr, CString, c_char};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -100,6 +101,13 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     ("speed", ffi::Format::Double),
     ("eof-reached", ffi::Format::Flag),
 ];
+
+/// Every file stays open at its end, the last one of a playlist or not.
+const KEEP_OPEN: &str = "always";
+
+/// An empty playlist: opening it plays nothing, fails nothing, and closes whatever mpv had opened
+/// ahead, which a `stop` alone leaves as it is.
+const NOTHING: &str = "memory://#EXTM3U\n";
 
 /// What a playlist may point at. The app checks the address an add-on gives, but the HLS
 /// playlist behind it names more (segments, keys, other playlists), and a `file://host/share`
@@ -232,7 +240,19 @@ pub struct Player {
     inner: Arc<Inner>,
     /// What of the buffer Smart Buffer may change.
     ours: buffer::Ours,
+    loading: Arc<Loading>,
     _quit_on_drop: Arc<QuitGuard>,
+}
+
+/// What the files opened one after the other have to agree on.
+#[derive(Default)]
+struct Loading {
+    /// The option that opens a playlist at its first piece is on ([`Player::load`]).
+    from_first: Mutex<bool>,
+    /// mpv was given a file to open ahead, and nothing has opened since.
+    next: AtomicBool,
+    /// What Smart Buffer asked for last.
+    buffer: Mutex<Option<Buffer>>,
 }
 
 struct QuitGuard(Arc<Inner>);
@@ -302,7 +322,10 @@ impl Player {
         for (name, value) in [
             ("vo", "gpu-next"),
             ("hwdec", "auto-safe"),
-            ("keep-open", "yes"),
+            // Also with the next episode waiting ([`Player::load_next`]): who goes on to it, and
+            // when, is the page's to say.
+            ("keep-open", KEEP_OPEN),
+            ("prefetch-playlist", "yes"),
             ("idle", "yes"),
             ("force-window", "no"),
             ("osc", "no"),
@@ -366,6 +389,7 @@ impl Player {
             _quit_on_drop: Arc::new(QuitGuard(Arc::clone(&inner))),
             inner,
             ours,
+            loading: Arc::default(),
         })
     }
 
@@ -375,25 +399,73 @@ impl Player {
     }
 
     /// Start playing `url` at `start_secs` (0: its beginning). `None` leaves it to the stream: a
-    /// live one opens at what is on now.
+    /// live one opens at what is on now. One given to [`Self::load_next`] before goes on from what
+    /// is loaded of it.
     pub fn load(&self, url: &str, start_secs: Option<f64>) -> Result<()> {
-        match start_secs.filter(|s| s.is_finite()) {
+        let start = start_secs.filter(|s| s.is_finite());
+        self.open_from_first(start.is_some())?;
+        match start.filter(|s| *s > 1.0) {
             Some(start) => {
-                // ffmpeg opens an HLS list with no end yet near its newest part, also when it is a
-                // film being written as it is watched. Added to the player's own option, so
-                // `PLAYLIST_PROTOCOLS` holds.
-                let mut opts = "demuxer-lavf-o-append=live_start_index=0".to_owned();
-                if start > 1.0 {
-                    opts.push_str(&format!(",start={start:.3}"));
-                }
-                self.command(&["loadfile", url, "replace", "0", &opts])?;
+                let start = format!("start={start:.3}");
+                self.command(&["loadfile", url, "replace", "0", &start])?;
             }
             None => self.command(&["loadfile", url, "replace"])?,
+        }
+        if self.loading.next.swap(false, Ordering::SeqCst) {
+            self.tell_buffer()?;
         }
         // mpv carries `pause` over from the file before, and keep-open pauses at its end: the new
         // one would open still on its first frame. Said before `loadfile`, a file standing at its
         // end pauses itself again in between.
         self.set_property("pause", "no")
+    }
+
+    /// ffmpeg opens an HLS list with no end yet near its newest part, also when it is a film being
+    /// written as it is watched. Added to the player's own option, so [`PLAYLIST_PROTOCOLS`]
+    /// holds. Not as an option of the file's own, and only when it changes: mpv throws away what it
+    /// loaded ahead once this option is touched, and a file's own is put back as the file ends.
+    fn open_from_first(&self, wanted: bool) -> Result<()> {
+        let now = &self.loading.from_first;
+        let mut now = now.lock().unwrap_or_else(PoisonError::into_inner);
+        if *now != wanted {
+            let (how, what) = if wanted {
+                ("append", "live_start_index=0")
+            } else {
+                ("remove", "live_start_index")
+            };
+            self.command(&["change-list", "demuxer-lavf-o", how, what])?;
+            *now = wanted;
+        }
+        Ok(())
+    }
+
+    /// Opens `url` behind the film playing and loads its beginning, once the film itself is loaded
+    /// to its end: mpv's own rule, so the two never share the connection. It doesn't start by
+    /// itself; [`Self::load`] starts it, at once. Answers whether mpv will: not where somebody's
+    /// `mpv.conf` has it go on to the next file by itself.
+    pub fn load_next(&self, url: &str) -> Result<bool> {
+        let is = |name, value: &str| {
+            Ok::<_, PlayerError>(self.get_property(name)?.as_deref() == Some(value))
+        };
+        if !is("keep-open", KEEP_OPEN)? || !is("prefetch-playlist", "yes")? {
+            return Ok(false);
+        }
+        // Only one waits at a time.
+        self.command(&["playlist-clear"])?;
+        self.command(&["loadfile", url, "append"])?;
+        self.loading.next.store(true, Ordering::SeqCst);
+        self.tell_buffer()?;
+        Ok(true)
+    }
+
+    /// Stops what plays, and lets go of what was loaded to play next.
+    pub fn stop(&self) -> Result<()> {
+        self.command(&["stop"])?;
+        if self.loading.next.swap(false, Ordering::SeqCst) {
+            self.command(&["loadfile", NOTHING, "replace"])?;
+            self.tell_buffer()?;
+        }
+        Ok(())
     }
 
     pub fn set_property(&self, name: &str, value: &str) -> Result<()> {
@@ -442,6 +514,20 @@ impl Player {
     /// How much of what plays, and of everything after it, is kept loaded, and how much a film
     /// that stopped for data waits for: at once, also in the middle of such a wait.
     pub fn set_buffer(&self, buffer: Buffer) -> Result<()> {
+        let last = &self.loading.buffer;
+        *last.lock().unwrap_or_else(PoisonError::into_inner) = Some(buffer);
+        self.tell_buffer()
+    }
+
+    /// With another file waiting, each of the two is loaded as on a good connection at most.
+    fn tell_buffer(&self) -> Result<()> {
+        let last = &self.loading.buffer;
+        let Some(mut buffer) = *last.lock().unwrap_or_else(PoisonError::into_inner) else {
+            return Ok(());
+        };
+        if self.loading.next.load(Ordering::SeqCst) {
+            buffer.ahead = Ahead::Normal;
+        }
         self.ours
             .properties(buffer)
             .try_for_each(|(name, value)| self.inner.set_property(name, &value))

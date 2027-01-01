@@ -328,6 +328,9 @@ export const api = {
 
   play: (stream: Stream, resumeAt?: number, kind?: string, videoId?: string) =>
     invoke("play", { request: { stream, resumeAt: resumeAt ?? null, kind: kind ?? null, videoId: videoId ?? null } }),
+  /** Predictive Preloading: opens the next episode's source behind the one playing, for its `play` to
+   * start at once. False: it has to wait for its turn. */
+  preload: (stream: Stream, videoId: string) => invoke("preload", { stream, videoId }),
   playerCommand: (...args: (string | number)[]) =>
     invoke("player_command", { args: args.map(String) }),
   playerSet: (name: PlayerProperty, value: string | number | boolean) =>

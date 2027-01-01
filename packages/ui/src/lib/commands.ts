@@ -181,6 +181,8 @@ export interface LiveStats {
   peers: number;
   /** The download speed, as text. */
   speed: string;
+  /** All that was asked of it is here: it takes no more of the connection. */
+  done: boolean;
 }
 
 export type Commands = {
@@ -279,6 +281,7 @@ export type Commands = {
   player_command: Cmd<{ args: string[] }, void>;
   player_set: Cmd<{ name: string; value: string }, void>;
   player_stop: Cmd<None, void>;
+  preload: Cmd<{ stream: Stream; videoId: string }, boolean>;
   /** `null`: no torrent plays, or it isn't live yet (before its metadata arrives). */
   torrent_stats: Cmd<None, LiveStats | null>;
   torrent_rest: Cmd<None, void>;
@@ -429,6 +432,7 @@ const names: { [K in CommandName]: true } = {
   player_command: true,
   player_set: true,
   player_stop: true,
+  preload: true,
   torrent_stats: true,
   torrent_rest: true,
   torrent_resume: true,

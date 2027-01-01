@@ -745,7 +745,9 @@ test.describe("when the credits are known", () => {
     // Longer than the countdown at the end of an episode.
     await page.waitForTimeout(12_000);
     await expect(card(page)).toBeVisible();
-    expect(core.asked.some((a) => a.cmd === "auto_sources" && a.args.id === "tt5000:1:2")).toBe(false);
+    await expect(page).not.toHaveURL(/v=tt5000%3A1%3A2/);
+    // It is made ready meanwhile, and only that.
+    expect(core.asked.some((a) => a.cmd === "auto_sources" && a.args.id === "tt5000:1:2" && !a.args.ahead)).toBe(false);
   });
 
   test("a picture that doesn't load leaves no hole in the card", async ({ page, context }) => {

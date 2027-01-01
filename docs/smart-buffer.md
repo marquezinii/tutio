@@ -36,8 +36,8 @@ escreveu.
 - ou o que está carregado está acabando: menos de 20 s e menos da metade do que já houve. É o aviso que vem
   antes da parada, e quase sempre a evita. O aviso só conta uma vez por queda, por mais fundo que ela
   vá; se mesmo assim o filme parar, a parada também conta, porque o aviso não bastou. Não vale no
-  fim do filme nem num canal ao vivo, onde sobra pouco por natureza, nem com o mpv cheio: se ele já tem
-  tudo o que pode ter, há menos segundos porque a cena é mais pesada, e não por causa da rede.
+  fim do filme nem num canal ao vivo, onde sobra pouco por natureza, nem com o player cheio (o mpv, ou o navegador
+  que não pede mais nada por ora): se ele já tem tudo o que pode ter, há menos segundos porque a cena é mais pesada, e não por causa da rede.
 
 **Desce um nível** depois de 10 min tocando sem nenhum dos dois. O tempo em pausa não conta.
 

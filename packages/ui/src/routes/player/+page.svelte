@@ -43,6 +43,7 @@
   import { creditsAt, offerNext, sceneAfter, skipTarget, staysOver } from "#lib/player/credits.ts";
   import { formatDelay, stepDelay } from "#lib/player/delay.ts";
   import { PlayedTime } from "#lib/player/played.ts";
+  import { PredictivePreload } from "#lib/player/preload.ts";
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { RunWatch } from "#lib/player/run.ts";
   import { SeamlessFailover, onWait } from "#lib/player/failover.ts";
@@ -288,8 +289,6 @@
   let shownKey = "";
   // The title's length from its page ("45 min"): tells a "downloading…" clip from the episode.
   let runtimeMins = runtimeMinutes((request?.meta as Partial<Meta> | undefined)?.runtime);
-  // The next episode's links were gathered ahead (once, in automatic mode).
-  let prefetched = false;
   // Since when the torrent being tried has had no peer at all (before its first picture).
   let peerlessSince: number | null = null;
   let automatic = $state(true);
@@ -336,7 +335,7 @@
    * since counts: Chromium may say that more was loaded than there was (webPlayer.ts, `driedAt`).
    * Android's player has a rule of its own for that. */
   const enough = () => !isAndroid && buffered - Math.max(time, loadedThen) >= 1;
-  /** The player holds as much of the film as it may (Windows says so). */
+  /** The player holds as much of the film as it may (Windows and the browser say so). */
   let full = false;
   /** The source playing was picked in the list, by hand. */
   const pickedByHand = () => !!request?.picked && !!request.stream && !!current && streamKey(request.stream) === streamKey(current.stream);
@@ -564,13 +563,14 @@
     again = before !== null;
     const tries = failover.tried.length;
     const mine = ++attempt;
+    preload.reset();
     stalled.reset();
     // The previous link's tracks (and its last subtitle) mean nothing for this one.
     tracks = [];
     lastSub = null;
     // The same file opened again is as out of sync as it was.
     if (!same) subDelay = audioDelay = 0;
-    stuck = false;
+    stuck = torrentDone = false;
     chapters = [];
     segments = [];
     segmentsAsked = "";
@@ -881,18 +881,38 @@
     if (!menu && !paused) poke();
   });
 
-  /**
-   * Automatic mode, near the end of an episode: gather the next one's links now, so it starts
-   * the moment the credits are skipped.
-   */
-  function prefetchNext() {
-    if (prefetched || !automatic || !following || !request || !gotPicture || duration <= 0) return;
-    // Five minutes before the end (gathered links stay usable ten), or just before credits longer
-    // than that, which offer it as they start; always past the episode's middle.
-    const credits = segments.find((s) => s.kind === "credits")?.start ?? duration;
-    if (time < Math.min(duration - 300, credits - 60) || time / duration < 0.5) return;
-    prefetched = true;
-    api.prefetchSources(request.meta.type, following.id).catch(() => {});
+  // ---- Predictive Preloading --------------------------------------------------------
+  // Automatic mode, near the end of an episode: the next one's links are gathered, its source is
+  // chosen and, once this one leaves the network to it, opened behind it, so it starts the moment it
+  // is wanted. What is done when is lib/player/preload.ts.
+  const preload = new PredictivePreload({
+    gather: () => (request && following ? api.prefetchSources(request.meta.type, following.id) : Promise.resolve()),
+    choose: () =>
+      request && following
+        ? api.autoSources(request.meta.type, following.id, [], current && bingeOf(current), runtimeMins ?? null, current?.stream ?? null, true)
+        : Promise.resolve([]),
+    open: (source) => (following && !exiting ? api.preload(source.stream, following.id) : Promise.resolve(false)),
+    broke: async (source, error) => {
+      // This device's own doing: any other would fail the same way, or this one play later, with this
+      // episode's room.
+      if (/unavailable|no_space|torrent_busy/.test(String(error)) || !(await connected()) || exiting) return false;
+      // As if it had been played and failed: the next choice counts with it.
+      await api.sourceReport(source, wentBadly({ onlyIt: false, unshown: false, credited: false }));
+      return !exiting;
+    },
+  });
+  // The torrent playing is all here (`torrent_stats`).
+  let torrentDone = false;
+  /** Nothing of the film is still to come. The player may hold less than its length says (the sound
+   * ends before the picture, say), and says itself that it loads no more. */
+  const allHere = () => torrentDone || (duration > 0 && buffered >= duration - (full ? 10 : 1));
+  /** The browser was told to spare the connection. */
+  const sparing = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
+  function makeNextReady() {
+    if (!automatic || !following || !gotPicture || exiting) return;
+    const credits = segments.find((s) => s.kind === "credits")?.start;
+    // Android's player opens nothing ahead.
+    preload.follow({ time, duration, credits, loaded: allHere(), full: full && !run.struggling() }, autoNext && !sparing && !isAndroid);
   }
 
   // The next episode was already queued for the credits the film is in now.
@@ -1069,7 +1089,7 @@
               settleCredit();
             }
             saveProgress();
-            prefetchNext();
+            makeNextReady();
             // Little is left and nothing more comes: somebody to go on is found with the film still
             // playing.
             if (automatic && current && status === "playing" && !paused && !LIVE_TYPES.has(request?.meta.type ?? "") && runway.low(time, buffered, duration))
@@ -1348,7 +1368,8 @@
       await leaveFull();
       return;
     }
-    queuePlayback({ fromTitle, meta: request.meta, video: v, videoId: v.id, speed, binge, dub: dub.picked ?? undefined });
+    const ready = (v.id === following?.id && preload.source) || undefined;
+    queuePlayback({ fromTitle, meta: request.meta, video: v, videoId: v.id, speed, binge, ready, dub: dub.picked ?? undefined });
     goto(`/player?v=${encodeURIComponent(v.id)}`, { replace: true });
   }
 
@@ -1953,10 +1974,13 @@
       if (exiting) return;
       if (!current || !isTorrent(current)) {
         peers = null;
+        torrentDone = false;
         return;
       }
+      const mine = attempt;
       const live = await api.torrentStats().catch(() => null);
-      if (exiting) return;
+      if (exiting || mine !== attempt) return;
+      torrentDone = live?.done === true;
       peers = live ? t("player.peersStats", { peers: live.peers, speed: live.speed }) : null;
       // Nobody to download from: after 15 s with no peer at all (and no picture yet) the next
       // link is tried instead of waiting out the whole minute. Counted once the torrent is
@@ -2029,7 +2053,7 @@
           else settleCredit();
         })
         .catch(() => {});
-      failover.restart(picked());
+      failover.restart(request.ready ? [request.ready] : picked());
       next();
     })();
     poke();

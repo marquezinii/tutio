@@ -281,6 +281,7 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
             commands::playback::play::player_command,
             commands::playback::play::player_set,
             commands::playback::play::player_stop,
+            commands::playback::play::preload,
             commands::playback::play::torrent_stats,
             commands::playback::play::torrent_rest,
             commands::playback::play::torrent_resume,

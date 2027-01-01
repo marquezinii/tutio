@@ -562,6 +562,22 @@ pub(super) fn maybe_debrid(s: &Stream) -> bool {
         || s.url.as_ref().is_some_and(|u| named(&u.to_lowercase()))
 }
 
+/// Whether the next episode may be opened from this source before its turn comes, behind the one
+/// playing (Predictive Preloading, `docs/predictive-preloading.md`). Not from a debrid copy that
+/// isn't known to be there: asking would start a download on the person's account, for an episode
+/// they may not get to. Nor from one that needs request headers of its own: the player would send
+/// them (often a key) with whatever it opens meanwhile.
+pub fn opens_ahead(s: &Stream) -> bool {
+    if is_torrent(s) {
+        return true;
+    }
+    let asked = s.behavior_hints.proxy_headers.as_ref();
+    let asked = asked.and_then(|h| h.get("request")?.as_object());
+    matches!(s.source(), StreamSource::Http(_))
+        && asked.is_none_or(|headers| headers.is_empty())
+        && (!maybe_debrid(s) || cache_of(s) == Cache::Cached)
+}
+
 /// Whether the link is a torrent (played through the built-in engine).
 pub(super) fn is_torrent(s: &Stream) -> bool {
     matches!(
@@ -1302,5 +1318,29 @@ mod tests {
         assert!(t("Movie 1080p 3D HSBS").three_d);
         assert!(t("Movie 1080p Half-SBS").three_d);
         assert!(!t("Movie 1080p").three_d);
+    }
+
+    #[test]
+    fn only_what_costs_nobody_anything_opens_before_its_turn() {
+        let opens = |json| opens_ahead(&serde_json::from_value(json).unwrap());
+        let hash = "a".repeat(40);
+        for ahead in [
+            serde_json::json!({"name": "Site 1080p", "url": "https://site.example/e2.mkv"}),
+            serde_json::json!({"name": "[RD+] Torrentio 1080p", "url": "https://a.example/e2"}),
+            serde_json::json!({"name": "Torrentio 1080p", "infoHash": hash}),
+            serde_json::json!({"url": format!("magnet:?xt=urn:btih:{hash}")}),
+            serde_json::json!({"url": "https://site.example/e2.mkv", "behaviorHints": {"proxyHeaders": {"request": {}}}}),
+        ] {
+            assert!(opens(ahead.clone()), "{ahead}");
+        }
+        for waits in [
+            serde_json::json!({"name": "[RD download] Torrentio", "url": "https://a.example/e2"}),
+            serde_json::json!({"name": "[RD] Says nothing of its copy", "url": "https://a.example/e2"}),
+            serde_json::json!({"url": "https://site.example/e2.mkv", "behaviorHints": {"proxyHeaders": {"request": {"Authorization": "Bearer k"}}}}),
+            serde_json::json!({"ytId": "abc"}),
+            serde_json::json!({"externalUrl": "https://netflix.example"}),
+        ] {
+            assert!(!opens(waits.clone()), "{waits}");
+        }
     }
 }

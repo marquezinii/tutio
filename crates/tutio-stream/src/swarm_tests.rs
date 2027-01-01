@@ -28,20 +28,30 @@ struct Swarm {
     /// The torrent file, as librqbit hands it over.
     torrent: Vec<u8>,
     hash: String,
+    /// Where in the seeder's folder its files are ("" for a film alone).
+    folder: String,
 }
 
 impl Swarm {
     async fn new(what: &str) -> Self {
+        Self::of(what, "movie.mkv", &["movie.mkv"]).await
+    }
+
+    /// A torrent of `shared`, a file or a folder of the seeder's, with these `files` in it.
+    async fn of(what: &str, shared: &str, files: &[&str]) -> Self {
         let root = std::env::temp_dir().join(format!(
             "tutio-swarm-{what}-{}-{:x}",
             std::process::id(),
             rand::random::<u64>()
         ));
-        std::fs::create_dir_all(root.join("seed")).unwrap();
         std::fs::create_dir_all(root.join("torrents")).unwrap();
-        std::fs::write(root.join("seed/movie.mkv"), film(0..FILM)).unwrap();
+        for file in files {
+            let path = root.join("seed").join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, film(0..FILM)).unwrap();
+        }
         let made = create_torrent(
-            &root.join("seed/movie.mkv"),
+            &root.join("seed").join(shared),
             CreateTorrentOptions {
                 piece_length: Some(32 << 10),
                 ..Default::default()
@@ -54,12 +64,13 @@ impl Swarm {
             root,
             torrent: made.as_bytes().unwrap().to_vec(),
             hash: made.info_hash().as_string(),
+            folder: if files == [shared] { "" } else { shared }.to_owned(),
         }
     }
 
     /// Somebody with the whole file, on this port (0: any).
     async fn seeder(&self, port: u16, upload: Option<NonZeroU32>) -> Arc<Session> {
-        let seed = self.root.join("seed");
+        let seed = self.root.join("seed").join(&self.folder);
         let start = || {
             Session::new_with_opts(
                 seed.clone(),
@@ -135,6 +146,15 @@ impl Swarm {
 
     /// The film opened as `play` opens it, once its metadata came from this seeder.
     async fn open(&self, engine: &StreamEngine, seeder: &Session) -> OpenedStream {
+        self.meet(engine, seeder).await;
+        engine
+            .open(&self.source(), &FileHint::default())
+            .await
+            .unwrap()
+    }
+
+    /// The torrent's metadata and this seeder's address, which nothing else would give here.
+    async fn meet(&self, engine: &StreamEngine, seeder: &Session) {
         engine
             .state
             .session
@@ -147,10 +167,6 @@ impl Swarm {
             )
             .await
             .unwrap();
-        engine
-            .open(&self.source(), &FileHint::default())
-            .await
-            .unwrap()
     }
 
     /// Waits until the engine says it has this many peers on the film.
@@ -509,4 +525,71 @@ async fn sharing_leaves_room_on_the_line() {
     assert!(sent <= allowed, "{sent} bytes sent, {allowed} allowed");
     other.stop().await;
     ours.stop().await;
+}
+
+/// Predictive Preloading (`docs/predictive-preloading.md`) in a season pack: the next episode comes
+/// beside the one playing, which loses nothing, and starts from what came of it, with nobody left to
+/// fetch it from again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_next_episode_of_a_pack_comes_beside_the_one_playing() {
+    let files = ["pack/Show.S01E01.mkv", "pack/Show.S01E02.mkv"];
+    let swarm = Swarm::of("next", "pack", &files).await;
+    let seeder = swarm.seeder(0, None).await;
+    let engine = swarm.engine().await;
+    swarm.meet(&engine, &seeder).await;
+    let episode = |n| FileHint {
+        name: None,
+        episode: Some((Some(1), n)),
+    };
+    let here = || engine.torrent(&swarm.hash).unwrap().stats().file_progress;
+    let whole = async |n: usize| {
+        timeout(SOON * 2, async {
+            while here()[n] < FILM as u64 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("an episode never came")
+    };
+    let read = async |opened: &OpenedStream| {
+        let mut bytes = vec![0; FILM];
+        let mut player = watch(opened).await;
+        timeout(SOON, player.read_exact(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        bytes == film(0..FILM)
+    };
+
+    let first = engine.open(&swarm.source(), &episode(1)).await.unwrap();
+    whole(0).await;
+    assert!(engine.stats(&swarm.hash).unwrap().done);
+    assert_eq!(here()[1], 0, "nothing of the next one yet");
+
+    let ahead = engine
+        .open_next(&swarm.source(), &episode(2))
+        .await
+        .unwrap();
+    whole(1).await;
+    assert!(read(&first).await, "the one playing is as it was");
+
+    seeder.stop().await;
+    let second = engine.open(&swarm.source(), &episode(2)).await.unwrap();
+    assert_eq!(
+        second.url, ahead.url,
+        "what the player loaded of it is this one's"
+    );
+    // The one that ended, and what was opened ahead, are let go of.
+    engine.close(&swarm.hash).await.unwrap();
+    engine.close(&swarm.hash).await.unwrap();
+    assert!(read(&second).await, "fetched all over again");
+
+    // Any other episode gets a fresh copy, as it always did: the watched ones go.
+    let third = engine.open(&swarm.source(), &episode(1)).await.unwrap();
+    assert_eq!(here(), [0, 0], "watched episodes stay on the disk");
+    drop(third);
+    engine.close(&swarm.hash).await.unwrap();
+    engine.close(&swarm.hash).await.unwrap();
+    assert!(engine.torrent(&swarm.hash).is_none());
+    engine.shutdown().await;
 }

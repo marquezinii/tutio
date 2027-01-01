@@ -792,3 +792,193 @@ fn limits_in_mpv_conf_are_never_changed() {
     assert_eq!(get("demuxer-max-bytes"), (40 << 20).to_string());
     assert!(get("cache-pause-wait").starts_with("10"));
 }
+
+/// A film of silence, `secs` long, whole at once.
+fn wave(secs: u32) -> Vec<u8> {
+    let per_sec = 64_000u32;
+    let data = per_sec * secs;
+    let mut file = Vec::new();
+    file.extend(b"RIFF");
+    file.extend((36 + data).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16u32.to_le_bytes());
+    file.extend(1u16.to_le_bytes());
+    file.extend(2u16.to_le_bytes());
+    file.extend((per_sec / 4).to_le_bytes());
+    file.extend(per_sec.to_le_bytes());
+    file.extend(4u16.to_le_bytes());
+    file.extend(16u16.to_le_bytes());
+    file.extend(b"data");
+    file.extend(data.to_le_bytes());
+    file.resize(file.len() + data as usize, 0);
+    file
+}
+
+/// Two episodes from a server that counts who asks for the second one, takes `slow` to answer it,
+/// and says while one of its connections is still open.
+struct Evening {
+    first: String,
+    second: String,
+    asked: Arc<AtomicUsize>,
+    open: Arc<AtomicUsize>,
+}
+
+fn evening(slow: Duration, second_secs: u32) -> Evening {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (asked, open) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (counts, opens) = (Arc::clone(&asked), Arc::clone(&open));
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let (counts, opens) = (Arc::clone(&counts), Arc::clone(&opens));
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).ok();
+                let second = line.contains("/second");
+                let (mut from, mut rest) = (0, String::new());
+                while reader.read_line(&mut rest).is_ok_and(|n| n > 2) {
+                    let lower = rest.to_ascii_lowercase();
+                    if let Some(range) = lower.strip_prefix("range: bytes=") {
+                        let start = range.split('-').next().unwrap_or_default();
+                        from = start.trim().parse().unwrap_or(0);
+                    }
+                    rest.clear();
+                }
+                if second {
+                    counts.fetch_add(1, Ordering::SeqCst);
+                    opens.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(slow);
+                }
+                let body = wave(if second { second_secs } else { 4 });
+                let head = format!(
+                    "HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\nConnection: close\r\n\r\n",
+                    body.len() - from,
+                    body.len() - 1,
+                    body.len()
+                );
+                stream.write_all(head.as_bytes()).ok();
+                // In pieces: Windows takes one large send whole, read or not.
+                for piece in body[from..].chunks(64 * 1024) {
+                    if stream.write_all(piece).is_err() {
+                        break;
+                    }
+                }
+                if second {
+                    opens.fetch_sub(1, Ordering::SeqCst);
+                }
+            });
+        }
+    });
+    Evening {
+        first: format!("{base}/first.wav"),
+        second: format!("{base}/second.wav"),
+        asked,
+        open,
+    }
+}
+
+/// Waits until `done`, failing after 10 s.
+fn until(what: &str, done: impl Fn() -> bool) {
+    let limit = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < limit, "never: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn is_at_end(e: &PlayerEvent) -> bool {
+    matches!(e, PlayerEvent::Property { name, value } if name == "eof-reached" && *value == true)
+}
+
+/// Predictive Preloading (`docs/predictive-preloading.md`): the next episode is opened and loaded
+/// behind the one playing, which still ends by itself, and starts without asking anybody again.
+#[test]
+fn the_next_episode_is_loaded_behind_this_one_and_starts_at_once() {
+    let Some((p, rx)) = player() else { return };
+    let slow = Duration::from_secs(1);
+    let night = evening(slow, 60);
+    p.load(&night.first, Some(0.0)).unwrap();
+    wait_for(&rx, 20, "the first episode", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    assert!(p.load_next(&night.second).unwrap());
+    until("the next one is asked for", || {
+        night.asked.load(Ordering::SeqCst) > 0
+    });
+
+    // The end stays the end: nothing starts by itself behind the page's card.
+    wait_for(&rx, 20, "the end", is_at_end);
+    std::thread::sleep(slow + Duration::from_millis(500));
+    let path = || p.get_property("path").unwrap().unwrap_or_default();
+    assert_eq!(path(), night.first);
+
+    let asked = night.asked.load(Ordering::SeqCst);
+    let started = Instant::now();
+    p.load(&night.second, Some(0.0)).unwrap();
+    wait_for(&rx, 20, "the next episode", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    assert!(started.elapsed() < slow, "it was opened anew");
+    assert_eq!(path(), night.second);
+    assert_eq!(night.asked.load(Ordering::SeqCst), asked, "asked again");
+}
+
+/// Somebody left, or picked another title: what was loaded for later is let go of, with its
+/// connection.
+#[test]
+fn what_was_loaded_for_later_goes_with_a_stop_or_another_title() {
+    let Some((p, rx)) = player() else { return };
+    // Larger than what the sockets hold by themselves, and than mpv may load.
+    let night = evening(Duration::ZERO, 3600);
+    let begin = || {
+        p.load(&night.first, Some(0.0)).unwrap();
+        wait_for(&rx, 20, "the first episode", |e| {
+            *e == PlayerEvent::PlaybackRestart
+        });
+        p.set_property("demuxer-max-bytes", "1MiB").unwrap();
+        assert!(p.load_next(&night.second).unwrap());
+        until("the next one is being loaded", || {
+            night.open.load(Ordering::SeqCst) > 0
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(night.open.load(Ordering::SeqCst) > 0);
+    };
+    begin();
+    p.stop().unwrap();
+    until("the stop let go of it", || {
+        night.open.load(Ordering::SeqCst) == 0
+    });
+
+    begin();
+    p.load(CLIP, None).unwrap();
+    until("another title let go of it", || {
+        night.open.load(Ordering::SeqCst) == 0
+    });
+}
+
+/// Two episodes are loaded at once for a while: the one waiting takes no more memory than a film
+/// does on a good connection, whatever Smart Buffer asked for the one playing.
+#[test]
+fn what_waits_takes_no_more_than_the_usual_memory() {
+    let Some((p, rx)) = player() else { return };
+    let night = evening(Duration::ZERO, 60);
+    let limit = || p.get_property("demuxer-max-bytes").unwrap().unwrap();
+    let usual = limit();
+    let ask = |ahead| p.set_buffer(Buffer { ahead, wait: 1.0 }).unwrap();
+    ask(Ahead::Most);
+    let most = limit();
+    assert_ne!(most, usual);
+    p.load(&night.first, Some(0.0)).unwrap();
+    wait_for(&rx, 20, "the first episode", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    assert!(p.load_next(&night.second).unwrap());
+    assert_eq!(limit(), usual);
+    // The connection got worse meanwhile: kept for the film that comes.
+    ask(Ahead::More);
+    assert_eq!(limit(), usual);
+    ask(Ahead::Most);
+    p.load(&night.second, Some(0.0)).unwrap();
+    assert_eq!(limit(), most);
+}

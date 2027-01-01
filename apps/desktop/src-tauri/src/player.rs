@@ -24,11 +24,20 @@ impl tutio_shell::Player for Mpv {
     }
 
     fn command(&self, args: &[&str]) -> anyhow::Result<()> {
-        Ok(self.0.command(args)?)
+        match args {
+            // With what it loaded to play next.
+            ["stop"] => self.0.stop()?,
+            _ => self.0.command(args)?,
+        }
+        Ok(())
     }
 
     fn load(&self, url: &str, start_secs: Option<f64>) -> anyhow::Result<()> {
         Ok(self.0.load(url, start_secs)?)
+    }
+
+    fn load_next(&self, url: &str) -> anyhow::Result<bool> {
+        Ok(self.0.load_next(url)?)
     }
 
     fn get<'a>(&'a self, name: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {

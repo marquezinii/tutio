@@ -22,6 +22,8 @@ interface PlaybackRequest {
   speed?: number;
   /** The link the previous episode played from: automatic mode prefers the same release. */
   binge?: Binge;
+  /** The source opened behind the previous episode (player/preload.ts): tried before any other. */
+  ready?: Candidate;
   /** The audio track picked by hand in the previous episode: this one's closest is played. */
   dub?: PickedDub;
   /** The address of the title's page, when it is right behind the player in the history. */

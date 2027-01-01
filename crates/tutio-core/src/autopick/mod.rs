@@ -35,7 +35,7 @@ pub use gather::{Gathering, Timing, Worth};
 use learn::Via;
 pub use looks::{Looks, Whose, may_look};
 pub use servers::servers;
-pub use traits::{Cache, EpisodeFit, EpisodeTags, Release, Traits, traits};
+pub use traits::{Cache, EpisodeFit, EpisodeTags, Release, Traits, opens_ahead, traits};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 

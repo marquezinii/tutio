@@ -3,7 +3,7 @@
 // 42-minute title: the clock runs, pause/seek/volume/tracks answer like the real engine, by the
 // same "player" events. Never bundled in production builds (only `mock.ts` imports it).
 import type { BufferAsk } from "./player/buffer";
-import type { Chapter, PlaybackInfo, PlayerEvent, SkipSegment } from "./types";
+import type { Chapter, PlaybackInfo, PlayerEvent, SkipSegment, Stream } from "./types";
 
 type Listener = (e: PlayerEvent) => void;
 const listeners = new Set<Listener>();
@@ -33,6 +33,8 @@ const reports: string[] = [];
 let silent = false;
 // The sources there are, each by the height of its picture.
 let heights = [1080, 720];
+// The sources opened behind the film playing, in order.
+const ahead: string[] = [];
 // How often the player was let go of.
 let stops = 0;
 // How much of the film the page asked to keep loaded, in order.
@@ -183,7 +185,7 @@ const controls = {
   startsOver: (n: number) => void (whole = n),
   /** The list of tracks comes again, as it does when subtitles arrive. */
   tracks: () => prop("track-list", tracks()),
-  now: () => ({ starts: [...starts], time: state.time, torrent: [...torrent], asked: [...asked], reports: [...reports], stops, buffers: [...buffers] }),
+  now: () => ({ starts: [...starts], time: state.time, torrent: [...torrent], asked: [...asked], reports: [...reports], stops, buffers: [...buffers], ahead: [...ahead] }),
 };
 export type MockControls = typeof controls;
 (globalThis as { tutioMock?: unknown }).tutioMock = controls;
@@ -198,6 +200,10 @@ export function mockStop() {
   loadedTo = arrived = null;
 }
 
+export function mockPreload(stream: Stream, videoId: string): boolean {
+  ahead.push(`${videoId} ${stream.url ?? stream.infoHash}`);
+  return true;
+}
 export const mockAsked = (ahead: boolean) => void asked.push(ahead ? "ahead" : "now");
 export const mockReported = (outcome: string) => void reports.push(outcome);
 export const mockAnswers = () => !silent;
