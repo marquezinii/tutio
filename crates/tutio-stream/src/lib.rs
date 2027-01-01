@@ -696,7 +696,8 @@ impl StreamEngine {
         session.pause(&handle).await.context("pausing torrent")?;
         // librqbit (9.1.0) loses a piece it was checking at that moment: no longer on its way,
         // not here yet, and refused as a repeat when it comes again, so the film would stop
-        // there for good. Choosing the file anew asks for every piece that isn't here.
+        // there for good. Choosing the file anew asks for every piece that isn't here. Not needed
+        // once https://github.com/ikatson/rqbit/issues/773 is fixed.
         if let Some(chosen) = handle.only_files() {
             for files in [HashSet::new(), HashSet::from_iter(chosen)] {
                 session
