@@ -689,15 +689,23 @@ impl StreamEngine {
     /// Stops the traffic of a torrent both ways until it is [resumed](Self::resume) or opened
     /// again. What was downloaded stays, and so does a stream the player has open.
     pub async fn rest(&self, info_hash: &str) -> Result<()> {
-        match self.torrent(info_hash) {
-            Some(handle) if handle.live().is_some() => self
-                .state
-                .session
-                .pause(&handle)
-                .await
-                .context("pausing torrent"),
-            _ => Ok(()),
+        let Some(handle) = self.torrent(info_hash).filter(|h| h.live().is_some()) else {
+            return Ok(());
+        };
+        let session = &self.state.session;
+        session.pause(&handle).await.context("pausing torrent")?;
+        // librqbit (9.1.0) loses a piece it was checking at that moment: no longer on its way,
+        // not here yet, and refused as a repeat when it comes again, so the film would stop
+        // there for good. Choosing the file anew asks for every piece that isn't here.
+        if let Some(chosen) = handle.only_files() {
+            for files in [HashSet::new(), HashSet::from_iter(chosen)] {
+                session
+                    .update_only_files(&handle, &files)
+                    .await
+                    .context("selecting file again")?;
+            }
         }
+        Ok(())
     }
 
     /// Back from a [`rest`](Self::rest), or this device's network is back. The peers lost with

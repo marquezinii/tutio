@@ -1,14 +1,20 @@
 //! The engine against a real swarm of one: a librqbit session on 127.0.0.1 that has the whole
 //! file. No DHT, no tracker and no local discovery, so nothing leaves this machine.
 
+use std::io::IoSlice;
 use std::net::Ipv4Addr;
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use librqbit::spawn_utils::BlockingSpawner;
-use librqbit::{CreateTorrentOptions, ListenerOptions, create_torrent};
+use librqbit::storage::{BoxStorageFactory, StorageFactory, TorrentStorage};
+use librqbit::{
+    CreateTorrentOptions, ListenerOptions, ManagedTorrentShared, TorrentMetadata, create_torrent,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
 use tokio::time::{Instant, timeout};
 
 use super::*;
@@ -102,11 +108,15 @@ impl Swarm {
     }
 
     async fn engine(&self) -> StreamEngine {
+        self.engine_on(SafeStorageFactory.boxed()).await
+    }
+
+    async fn engine_on(&self, storage: BoxStorageFactory) -> StreamEngine {
         let cache = self.root.join("torrents");
         let session = Session::new_with_opts(
             cache.clone(),
             SessionOptions {
-                default_storage_factory: Some(SafeStorageFactory.boxed()),
+                default_storage_factory: Some(storage),
                 ..alone()
             },
         )
@@ -188,6 +198,102 @@ async fn watch(opened: &OpenedStream) -> TcpStream {
     }
     assert!(headers.starts_with(b"HTTP/1.1 200"));
     conn
+}
+
+/// The engine's storage, except that the first piece to arrive whole stays in its check (read
+/// back from the disk to be hashed) until the test lets it go.
+#[derive(Clone)]
+struct HeldCheck {
+    written: Arc<AtomicBool>,
+    checking: Arc<Semaphore>,
+    release: Arc<Semaphore>,
+}
+
+impl HeldCheck {
+    fn new() -> Self {
+        Self {
+            written: Arc::default(),
+            checking: Arc::new(Semaphore::new(0)),
+            release: Arc::new(Semaphore::new(0)),
+        }
+    }
+}
+
+impl StorageFactory for HeldCheck {
+    type Storage = HeldStorage;
+
+    fn create(
+        &self,
+        shared: &ManagedTorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> Result<HeldStorage> {
+        Ok(HeldStorage {
+            inner: Box::new(SafeStorageFactory.create(shared, metadata)?),
+            check: self.clone(),
+        })
+    }
+
+    fn clone_box(&self) -> BoxStorageFactory {
+        self.clone().boxed()
+    }
+}
+
+struct HeldStorage {
+    inner: Box<dyn TorrentStorage>,
+    check: HeldCheck,
+}
+
+impl TorrentStorage for HeldStorage {
+    fn init(&mut self, shared: &ManagedTorrentShared, metadata: &TorrentMetadata) -> Result<()> {
+        self.inner.init(shared, metadata)
+    }
+
+    fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> Result<()> {
+        self.inner.pread_exact(file_id, offset, buf)?;
+        // Nobody reads a piece before its check: the first read after a write is one.
+        if self.check.written.swap(false, Ordering::SeqCst) {
+            self.check.checking.add_permits(1);
+            let since = Instant::now();
+            while self.check.release.available_permits() == 0 && since.elapsed() < SOON {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        Ok(())
+    }
+
+    fn pwrite_all(&self, file_id: usize, offset: u64, buf: &[u8]) -> Result<()> {
+        self.check.written.store(true, Ordering::SeqCst);
+        self.inner.pwrite_all(file_id, offset, buf)
+    }
+
+    fn pwrite_all_vectored(
+        &self,
+        file_id: usize,
+        offset: u64,
+        bufs: [IoSlice<'_>; 2],
+    ) -> Result<usize> {
+        self.check.written.store(true, Ordering::SeqCst);
+        self.inner.pwrite_all_vectored(file_id, offset, bufs)
+    }
+
+    fn remove_file(&self, file_id: usize, filename: &Path) -> Result<()> {
+        self.inner.remove_file(file_id, filename)
+    }
+
+    fn remove_directory_if_empty(&self, path: &Path) -> Result<()> {
+        self.inner.remove_directory_if_empty(path)
+    }
+
+    fn ensure_file_length(&self, file_id: usize, length: u64) -> Result<()> {
+        self.inner.ensure_file_length(file_id, length)
+    }
+
+    fn take(&self) -> Result<Box<dyn TorrentStorage>> {
+        Ok(Box::new(Self {
+            inner: self.inner.take()?,
+            check: self.check.clone(),
+        }))
+    }
 }
 
 fn alone() -> SessionOptions {
@@ -280,6 +386,37 @@ async fn a_resting_torrent_moves_nothing_until_it_is_resumed() {
     engine.close(&swarm.hash).await.unwrap();
     assert!(engine.torrent(&swarm.hash).is_none());
     assert!(!swarm.root.join("torrents").join(&swarm.hash).exists());
+    engine.shutdown().await;
+    seeder.stop().await;
+}
+
+/// A piece that came whole is checked before it counts, and the torrent may be paused meanwhile:
+/// librqbit then forgets it and takes the copy that comes later for one it has. The film stopped
+/// there for good, whoever had it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_piece_in_its_check_when_the_torrent_rests_is_not_lost() {
+    let swarm = Swarm::new("check").await;
+    let seeder = swarm.seeder(0, None).await;
+    let check = HeldCheck::new();
+    let engine = swarm.engine_on(check.clone().boxed()).await;
+    let opened = swarm.open(&engine, &seeder).await;
+    let mut player = watch(&opened).await;
+    timeout(SOON, check.checking.acquire())
+        .await
+        .expect("no piece came")
+        .unwrap()
+        .forget();
+
+    engine.rest(&swarm.hash).await.unwrap();
+    check.release.add_permits(1);
+    engine.resume(&swarm.hash).await.unwrap();
+    let mut film_start = vec![0; 256 << 10];
+    timeout(SOON, player.read_exact(&mut film_start))
+        .await
+        .expect("the stream never went on")
+        .unwrap();
+    assert_eq!(film_start, film(0..256 << 10));
+
     engine.shutdown().await;
     seeder.stop().await;
 }
