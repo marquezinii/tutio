@@ -19,6 +19,26 @@ each): `docs/architecture.md`; `node --test scripts/architecture.test.mjs` fails
 Business rules go in `tutio-core` with a test, not in a Tauri command (ADR 0004); setting keys
 are named only in `tutio_core::keys`.
 
+## Knowledge graph (graphify)
+
+`graphify-out/` is a local graph of the code and the docs: not committed, so a fresh clone has none and a
+worktree reads the main checkout's with `--graph C:/Projects/Tutio/graphify-out/graph.json`. What it leaves
+out: `.graphifyignore`. No graph: search as usual.
+
+- Look there before the first grep or file read of a question about the code, and tell subagents that explore
+  the code to do the same. One symbol or file: `graphify def|callers|callees NAME`, `graphify outline|importers
+  FILE`. How a feature spans files: `graphify query "<question>" --seed <Symbol>` (without a seed, everyday
+  words match unrelated names). Which code keeps a rule, or why: `graphify explain "<concept>"`, and
+  `graphify section "<heading>"` for a part of a doc.
+- **Nothing found is not proof.** Measured 2027-01-01: 1 in 5 Rust methods and 1 in 3 interface functions that are
+  called show no caller, and nothing links the interface to the Tauri commands. `callers` adds the lines
+  ripgrep finds, so read those too; `tests`, `chain` and `affected` don't: grep before trusting an empty answer.
+- Git hooks rebuild the code part in the background after a commit, merge, rebase or branch switch (about
+  20 s, one core; log in `~/.cache/graphify-rebuild.log`). For uncommitted work: `graphify update .`. What was
+  read from a doc by a model only changes with `/graphify --update`, which costs tokens: run it when asked.
+- New clone: `pip install "graphifyy[sql]"`, `/graphify .`, `graphify hook install`, then delete the
+  `.gitattributes` that one creates (its merge driver is for a committed graph).
+
 ## Branches and releases (docs/releasing.md)
 
 - Work on **`dev`**. Commit and push there freely: CI runs.

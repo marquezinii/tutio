@@ -1,0 +1,49 @@
+# What the graphify knowledge graph leaves out (same syntax as .gitignore, which it also reads).
+# The graph is a local, generated map of the code and the docs (graphify-out/, not committed):
+# see "Knowledge graph" in CLAUDE.md. Left out here: what has no structure to map, and copies
+# that would make a name resolve to two places.
+
+# Pictures, sound and fonts.
+*.png
+*.webp
+*.jpg
+*.bmp
+*.ico
+*.svg
+*.webm
+*.mpegts
+/site/public/fonts/
+
+# Generated: the source is in the graph, not the output.
+/THIRD_PARTY_NOTICES.md
+/scripts/third-party-android.json
+/packages/ui/src/lib/commands.rust.ts
+/supabase/templates/
+/apps/android/src-tauri/gen/android/gradlew
+/apps/android/src-tauri/gen/android/buildSrc/
+
+# Translations: en.ts and the English docs stand for all five languages.
+/packages/ui/src/lib/i18n/de.ts
+/packages/ui/src/lib/i18n/es.ts
+/packages/ui/src/lib/i18n/fr.ts
+/packages/ui/src/lib/i18n/pt-BR.ts
+/README.pt-BR.md
+/CONTRIBUTING.pt-BR.md
+
+# The frozen old source choice: the same names as crates/tutio-core/src/autopick, on purpose.
+/crates/tutio-core/tests/autopick_eval/v1.rs
+
+# Read in full at the start of every Claude session.
+/CLAUDE.md
+
+# Recorded data and release history.
+/crates/tutio-core/tests/search_eval/answers.json
+/CHANGELOG.md
+
+# Editor and repository settings.
+/.claude/
+/.vscode/
+/.github/ISSUE_TEMPLATE/
+/.github/FUNDING.yml
+/.github/dependabot.yml
+/.github/pull_request_template.md
