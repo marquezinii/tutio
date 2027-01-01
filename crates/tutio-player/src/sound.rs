@@ -241,8 +241,9 @@ impl Desk {
                 let asked = self.source.as_ref().map_or(0, |s| s.channels);
                 if out > 2 {
                     self.speakers = Some(Speakers::Surround);
-                } else if asked > 2 && !self.kind.folds() {
-                    // Offered every channel, it took two.
+                } else if asked > 2 && !self.kind.folds() && direct_stream(value).is_none() {
+                    // Offered every channel, it took two. Undecoded, any sound goes out as two, and
+                    // word of that may come late, with the sound already decoded.
                     self.speakers = Some(Speakers::Stereo);
                 }
                 return self.settle(false);
@@ -766,6 +767,19 @@ mod tests {
         assert!(d.offering());
         d.close();
         assert!(!d.offering());
+    }
+
+    #[test]
+    fn late_word_of_an_undecoded_stream_says_nothing_of_the_speakers() {
+        let mut d = Desk::default();
+        d.set_passthrough(true);
+        d.open(&track("ac3", 6, "5.1(side)"));
+        d.set_passthrough(false);
+        d.hear("audio-params", &decoded(6, "5.1(side)"));
+        let direct = json!({"channel-count": 2, "channels": "stereo", "format": "spdif-ac3"});
+        assert_eq!(d.hear("audio-out-params", &direct), []);
+        // The output's own word still counts.
+        assert!(filters(&d.hear("audio-out-params", &opened(2))).is_some());
     }
 
     #[test]
