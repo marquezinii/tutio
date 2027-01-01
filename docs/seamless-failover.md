@@ -73,6 +73,18 @@ avisa.
 **6. O último recurso.** Antes de mostrar um erro, o player volta uma vez à fonte que tocou por mais
 tempo nesta sessão (2 min ou mais). Se ela aguenta mais 2 min, ganha direito a outra volta.
 
+## Como se sabe que o filme parou
+
+O player diz que espera dados (`paused-for-cache`), e os tempos da tabela contam daí. O Firefox é a exceção:
+quando a fonte para de mandar um arquivo comum sem fechar a conexão, ele congela o filme, não emite evento
+nenhum e ainda se diz pronto para tocar, pelo tempo que for. Por isso o navegador também é vigiado: um filme que
+não anda há 1 s, sem pausa nem pulo, está esperando dados, e só deixa de estar quando anda de novo
+(`webPlayer.ts` `look`). O HLS não precisa disso.
+
+No Firefox de verdade (1589 do Playwright, 2026-12-31), com uma fonte que emudece aos 12 s: antes, 30 s
+depois o filme seguia congelado, sem aviso e sem troca; agora o círculo de espera aparece em 2 s, e outra fonte
+continua do mesmo ponto em 10 s.
+
 ## O modo manual
 
 Aqui nenhuma fonte é trocada sozinha. Depois de 8 s de filme parado (30 s depois de um pulo), o player

@@ -92,6 +92,12 @@ let dry = false;
 /** How far it was loaded then, in seconds. Chromium only guesses that, from the bytes it has and as
  * if each second of the film took as many: in a film with a heavy start it says too much. */
 let driedAt = 0;
+/** Firefox says nothing at all of a plain file that stopped for data, and would be ready to go on: no
+ * event, nor one when it does. So a film found standing still for this long waits for data. */
+const STILL_MS = 1000;
+let still: ReturnType<typeof setTimeout> | undefined;
+/** Where it was found so: it goes on once it moves, whatever the browser says. */
+let foundAt: number | null = null;
 /** Looks whether enough came, while the film waits for more than it needs to go on. */
 let filling: ReturnType<typeof setInterval> | undefined;
 
@@ -115,10 +121,39 @@ function filled(v: HTMLVideoElement): boolean {
 }
 
 function goOn(v: HTMLVideoElement) {
+  const found = foundAt;
   stopFilling();
-  // Else the browser says so itself, once it has something to play.
-  dry = v.readyState < v.HAVE_FUTURE_DATA;
-  if (!dry) prop("paused-for-cache", false);
+  // Else the browser says so itself, once it has something to play, or the film moves.
+  foundAt = found;
+  dry = found !== null || v.readyState < v.HAVE_FUTURE_DATA;
+  if (!dry) goesOn(v);
+}
+
+/** The film stopped for data. */
+function stops(v: HTMLVideoElement) {
+  if (!dry) driedAt = bufferedEnd(v);
+  dry = true;
+  prop("paused-for-cache", true);
+  fill(v);
+}
+
+function goesOn(v: HTMLVideoElement) {
+  dry = false;
+  foundAt = null;
+  prop("paused-for-cache", false);
+  look(v);
+}
+
+/** The film plays: it is looked at again once nothing was heard of it for a while. */
+function look(v: HTMLVideoElement) {
+  const [at, mine] = [v.currentTime, generation];
+  clearTimeout(still);
+  still = setTimeout(() => {
+    if (mine !== generation || v !== video || swapping || dry || !shownPicture || v.paused || v.ended || v.seeking) return;
+    if (v.currentTime !== at) return look(v);
+    foundAt = at;
+    stops(v);
+  }, STILL_MS);
 }
 
 /** It waits for nothing any more: enough came, or it is another film, or another place in this one. */
@@ -127,6 +162,7 @@ function stopFilling() {
   clearInterval(filling);
   filling = undefined;
   dry = false;
+  foundAt = null;
 }
 
 function setBuffer(to: BufferAsk) {
@@ -419,24 +455,20 @@ function element(): HTMLVideoElement {
     if (!mine() || blind) return;
     prop("time-pos", v.currentTime);
     prop("demuxer-cache-time", bufferedEnd(v));
+    // By a hair it also moves when its speed changes.
+    if (foundAt !== null && !filling && v.currentTime > foundAt + 0.2) goesOn(v);
+    else if (!dry) look(v);
   });
   v.addEventListener("progress", () => mine() && prop("demuxer-cache-time", bufferedEnd(v)));
   v.addEventListener("playing", () => {
     if (!mine() || filling) return;
-    dry = false;
-    prop("paused-for-cache", false);
+    goesOn(v);
     if (shownPicture || !needsPicture || v.videoWidth) playing(v);
     else blind ??= setTimeout(() => (v.videoWidth ? playing(v) : noPicture(v)), BLIND_MS);
   });
   v.addEventListener("resize", () => mine() && blind && v.videoWidth && playing(v));
   v.addEventListener("seeked", () => mine() && shownPicture && emit({ type: "playbackRestart" }));
-  v.addEventListener("waiting", () => {
-    if (!mine()) return;
-    if (!dry) driedAt = bufferedEnd(v);
-    dry = true;
-    prop("paused-for-cache", true);
-    fill(v);
-  });
+  v.addEventListener("waiting", () => mine() && stops(v));
   v.addEventListener("pause", () => mine() && !v.ended && prop("pause", true));
   v.addEventListener("play", () => {
     if (!mine()) return;
@@ -459,7 +491,7 @@ function element(): HTMLVideoElement {
   });
   v.addEventListener("seeking", () => {
     if (!mine()) return;
-    if (filling) {
+    if (filling || foundAt !== null) {
       stopFilling();
       // The film still waits, now for what is there. Firefox doesn't say so again, and no browser
       // has to say that it goes on where there was enough all along.

@@ -143,7 +143,7 @@ async function standsStill(page: Page, ms: number) {
 }
 const goesOn = async (page: Page, from: number) => {
   await expect.poll(async () => (await film(page)).pos, { timeout: 10_000 }).toBeGreaterThan(from + 0.2);
-  expect((await film(page)).waiting).toBe(false);
+  await expect.poll(async () => (await film(page)).waiting).toBe(false);
 };
 
 test("a film that stopped waits for as much as it is asked to, and says one stop", async ({ page }) => {
@@ -229,6 +229,44 @@ test("a jump to where nothing is loaded is a wait too, also where the browser do
   upTo = 330;
   await goesOn(page, 300);
   expect((await film(page)).rate).toBe(1);
+});
+
+/** As Firefox does with a plain file: of a film that stopped for data it says nothing at all, not even
+ * once it goes on, and it would be ready to play. */
+const saysNothing = (page: Page) =>
+  page.evaluate(() => {
+    const ready = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "readyState")!.get!;
+    Object.defineProperty(document.querySelector("video")!, "readyState", { configurable: true, get: () => 4 });
+    for (const name of ["waiting", "playing"]) document.addEventListener(name, (e) => e.stopImmediatePropagation(), true);
+    document.addEventListener("timeupdate", (e) => ready.call(e.target) < 3 && e.stopImmediatePropagation(), true);
+  });
+
+test("a film that stands still waits for data, also where the browser doesn't say a word", async ({ page }) => {
+  await open(page, "/film.wav");
+  await expect.poll(async () => (await film(page)).waiting).toBe(false);
+  await saysNothing(page);
+  await stopped(page);
+  await ask(page, "most", 10);
+  const { pos } = await standsStill(page, 500);
+  // It waited long enough, and still nothing came: that is the same wait, and not one that ended.
+  const waits = () => page.evaluate(() => harness.events.filter((e) => e.name === "paused-for-cache").length);
+  const before = await waits();
+  await ask(page, "most", 1);
+  await page.waitForTimeout(2500);
+  expect(await film(page)).toMatchObject({ rate: 1, waiting: true });
+  expect(await waits()).toBe(before);
+  upTo += 30;
+  await goesOn(page, pos);
+});
+
+test("a pause, and a film that plays, are no wait", async ({ page }) => {
+  await open(page, "/film.wav", 60);
+  await expect.poll(async () => (await film(page)).pos).toBeGreaterThan(1);
+  await page.evaluate(() => harness.player.webCommand(["cycle", "pause"]));
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => harness.player.webCommand(["cycle", "pause"]));
+  await page.waitForTimeout(2500);
+  expect(await page.evaluate(() => harness.events.filter((e) => e.name === "paused-for-cache").map((e) => e.value))).toEqual([true, false, false]);
 });
 
 test("what the browser guesses to be loaded is no reason to go on: what came since the stop is", async ({ page }) => {

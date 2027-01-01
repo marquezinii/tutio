@@ -77,7 +77,9 @@ Dois navegadores pedem cuidado:
   filme pesasse o mesmo. Num filme de início pesado ele já disse 27 s quando o filme parou aos 13 s. Por isso só
   conta o que chegou **depois** da parada, tanto para seguir quanto para saber se a espera é do Tutio.
 - **O Firefox não avisa de novo** que espera quando a pessoa pula no meio de uma parada. O player não diz que
-  o filme seguiu até ele poder seguir; do contrário ninguém veria uma fonte morta.
+  o filme seguiu até ele poder seguir; do contrário ninguém veria uma fonte morta. De um arquivo comum que parou
+  ele às vezes não diz nada, nem que parou nem que voltou
+  ([seamless-failover.md](seamless-failover.md#como-se-sabe-que-o-filme-parou)).
 
 No Android nada muda: o app está em pausa e o Media3 tem as regras dele.
 
