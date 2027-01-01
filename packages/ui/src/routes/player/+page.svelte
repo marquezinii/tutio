@@ -1608,6 +1608,8 @@
 
   /** How long the first source may wait for what other devices did. */
   const SYNC_WAIT_MS = 1500;
+  /** How long the window, asked to close, waits for the player to stop. */
+  const LAST_STOP_MS = 2000;
   /**
    * What this device doesn't know yet of a film watched further on another one (R-LIB-2): opened at
    * the older place, its first save would go over the newer one on every device. Without an account
@@ -1944,8 +1946,16 @@
       return;
     }
     const unlisten = listen<PlayerEvent>("player", (e) => onEvent(e.payload));
-    // Closing the window (X, Alt+F4) mid-playback still records the exact position.
-    const unclose = win && !isAndroid ? saveBeforeClosing(win, () => Promise.all([saveProgress(true, "stopped"), tellRun()])) : undefined;
+    // Closing the window (X, Alt+F4) mid-playback still records the exact position. Then the player
+    // stops: mpv crashes if the window it draws in goes while it opens a film, and with it goes all
+    // that Tutio does after its window (what is left to sync, an update to install).
+    const unclose =
+      win && !isAndroid
+        ? saveBeforeClosing(win, async () => {
+            await Promise.all([saveProgress(true, "stopped"), tellRun()]);
+            await Promise.race([api.playerStop().catch(() => {}), new Promise((r) => setTimeout(r, LAST_STOP_MS))]);
+          })
+        : undefined;
     // A browser's tab waits for nobody: the place is saved as it goes out of sight (a phone may
     // end it there), and as it closes, sent too, if there is still time.
     const hiding = () => {

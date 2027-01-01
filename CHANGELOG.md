@@ -14,6 +14,8 @@ numbers are stamped by CI when a release is published.
   changes.
 - **Predictive Preloading: the next episode starts at once.** Before this one ends, Tutio finds the next
   one's source, opens it and loads its beginning, once what you are watching has all it needs.
+- **Closing Tutio while a film opens no longer crashes it.** That crash also kept a waiting update from
+  being installed.
 - **See how your add-ons are doing.** On the Add-ons page, each one that gives sources says whether it is
   answering, how fast, what went wrong and how its sources played, with the last 30 days one by one. It
   all stays on your device, and automatic mode no longer waits for one that is down.
