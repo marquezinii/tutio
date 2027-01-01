@@ -562,7 +562,7 @@ export default {
   "settings.qualityBest": "La mejor disponible (4K cuando se pueda)",
   "settings.qualityHd": "Ahorro de datos (720p)",
   "settings.clearSourceHistory": "Reiniciar historial de fuentes",
-  "settings.sourceHistoryHint": "Tutio aprende qué fuentes funcionan bien en este dispositivo y con esta conexión, y lo que eliges a mano, y guarda cómo ha ido cada addon. Nada de eso sale del dispositivo.",
+  "settings.sourceHistoryHint": "Tutio aprende qué fuentes funcionan bien en este dispositivo y con esta conexión, y lo que eliges a mano, y guarda cómo ha ido cada complemento. Nada de eso sale del dispositivo.",
   "settings.sourceHistoryCleared": "Historial de fuentes borrado.",
   "settings.familyAddonsText": "Todos los perfiles usan los mismos complementos: instálalos una vez y valen para todos.",
   "settings.addonLockedBy": "Los complementos los gestiona {main}.",

@@ -584,6 +584,7 @@ test("a source that stops again and again gives way as soon as another is ready"
 test("a network too slow for any source changes them twice, blames none and then lets the film be", async ({ page }) => {
   await playMock(page);
   await mock(page, "sources", 1080, 720, 480, 360);
+  const blamed = async () => (await film(page)).reports.filter((went) => went !== "played");
   for (const opened of [2, 3, 3]) {
     await filmWaits(page, true, SLOWLY);
     await page.clock.runFor(12_000);
@@ -591,12 +592,12 @@ test("a network too slow for any source changes them twice, blames none and then
     await filmWaits(page, false);
     await page.clock.runFor(8000);
   }
-  expect((await film(page)).reports).not.toContain("failed");
+  expect(await blamed()).toEqual([]);
   // One that sends nothing at all is another matter.
   await filmWaits(page);
   await page.clock.runFor(12_000);
   await expect.poll(async () => (await film(page)).starts.length).toBe(4);
-  expect((await film(page)).reports.filter((went) => went === "failed")).toHaveLength(1);
+  expect(await blamed()).toEqual(["broke"]);
 });
 
 test("a film that stopped waits for enough not to stop again, says so and remembers it", async ({ page }) => {
@@ -899,6 +900,23 @@ test("a source that played well for a while is opened again once when it drops",
   await expect(page.getByRole("status", { name: "Switching sources" })).toBeVisible();
   await page.clock.runFor(3000);
   await expect(page.getByText("New source: Preview · 720p")).toBeVisible();
+});
+
+// Its picture had come: it broke off, though the second opening never shows one.
+test("a source that dies for good while it plays is told from one that never played", async ({ page }) => {
+  await playMock(page);
+  await page.clock.runFor(125_000);
+  await mock(page, "dead");
+  await breaks(page);
+  await page.clock.runFor(3000);
+  await expect.poll(async () => (await film(page)).starts.length).toBe(2);
+  await breaks(page);
+  await expect.poll(async () => (await film(page)).reports).toEqual(["played", "broke"]);
+  // The next one never showed anything.
+  await page.clock.runFor(3000);
+  await expect.poll(async () => (await film(page)).starts.length).toBe(3);
+  await breaks(page);
+  await expect.poll(async () => (await film(page)).reports).toEqual(["played", "broke", "failed"]);
 });
 
 test("without a network the film waits for it instead of trying other sources", async ({ page, context }) => {
@@ -1617,7 +1635,7 @@ test.describe("on a phone", () => {
 
   test("the line that says how an add-on is doing is easy to hit with a finger", async ({ page }) => {
     await openHome(page, { touch: true });
-    await page.getByRole("link", { name: "Add-ons" }).locator("visible=true").first().tap();
+    for (const name of ["Settings", "Add-ons"]) await page.getByRole("link", { name, exact: true }).locator("visible=true").first().tap();
     const line = page.locator("main li summary");
     await expect(line).toHaveText(/^Working well/);
     expect((await line.boundingBox())!.height).toBeGreaterThanOrEqual(40);

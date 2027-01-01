@@ -686,7 +686,8 @@
     failedAttempt = attempt;
     lastFailure = reason;
     attemptLive = false;
-    const credited = gotPicture && creditDue === null;
+    // Opened again, it had its credit before.
+    const credited = again || (gotPicture && creditDue === null);
     creditDue = null;
     if (gotPicture) stayPaused = paused;
     if (clip) playedTime.drop();

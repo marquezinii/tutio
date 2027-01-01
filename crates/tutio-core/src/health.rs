@@ -225,14 +225,17 @@ impl Log {
             self.doubted.retain(|(e, _)| !before(e));
         }
         let known = self.sure.iter().any(before);
+        // One at home asks the internet itself, and says so with an error of its own.
+        let near = at_home(addon_url);
+        let ours = what.may_be_ours() || near && what == What::Failed(Trouble::Broken);
         // A request shows that there was internet for those that were out at the same time.
         let meanwhile = |at: Instant| at >= began;
-        if what.may_be_ours() {
+        if ours {
             if !known && !self.reached.is_some_and(meanwhile) {
                 push(&mut self.doubted, (event, now));
                 return;
             }
-        } else if !at_home(addon_url) {
+        } else if !near {
             self.reached = Some(now);
             let doubted = std::mem::take(&mut self.doubted).into_iter();
             let (theirs, still): (Vec<_>, Vec<_>) =
@@ -243,6 +246,12 @@ impl Log {
         if !known {
             push(&mut self.sure, event);
         }
+    }
+
+    /// Whether the add-on at `addon_url` answered, and that is still to be written down.
+    pub(crate) fn answers(&self, addon_url: &str) -> bool {
+        let answer = |e: &Event| e.what.is_answer() && e.addon_url == addon_url;
+        self.sure.iter().any(answer)
     }
 
     /// Whether something waits to know if there was internet.
@@ -464,6 +473,8 @@ pub(crate) fn health(
         HealthState::SourcesFail
     } else if asked < ENOUGH_ASKED {
         HealthState::Unknown
+    } else if answered == 0 {
+        HealthState::Failing
     } else if recent.count(What::Found) == 0 {
         HealthState::Empty
     } else if answer_ms.is_some_and(|ms| ms >= SLOW_MS) {
@@ -658,6 +669,24 @@ mod tests {
         }
     }
 
+    /// An add-on at home says "error" when it can't reach the internet itself.
+    #[test]
+    fn an_error_of_an_add_on_at_home_may_be_the_outage() {
+        let home = "http://192.168.1.20/manifest.json";
+        for (code, sure) in [(500, false), (401, true)] {
+            let mut log = Told::new();
+            log.hears(home, "tt1", Answer::Status(code), 0, 1);
+            assert_eq!(
+                (log.tells().len(), log.0.in_doubt()),
+                (usize::from(sure), !sure)
+            );
+        }
+        let mut log = Told::new();
+        log.hears(home, "tt1", Answer::Status(500), 0, 1);
+        log.hears(A, "tt1", Answer::Fine, 0, 2);
+        assert_eq!(log.tells(), [one(home, "tt1", true), one(A, "tt1", false)]);
+    }
+
     /// An add-on on this computer answers with the internet gone.
     #[test]
     fn an_add_on_at_home_is_no_witness() {
@@ -730,6 +759,9 @@ mod tests {
         // A host that says "not found" to everything answers too: nothing good to say of that.
         assert_eq!(state(&[tally(1, What::Nothing, 2, 300)]), Unknown);
         assert_eq!(state(&[tally(1, What::Nothing, 3, 300)]), Empty);
+        // Too few requests for a share, but it answered none.
+        assert_eq!(state(&[broken(2)]), Unknown);
+        assert_eq!(state(&[broken(3)]), Failing);
         let plays = |played, dropped, broke| {
             [
                 found(8),

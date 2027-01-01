@@ -44,11 +44,22 @@ impl Store {
                     self.conn
                         .execute("DELETE FROM source_failing WHERE addon = ?1", [&addon])?;
                 } else if e.what.is_trouble() {
+                    let title = mark(&e.title);
+                    // Its page asked, and then the list by hand: the same failure, seen twice.
+                    let again: bool = self.conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM source_failing
+                         WHERE addon = ?1 AND title = ?2 AND hour >= ?3 - 1)",
+                        params![addon, title, hour],
+                        |r| r.get(0),
+                    )?;
                     self.conn.execute(
                         "INSERT OR REPLACE INTO source_failing (addon, title, hour, what)
                          VALUES (?1, ?2, ?3, ?4)",
-                        params![addon, mark(&e.title), hour, what],
+                        params![addon, title, hour, what],
                     )?;
+                    if again {
+                        continue;
+                    }
                 }
                 self.conn.execute(
                     "INSERT INTO source_health (addon, hour, what, count, ms)
@@ -198,6 +209,23 @@ mod tests {
         for name in ["SECRET", "example", "7654321"] {
             assert!(!kept.contains(name), "{kept}");
         }
+    }
+
+    /// The title's page asks, then the list by hand: five good titles and a bad one are no habit.
+    #[test]
+    fn a_title_asked_again_fails_once() {
+        let addons = [addon(A, "stream")];
+        let s = with(&addons);
+        s.record_health(&vec![event(What::Found, 900); 5]).unwrap();
+        for _ in 0..3 {
+            s.record_health(&[failed("tt1", 0)]).unwrap();
+        }
+        let told = || s.health(&addons, 0).unwrap().remove(0);
+        assert_eq!((told().asked, told().state), (6, HealthState::Good));
+        // Another evening is another failure.
+        s.record_health(&[event(What::Found, 900), failed("tt1", 20), failed("tt1", 0)])
+            .unwrap();
+        assert_eq!(told().asked, 9);
     }
 
     /// Three titles one after another are an add-on that is gone; one answer and it is back. One

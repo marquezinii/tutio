@@ -431,9 +431,8 @@ const MIGRATIONS: &[&str] = &[
 "#,
     // v26: how each source add-on answered and how its sources played, by the hour (counted from
     // 1970-01-01), for a person to read (`health.rs`, R-ADD-12). `addon` is a hash of its address,
-    // `what` a name of `health::What` and `ms` the time of all `count` together. `source_failing` has
-    // the titles (hashes too) each one failed on since it last answered anything, and how the last
-    // time. Local only, like `source_stats`.
+    // `what` a name of `health::What`, `ms` the time of all `count` together, and `streak` how many of
+    // those failures came since it last answered. Local only, like `source_stats`.
     r#"
     CREATE TABLE source_health (
         addon  TEXT NOT NULL,
@@ -441,8 +440,15 @@ const MIGRATIONS: &[&str] = &[
         what   TEXT NOT NULL,
         count  INTEGER NOT NULL,
         ms     INTEGER NOT NULL,
+        streak INTEGER NOT NULL,
         PRIMARY KEY (addon, hour, what)
     ) WITHOUT ROWID;
+"#,
+    // v27: what an add-on failed on since it last answered anything, by title (a hash too), and how the
+    // last time: three titles are an add-on that is down, one title three times is that title. It
+    // takes the place of `streak`, which counted the requests.
+    r#"
+    ALTER TABLE source_health DROP COLUMN streak;
     CREATE TABLE source_failing (
         addon TEXT NOT NULL,
         title TEXT NOT NULL,
@@ -641,6 +647,28 @@ mod tests {
             in_cloud,
             [("Principal".to_string(), true), ("New".to_string(), false)]
         );
+    }
+
+    /// What a test build of v26 wrote stays, and more is added to it.
+    #[test]
+    fn source_health_goes_on_from_its_first_shape() {
+        let conn = Connection::open_in_memory().unwrap();
+        at_version(&conn, 26);
+        conn.execute_batch(
+            "INSERT INTO source_health VALUES ('a', 1, 'found', 2, 900, 0), ('a', 2, 'timeout', 3, 9, 3);",
+        )
+        .unwrap();
+        let s = Store::init(conn, None).unwrap();
+        let kept: (i64, i64) = s
+            .conn
+            .query_row(
+                "SELECT (SELECT SUM(count) FROM source_health), (SELECT COUNT(*) FROM source_failing)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, (5, 0));
+        s.clear_source_history().unwrap();
     }
 
     #[test]

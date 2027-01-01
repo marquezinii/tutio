@@ -478,10 +478,18 @@ pub fn batch(
 /// it can take seconds, and nobody should wait for it.
 pub async fn keep_heard(store: &Mutex<Store>, client: &AddonClient, addons: &[Addon]) {
     if client.heard().in_doubt() {
-        // Who is at home answers without it.
-        let far = addons.iter().filter(|a| !health::at_home(&a.transport_url));
-        let far: Vec<Addon> = far.cloned().collect();
-        let internet = client.any_answers(&far).await;
+        // One at a time, until one answers; with nobody to ask, yes.
+        let mut internet = true;
+        for addon in addons {
+            // It answers without internet.
+            if health::at_home(&addon.transport_url) {
+                continue;
+            }
+            internet = client.any_answers(std::slice::from_ref(addon)).await;
+            if internet {
+                break;
+            }
+        }
         client.heard().settle(internet);
     }
     write_heard(store, client);
@@ -511,13 +519,14 @@ pub fn health(
 /// Which of `addons` stopped answering and weren't heard of since, by their addresses: nobody with
 /// something to play waits for them ([`Ask::down`]).
 pub fn down(store: &Mutex<Store>, client: &AddonClient, addons: &[Addon]) -> Vec<String> {
-    // One of them may have answered just now, in a search that isn't over.
-    write_heard(store, client);
-    let down = store.lock().unwrap().down(addons);
-    down.unwrap_or_else(|e| {
+    let mut down = store.lock().unwrap().down(addons).unwrap_or_else(|e| {
         tracing::warn!(error = %e, "source health unreadable, waiting for every add-on");
         Vec::new()
-    })
+    });
+    // One of them may have answered just now, in a search that isn't over.
+    let heard = client.heard();
+    down.retain(|url| !heard.answers(url));
+    down
 }
 
 /// Forgets what was learned and seen of the sources (Settings, **Reset source history**).
@@ -1005,12 +1014,14 @@ mod tests {
         // However often it fails on one title, it may be that title.
         for _ in 0..3 {
             assert!(client.streams(&broken, "movie", "tt1").await.is_err());
+            keep_heard(&store, &client, &addons).await;
         }
         assert_eq!((read()[0].asked, gone()), (1, vec![]));
         for title in ["tt1", "tt2", "tt3"] {
             assert!(client.streams(&broken, "movie", title).await.is_err());
             client.streams(&fine, "movie", title).await.unwrap();
         }
+        keep_heard(&store, &client, &addons).await;
         let played = source(&fine.transport_url, web("1", "Site 1080p"), &[]);
         for (went, ms) in [
             (Went::Played, 1800),
@@ -1039,7 +1050,7 @@ mod tests {
             .ran(&store.lock().unwrap(), &here(), &played, &watched)
             .unwrap();
         let told = read();
-        assert_eq!((told[0].state, told[0].asked), (HealthState::Down, 4));
+        assert_eq!((told[0].state, told[0].asked), (HealthState::Down, 3));
         assert_eq!(told[0].troubles[0].trouble, Trouble::Broken);
         assert_eq!(gone(), [broken.transport_url.as_str()]);
         let fine = &told[1];
@@ -1050,6 +1061,10 @@ mod tests {
             (2, 1, 1, Some(1800))
         );
         assert_eq!((fine.watched_secs, fine.stops), (3000, 2));
+        // It is back, in a search that isn't over: the next film waits for it already.
+        let (now, asked) = (rt::Instant::now(), (broken.transport_url.as_str(), "tt4"));
+        client.heard().answered(asked, &Ok(Vec::new()), now, now);
+        assert!(gone().is_empty());
         // Reset in Settings: nothing is left, not even what was still to be written down, or in
         // doubt.
         client.streams(&addons[1], "movie", "tt1").await.unwrap();

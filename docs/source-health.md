@@ -27,8 +27,9 @@ que está fora do ar ([abaixo](#o-automático-não-espera-por-quem-está-fora-do
 De cada add-on que dá fontes, hora a hora:
 
 - **Resposta**: cada pedido de fontes, quanto levou e como acabou: com fontes, sem nenhuma (um "não
-  encontrado", 404 ou 410, é isso também) ou com um problema. Uma busca pede duas vezes a quem falha: conta
-  como uma falha só, e como nenhuma se a segunda deu certo.
+  encontrado", 404 ou 410, é isso também) ou com um problema. Uma busca pede duas vezes a quem falha, e a
+  lista aberta à mão pede de novo: o mesmo título na mesma hora é uma falha só, e nenhuma se a segunda
+  tentativa da busca deu certo.
 - **Problema**: demorou demais, sem conexão, recusou (401 e 403: em geral a chave venceu), recebeu pedidos demais
   (429), erro do próprio add-on (os outros códigos) ou uma resposta que não dá para ler.
 - **Desempenho**: quantas fontes dele tocaram, quantas falharam antes da imagem e quantas caíram no meio, quanto
@@ -42,10 +43,12 @@ receber uma resposta ilegível (a página de login de um hotel) só conta contra
 - **Outro add-on respondeu a um pedido que corria ao mesmo tempo.** Um que respondeu logo antes ou logo depois
   não serve: uma queda da internet tem respostas boas dos dois lados. Um add-on deste computador ou da rede de
   casa também não: ele responde sem internet.
-- **Ninguém respondeu**: ao fim da busca, o Tutio pergunta pelos manifestos dos add-ons, a mesma pergunta que o
-  player faz antes de culpar uma fonte (R-PLAY-14). Sem resposta, a falha é esquecida.
+- **Ninguém respondeu**: ao fim da busca, o Tutio pede o manifesto de um add-on de cada vez, até um responder, a
+  mesma pergunta que o player faz antes de culpar uma fonte (R-PLAY-14). Se nenhum responde, a falha é
+  esquecida.
 
-Recusa, pedidos demais e erro do próprio add-on contam sempre: quem diz não estava lá para dizer. No navegador, o
+Recusa, pedidos demais e erro do próprio add-on contam sempre: quem diz não estava lá para dizer. A exceção é o
+erro de um add-on de casa, que pode ser a falta de internet dele: passa pela mesma dúvida. No navegador, o
 pedido de fontes não passa pelo cache dele, que responderia pelo add-on.
 
 ## O veredito
@@ -56,7 +59,7 @@ Vale o que aconteceu nos **últimos 7 dias**, e vale o pior que for verdade, nes
 |---|---|
 | Recusa os pedidos: confira a chave | falhou em 3 títulos ou mais desde a última resposta, sempre com uma recusa |
 | Não está respondendo | falhou em 3 títulos ou mais desde a última resposta |
-| Costuma não responder | respondeu menos de 80 % de pelo menos 5 pedidos |
+| Costuma não responder | respondeu menos de 80 % de pelo menos 5 pedidos, ou nenhum de 3 ou 4 |
 | As fontes dele costumam falhar | de pelo menos 4 tentativas, menos da metade tocou sem cair no meio |
 | Pouco usado nos últimos 7 dias | menos de 3 pedidos |
 | Responde, mas não trouxe fontes ultimamente | nenhuma resposta com fontes |
@@ -126,8 +129,12 @@ Testes: os de `health.rs`, `store/health.rs` e `sources.rs`
 
 ## Limites
 
-- Só se sabe do add-on quando alguém procura o que assistir: o Tutio não pergunta nada só para medir, para não
-  pesar nos servidores dos outros.
+- Só se sabe do add-on quando alguém procura o que assistir: o Tutio não pede fontes só para medir, para não
+  pesar nos servidores dos outros. A única pergunta a mais é a da internet, acima, e só quando ninguém
+  respondeu à busca.
+- A internet que volta entre a falha e essa pergunta faz parecer que estava lá: cada add-on perde um título, e a
+  próxima resposta dele desfaz isso. Três piscadas assim sem resposta nenhuma no meio diriam "Não está
+  respondendo" de todos; o automático não acredita quando são todos.
 - Com um add-on só instalado (sem o Cinemeta nem outro), não dá para separar a queda dele da da internet de casa:
   só contam as falhas que ele mesmo diz.
 - No navegador, não conseguir conectar e demorar demais podem vir com o mesmo nome: ele não diz qual dos dois foi.
