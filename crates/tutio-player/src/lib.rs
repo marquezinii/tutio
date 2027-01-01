@@ -102,6 +102,9 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     ("eof-reached", ffi::Format::Flag),
 ];
 
+/// What mpv sends with every request it makes, whoever it is to: often an add-on's key.
+const HEADERS: &str = "http-header-fields";
+
 /// Every file stays open at its end, the last one of a playlist or not.
 const KEEP_OPEN: &str = "always";
 
@@ -442,12 +445,16 @@ impl Player {
     /// Opens `url` behind the film playing and loads its beginning, once the film itself is loaded
     /// to its end: mpv's own rule, so the two never share the connection. It doesn't start by
     /// itself; [`Self::load`] starts it, at once. Answers whether mpv will: not where somebody's
-    /// `mpv.conf` has it go on to the next file by itself.
+    /// `mpv.conf` has it go on to the next file by itself, nor while the film's own request
+    /// headers are still on: they would go to the next one's server.
     pub fn load_next(&self, url: &str) -> Result<bool> {
         let is = |name, value: &str| {
             Ok::<_, PlayerError>(self.get_property(name)?.as_deref() == Some(value))
         };
         if !is("keep-open", KEEP_OPEN)? || !is("prefetch-playlist", "yes")? {
+            return Ok(false);
+        }
+        if self.get_property(HEADERS)?.is_some_and(|h| !h.is_empty()) {
             return Ok(false);
         }
         // Only one waits at a time.
@@ -469,6 +476,10 @@ impl Player {
     }
 
     pub fn set_property(&self, name: &str, value: &str) -> Result<()> {
+        // They are for the film that opens now: whatever still waits must not be asked for with them.
+        if name == HEADERS && !value.is_empty() && self.loading.next.load(Ordering::SeqCst) {
+            self.command(&["playlist-clear"])?;
+        }
         // Above 100 % the limiter must be there before the volume is, and leave after it.
         if name == "volume"
             && let Ok(volume) = value.parse::<f64>()

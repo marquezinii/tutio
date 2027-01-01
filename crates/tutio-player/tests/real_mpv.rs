@@ -814,12 +814,13 @@ fn wave(secs: u32) -> Vec<u8> {
     file
 }
 
-/// Two episodes from a server that counts who asks for the second one, takes `slow` to answer it,
-/// and says while one of its connections is still open.
+/// Two episodes from a server that counts who asks for the second one (and who does with a key),
+/// takes `slow` to answer it, and says while one of its connections is still open.
 struct Evening {
     first: String,
     second: String,
     asked: Arc<AtomicUsize>,
+    keyed: Arc<AtomicUsize>,
     open: Arc<AtomicUsize>,
 }
 
@@ -827,10 +828,13 @@ fn evening(slow: Duration, second_secs: u32) -> Evening {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (asked, open) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let keyed = Arc::new(AtomicUsize::new(0));
     let (counts, opens) = (Arc::clone(&asked), Arc::clone(&open));
+    let keys = Arc::clone(&keyed);
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let (counts, opens) = (Arc::clone(&counts), Arc::clone(&opens));
+            let keys = Arc::clone(&keys);
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();
@@ -842,6 +846,9 @@ fn evening(slow: Duration, second_secs: u32) -> Evening {
                     if let Some(range) = lower.strip_prefix("range: bytes=") {
                         let start = range.split('-').next().unwrap_or_default();
                         from = start.trim().parse().unwrap_or(0);
+                    }
+                    if second && lower.starts_with("authorization:") {
+                        keys.fetch_add(1, Ordering::SeqCst);
                     }
                     rest.clear();
                 }
@@ -874,6 +881,7 @@ fn evening(slow: Duration, second_secs: u32) -> Evening {
         first: format!("{base}/first.wav"),
         second: format!("{base}/second.wav"),
         asked,
+        keyed,
         open,
     }
 }
@@ -955,6 +963,34 @@ fn what_was_loaded_for_later_goes_with_a_stop_or_another_title() {
     until("another title let go of it", || {
         night.open.load(Ordering::SeqCst) == 0
     });
+}
+
+/// mpv sends the headers it has with whatever it asks for: a film's key never goes to the server of
+/// what is opened behind it, nor to that of what still waits when another film brings one.
+#[test]
+fn a_films_key_never_goes_with_what_is_opened_behind_it() {
+    let Some((p, rx)) = player() else { return };
+    let night = evening(Duration::ZERO, 60);
+    let key = "Authorization: Bearer key";
+    p.set_property("http-header-fields", key).unwrap();
+    p.load(&night.first, Some(0.0)).unwrap();
+    wait_for(&rx, 20, "the first episode", |e| {
+        *e == PlayerEvent::PlaybackRestart
+    });
+    assert!(!p.load_next(&night.second).unwrap(), "the key is still on");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(night.asked.load(Ordering::SeqCst), 0);
+
+    p.set_property("http-header-fields", "").unwrap();
+    assert!(p.load_next(&night.second).unwrap());
+    until("the next one is asked for", || {
+        night.asked.load(Ordering::SeqCst) > 0
+    });
+    let waiting = || p.get_property("playlist-count").unwrap().unwrap();
+    assert_eq!(waiting(), "2");
+    p.set_property("http-header-fields", key).unwrap();
+    assert_eq!(waiting(), "1", "only the film is left");
+    assert_eq!(night.keyed.load(Ordering::SeqCst), 0);
 }
 
 /// Two episodes are loaded at once for a while: the one waiting takes no more memory than a film

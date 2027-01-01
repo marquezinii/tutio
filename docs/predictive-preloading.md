@@ -47,7 +47,8 @@ player ou o filme muda de fonte, o que estava aberto é solto.
 - **Debrid sem a marca de que a cópia já está pronta.** Abrir o link pode começar um download na conta da
   pessoa, por um episódio que talvez ela não veja.
 - **Fontes que pedem cabeçalhos próprios.** O mpv tem um só conjunto de cabeçalhos, e a chave de uma iria junto
-  com os pedidos da outra.
+  com os pedidos da outra. Vale nos dois sentidos: enquanto os do filme atual ainda estão ligados (até o arquivo
+  abrir), nada é aberto atrás dele, e quando outro filme chega com os seus, o que esperava sai da fila.
 - **HLS no navegador**, quando é o hls.js que o toca: ele alimenta o `<video>` que está tocando.
 - **Um pacote de temporada com 4 GB ou mais de episódios já vistos.** O espaço só é liberado recomeçando o
   torrent, o que cortaria o episódio na tela.
