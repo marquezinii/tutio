@@ -383,15 +383,16 @@ test("picking a sound mode says nothing of the connection", async ({ page, conte
   await expect(pause(page)).toBeVisible();
   // Past the opening, whose waits never count.
   await expect.poll(() => position(page), { timeout: 15_000 }).toBeGreaterThan(5.5);
-  // The film stops for data with 6 s loaded: after a first stop of its own that is enough to go on (4 s),
-  // after a second one it isn't (10 s).
+  // The film stops for data, and 6 s more come: after a first stop of its own that is enough to go on
+  // (4 s), after a second one it isn't (10 s).
   const standsStill = async () => {
     await page.evaluate(() => {
       const video = document.querySelector("video")!;
-      const end = video.currentTime + 6;
+      let end = video.currentTime;
       Object.defineProperty(video, "buffered", { configurable: true, value: { length: 1, start: () => 0, end: () => end } });
       Object.defineProperty(video, "networkState", { configurable: true, value: video.NETWORK_LOADING });
       video.dispatchEvent(new Event("waiting"));
+      end += 6;
     });
     await page.waitForTimeout(1000);
     return page.evaluate(() => document.querySelector("video")!.playbackRate === 0);
