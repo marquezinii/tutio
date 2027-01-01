@@ -495,8 +495,17 @@ export interface Candidate {
 }
 
 /** How the player's try at a source went; `broke`: it played, and failed later; `undecoded`: this
- * device can't show it; `too_heavy`: nor keep up with its picture; `too_big`: it doesn't fit on it. */
-export type Went = "played" | "failed" | "broke" | "undecoded" | "too_heavy" | "too_big";
+ * device can't show it; `too_heavy`: nor keep up with its picture, film after film; `maybe_too_heavy`: it
+ * didn't this time; `too_big`: it doesn't fit on it. */
+export type Went = "played" | "failed" | "broke" | "undecoded" | "too_heavy" | "maybe_too_heavy" | "too_big";
+
+/** A picture this device doesn't keep up with (docs/decoder-autotune.md): about how many `lines` it has, its
+ * `codec` ("" where the player can't tell), and the source it came from, whose label may. */
+export interface TooHeavy {
+  lines: number;
+  codec: string;
+  stream: Stream;
+}
 
 /** The title a source was picked by hand for. */
 export interface PickedFor {

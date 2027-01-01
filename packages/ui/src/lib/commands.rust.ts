@@ -97,6 +97,7 @@ export type TitleCastOut = { guests: CastMemberOut[]; cast: CastMemberOut[]; of:
 export type TitleRefIn = { kind: string; id: string; tmdbId?: string | null };
 export type TonightOut = { picks: TonightPickOut[]; knows: KnowsOut; moods: MoodOut[]; stale: boolean; offline: boolean; noCatalogs: boolean; kids: boolean; blocked: KidsBlockOut | null };
 export type TonightPickOut = { resume: ProgressOut | null } & PickOut;
+export type TooHeavyIn = { lines: number; codec: string; stream: StreamIn };
 export type TrackerInfoOut = { service: ServiceOut; connected: boolean; user: string | null; needsReconnect: boolean; importedAt: number | null; leftOut: number; connecting: ConnectCodeOut | null };
 export type TrailersOut = { local: string[]; other: string[] };
 export type TroubleCountOut = { trouble: TroubleOut; count: number };
@@ -106,7 +107,7 @@ export type VideoOut = { id: string; title: string | null; released: string | nu
 export type ViewedTitleIn = { metaId: string; metaType: string; name: string; facts?: FactsIn };
 export type ViewingStatusOut = { on: boolean; empty: boolean; account: boolean };
 export type WatchedIn = { episode: boolean; length: number; secs: number; waits: number; waited: number };
-export type WentIn = "played" | "failed" | "broke" | "undecoded" | "too_heavy" | "too_big";
+export type WentIn = "played" | "failed" | "broke" | "undecoded" | "too_heavy" | "maybe_too_heavy" | "too_big";
 
 export type RustCommands = {
   addon_install: { args: { url: string }; ret: AddonOut };
@@ -120,7 +121,7 @@ export type RustCommands = {
   addons_list: { args: void; ret: AddonOut[] };
   addons_reorder: { args: { transportUrls: string[] }; ret: void };
   app_ready: { args: { stage: string }; ret: void };
-  auto_sources: { args: { kind: string; id: string; exclude?: string[] | null; binge?: BingeIn | null; minutes?: number | null; beside?: StreamIn | null; ahead?: boolean | null }; ret: CandidateOut[] };
+  auto_sources: { args: { kind: string; id: string; exclude?: string[] | null; binge?: BingeIn | null; minutes?: number | null; beside?: StreamIn | null; ahead?: boolean | null; tooHeavy?: TooHeavyIn | null }; ret: CandidateOut[] };
   backup_export: { args: void; ret: string };
   backup_import: { args: { json: string }; ret: ImportReportOut };
   board: { args: void; ret: CatalogRefOut[] };

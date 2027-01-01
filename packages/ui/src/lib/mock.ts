@@ -501,7 +501,7 @@ const handlers: Handlers = {
   start_error: () => new URLSearchParams(location.search).get("startError"),
   // Two silent "links", played by the stand-in player (`mockPlayer.ts`): the second is there
   // for the failover (`tutioMock.fail()` in the console drops the one playing).
-  auto_sources: ({ exclude, ahead }) => {
+  auto_sources: ({ exclude, ahead, tooHeavy }) => {
     mockAsked(ahead);
     return mockHeights()
       .map((res) => ({
@@ -512,7 +512,7 @@ const handlers: Handlers = {
         resolution: res,
         servers: [],
       }))
-      .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`)));
+      .filter((c) => !(exclude ?? []).some((k) => k.includes(`preview-${c.resolution}`)) && (!tooHeavy || c.resolution < tooHeavy.lines));
   },
   addons_answer: mockAnswers,
   prefetch_sources: () => 0,

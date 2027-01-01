@@ -829,7 +829,7 @@ function watchFrames() {
     const count = v?.getVideoPlaybackQuality?.();
     if (!v || !count) return;
     if (film.look({ total: count.totalVideoFrames, dropped: count.droppedVideoFrames, going: going(v) }))
-      prop("decoder-overwhelmed", { lines: linesOf(v.videoWidth, v.videoHeight), codec: "" });
+      prop("decoder-overwhelmed", { lines: linesOf(v.videoWidth, v.videoHeight), codec: "", sure: false });
   }, LOOK_MS);
 }
 

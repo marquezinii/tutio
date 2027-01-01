@@ -708,7 +708,7 @@ test("Settings tell what plays best on this computer, and can have it tested aga
   await openHome(page);
   await page.evaluate(async () => {
     const { api } = await import("/src/lib/api.ts" as string);
-    await api.setSetting("decoder", JSON.stringify({ kinds: { "hevc 2160 60": { light: true, fits: true }, "av1 1080 30": { cpu: true, fits: true }, "h264 720 30": {} } }));
+    await api.setSetting("decoder", JSON.stringify({ kinds: { "hevc 2160 60": { light: true, fits: true, sure: true }, "av1 1080 30": { cpu: true, fits: true, sure: true }, "h264 720 30": {} } }));
   });
   await page.locator('a[href="/settings"]').last().click();
   const found = page.locator(".option", { hasText: "What works best on this computer" });

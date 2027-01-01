@@ -414,12 +414,18 @@ pub fn start_lessons(
     lessons
 }
 
-/// How many plays it is worth that this device couldn't keep up with a picture, whoever decoded it:
-/// measured while it played, on every way there is, and not guessed from a start that failed.
+/// How many plays it is worth that this device can't keep up with a picture, whoever decodes it:
+/// measured, film after film and on every way there is, and not guessed from a start that failed.
 const MEASURED: f64 = 3.0;
 
-/// What that teaches: of the picture's formats alone, whoever it came from.
-pub fn heavy_lessons(history: &History, t: &Traits, mobile: bool) -> Vec<(String, Heard)> {
+/// What that teaches: of the picture's formats alone, whoever it came from. Not `sure` after one film,
+/// when the device may just have been busy: it is worth one play then, as any other failure.
+pub fn heavy_lessons(
+    history: &History,
+    t: &Traits,
+    mobile: bool,
+    sure: bool,
+) -> Vec<(String, Heard)> {
     let anybody = Via {
         addon_url: "",
         torrent: false,
@@ -427,7 +433,7 @@ pub fn heavy_lessons(history: &History, t: &Traits, mobile: bool) -> Vec<(String
     };
     start_lessons(history, anybody, t, mobile, Start::Undecoded)
         .into_iter()
-        .map(|(key, heard)| (key, heard.scaled(MEASURED)))
+        .map(|(key, heard)| (key, heard.scaled(if sure { MEASURED } else { 1.0 })))
         .collect()
 }
 
@@ -637,26 +643,30 @@ mod tests {
         }
     }
 
-    /// Enough for 1080p to come before 4K where the best picture was asked for, and for H.264 to
-    /// come before AV1, after one film. Nothing is said of its add-on.
+    /// 4K comes 8 points before 1080p where the best picture was asked for. One film that was too heavy
+    /// doesn't take all of them, as the device may just have been busy; once the next one says so too,
+    /// they are gone, and so is AV1's place beside H.264. Nothing is said of its add-on.
     #[test]
     fn a_picture_too_heavy_for_this_device_gives_way_to_a_lighter_one() {
         for label in ["2160p HEVC 10bit", "2160p x264", "1080p AV1"] {
             let mut h = on("home");
-            start(&mut h, WEB, label, Start::Played(900));
             let t = read(label);
             let before = h.points(WEB, &t, t.resolution, 5_000, false);
-            let lessons = heavy_lessons(&h, &t, false);
-            assert!(
-                lessons.iter().all(|(key, _)| key.starts_with('#')),
-                "{label}"
-            );
-            hear(&mut h, lessons);
-            let lost = before - h.points(WEB, &t, t.resolution, 5_000, false);
-            assert!((12.0..30.0).contains(&lost), "{label}: {lost}");
+            let mut evening = |sure| {
+                start(&mut h, WEB, label, Start::Played(900));
+                let lessons = heavy_lessons(&h, &t, false, sure);
+                let formats = lessons.iter().all(|(key, _)| key.starts_with('#'));
+                assert!(formats, "{label}");
+                hear(&mut h, lessons);
+                before - h.points(WEB, &t, t.resolution, 5_000, false)
+            };
+            let (once, again) = (evening(false), evening(true));
+            assert!((5.0..7.5).contains(&once), "{label}: {once}");
+            assert!((12.0..30.0).contains(&again), "{label}: {again}");
         }
         // With nothing heavy about it there is nothing to avoid.
-        assert_eq!(heavy_lessons(&on("home"), &read("1080p x264"), false), []);
+        let plain = read("1080p x264");
+        assert_eq!(heavy_lessons(&on("home"), &plain, false, true), []);
     }
 
     /// AV1 starts with a doubt on a phone; a phone that plays it loses the doubt, one that

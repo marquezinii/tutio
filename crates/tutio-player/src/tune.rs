@@ -35,6 +35,9 @@ const UNSEEN: f64 = 0.03;
 /// three frames in four gets there in a second and a half, one that loses one in ten in fourteen,
 /// and a computer that was busy for a moment doesn't.
 const TROUBLE: f64 = 1.0;
+/// As much, of a way that was seen to keep up with this very film: something else is probably keeping
+/// the computer busy, and a change of decoder is a stop of its own.
+const TROUBLE_OF_LATE: f64 = 3.0;
 /// A way that loses nothing for this long keeps up.
 const CALM_SECS: f64 = 10.0;
 /// What opens, or lands somewhere else, loses a few frames whatever the computer.
@@ -50,9 +53,11 @@ const DRAWS_FAST: f64 = 0.3;
 const BETTER: f64 = 0.8;
 /// The best way still loses this much: another source would be better.
 const TOO_MUCH: f64 = 0.1;
-/// What was learned holds for this long: then the best way is tried again. Something else may have
-/// kept the computer busy that evening.
+/// What was learned holds for this long: then the usual way is tried again.
 const HOLDS_SECS: u64 = 30 * 24 * 60 * 60;
+/// This long with a film on the screen, its decoder took nothing down: a driver does it with the first
+/// pictures, and whoever ends Tutio later is somebody else.
+const OPENED_SECS: f64 = 3.0;
 /// Tutio went away this many times in a row while the graphics card opened a kind of film: its
 /// driver is what takes it down. Once may be a power cut.
 const CRASHES: u32 = 2;
@@ -132,6 +137,9 @@ struct Record {
     left: bool,
     /// The graphics card's driver took Tutio down with it.
     crashed: bool,
+    /// The film after it said the same, or its driver did: the next ones open this way. Until then it was
+    /// only for the film that asked for it, as the computer may just have been busy.
+    sure: bool,
     /// When, in seconds since 1970.
     at: u64,
 }
@@ -170,8 +178,13 @@ pub(crate) enum Change {
     Light(bool),
     /// What was learned changed ([`Tuner::learned`]).
     Learned,
-    /// No way keeps up with this film: a picture of about so many lines, in this codec.
-    Overwhelmed { lines: u32, codec: String },
+    /// No way keeps up with this film: a picture of about so many lines, in this codec. `sure`: nor
+    /// with the one before it, of its kind.
+    Overwhelmed {
+        lines: u32,
+        codec: String,
+        sure: bool,
+    },
 }
 
 /// How the film is going, asked once a second.
@@ -253,9 +266,17 @@ impl Watch {
 struct Film {
     kind: Kind,
     way: Way,
+    /// What the films before it had taught of its kind.
+    before: Option<Record>,
+    /// Drawn lightly only because a lighter kind is: when that was learned.
+    likely: Option<u64>,
     /// The ways that didn't keep up, in order, with the share of the film each lost.
     tried: Vec<(Way, f64)>,
     watch: Watch,
+    /// The way it plays now was seen to keep up with it.
+    kept_up: bool,
+    /// How long it has been on the screen, once it got there.
+    seen: Option<f64>,
     /// How much of a frame's time drawing took, each time frames were lost. Who decodes has no part
     /// in it.
     drawing: Vec<f64>,
@@ -350,6 +371,7 @@ impl Tuner {
                 cpu: true,
                 fits: true,
                 crashed: true,
+                sure: true,
                 at: now,
                 ..Record::default()
             };
@@ -357,9 +379,14 @@ impl Tuner {
             out.push(Change::Learned);
         }
         let known = self.learned.kinds.get(&key).copied();
+        let sure = known.filter(|r| r.sure);
+        let likely = match sure {
+            Some(_) => None,
+            None => self.likely_light(&kind),
+        };
         let way = Way {
-            cpu: !self.gpu || known.is_some_and(|r| r.cpu),
-            light: known.map_or_else(|| self.likely_light(&kind), |r| r.light),
+            cpu: !self.gpu || sure.is_some_and(|r| r.cpu),
+            light: likely.is_some() || sure.is_some_and(|r| r.light),
         };
         if known.is_none() && !way.cpu {
             self.learned.opening = Some(Opening {
@@ -369,44 +396,64 @@ impl Tuner {
             out.push(Change::Learned);
         }
         // Every way was tried before, and this was the best: no use in going through them again.
-        let hopeless = known.is_some_and(|r| !r.fits);
+        let hopeless = sure.is_some_and(|r| !r.fits);
         out.extend(self.tell(way));
         self.film = Some(Film {
             kind,
             way,
+            before: known,
+            likely,
             tried: Vec::new(),
             watch: Watch::new(),
+            kept_up: false,
+            seen: None,
             drawing: Vec::new(),
             away: None,
             over: false,
             left: false,
         });
         if hopeless && let Some(film) = &mut self.film {
-            film.tried = all_ways().filter(|w| *w != way).map(|w| (w, 1.0)).collect();
+            // Not tried tonight, so never the best of tonight.
+            let others = all_ways().filter(|w| *w != way);
+            film.tried = others.map(|w| (w, f64::INFINITY)).collect();
         }
         out
     }
 
     /// A graphics card that had to draw something lighter as lightly as it can won't do better here.
-    fn likely_light(&self, kind: &Kind) -> bool {
+    /// When that was learned.
+    fn likely_light(&self, kind: &Kind) -> Option<u64> {
         self.learned
             .kinds
             .iter()
-            .filter(|(_, r)| r.light)
-            .filter_map(|(key, _)| Kind::parse(key))
-            .any(|k| k.no_heavier_to_draw_than(kind))
+            .filter(|(_, r)| r.light && r.sure)
+            .filter(|(key, _)| Kind::parse(key).is_some_and(|k| k.no_heavier_to_draw_than(kind)))
+            .map(|(_, r)| r.at)
+            .max()
     }
 
-    /// The film is over with, and Tutio still here.
+    /// The film is over with, and Tutio still here. With none open (a source that never got that far),
+    /// what was opening is from before Tutio went away.
     pub fn close(&mut self) -> Vec<Change> {
-        self.film = None;
-        self.opened()
+        match self.film.take() {
+            Some(_) => self.opened(),
+            None => Vec::new(),
+        }
+    }
+
+    /// The film was paused, went on, waited for data or changed its speed: since the last look it
+    /// didn't go by as it does.
+    pub fn interrupted(&mut self) {
+        if let Some(film) = &mut self.film {
+            film.watch.last = None;
+        }
     }
 
     /// The film shows its picture, or shows it again: after a jump, or a change of decoder.
     pub fn shown(&mut self) {
         if let Some(film) = &mut self.film {
             film.away = None;
+            film.seen.get_or_insert(0.0);
             film.watch.settling = SETTLE_SECS;
             film.watch.last = None;
         }
@@ -415,6 +462,32 @@ impl Tuner {
     /// How the film is going, `secs` after the last look at it. `drawing`: how much of a frame's time
     /// drawing takes, asked only when it matters.
     pub fn look(
+        &mut self,
+        look: &Look,
+        secs: f64,
+        now: u64,
+        drawing: impl FnOnce() -> Option<f64>,
+    ) -> Vec<Change> {
+        let mut out = self.stayed(look, secs);
+        out.extend(self.judge(look, secs, now, drawing));
+        out
+    }
+
+    /// The film has been on the screen for `secs` more, and Tutio is still here.
+    fn stayed(&mut self, look: &Look, secs: f64) -> Vec<Change> {
+        match self.film.as_mut().and_then(|f| f.seen.as_mut()) {
+            Some(seen) if !look.held => {
+                *seen += secs;
+                if *seen < OPENED_SECS {
+                    return Vec::new();
+                }
+                self.opened()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn judge(
         &mut self,
         look: &Look,
         secs: f64,
@@ -438,28 +511,29 @@ impl Tuner {
         if look.running {
             film.left = !film.way.cpu && !look.on_gpu;
         }
-        let lost = film.watch.count(look, secs);
-        if lost.is_some_and(|s| s > UNSEEN) {
+        if film.watch.count(look, secs).is_some_and(|s| s > UNSEEN) {
             film.drawing.extend(drawing());
         }
-        if film.watch.evidence >= TROUBLE {
+        let trouble = if film.kept_up {
+            TROUBLE_OF_LATE
+        } else {
+            TROUBLE
+        };
+        if film.watch.evidence >= trouble {
             film.tried.push((film.way, film.watch.share()));
             return self.next(look, now);
         }
         if film.watch.secs >= CALM_SECS && film.watch.share() < UNSEEN {
             film.watch = Watch {
                 last: film.watch.last,
+                evidence: film.watch.evidence,
                 ..Watch::default()
             };
+            film.kept_up = true;
             let way = film.way;
             return self.learn(way, true, now);
         }
-        // A driver takes Tutio down with the first pictures. Seconds into the film, who ended Tutio
-        // was somebody else.
-        match lost {
-            Some(_) => self.opened(),
-            None => Vec::new(),
-        }
+        Vec::new()
     }
 
     /// The way the film plays now doesn't keep up: the next one to try, or the best of them all.
@@ -511,11 +585,14 @@ impl Tuner {
             .reduce(|a, b| if b.1 < a.1 * BETTER { b } else { a })
             .unwrap_or((way, 1.0));
         film.over = true;
-        let (lines, codec) = (film.kind.lines, film.kind.codec.clone());
+        let Kind { codec, lines, .. } = film.kind.clone();
+        let key = film.kind.key();
         let mut out = self.learn(best, false, now);
         out.extend(self.change(best));
         if lost >= TOO_MUCH {
-            out.push(Change::Overwhelmed { lines, codec });
+            let learned = self.learned.kinds.get(&key);
+            let sure = learned.is_some_and(|r| !r.fits && r.sure);
+            out.push(Change::Overwhelmed { lines, codec, sure });
         }
         out
     }
@@ -525,6 +602,7 @@ impl Tuner {
         if let Some(film) = &mut self.film {
             film.away = (way.cpu != film.way.cpu).then_some(0.0);
             film.way = way;
+            film.kept_up = false;
         }
         self.tell(way)
     }
@@ -554,14 +632,23 @@ impl Tuner {
         let key = film.kind.key();
         let known = self.learned.kinds.get(&key).copied();
         let same = |k: &Record| (k.cpu, k.light, k.fits) == (way.cpu, way.light, fits);
+        // Against the films before it: this one may have kept up for a while first.
+        let before = film.before.filter(same);
+        // What another kind taught says no more here than there.
+        let likely = film.likely.filter(|_| way.light);
+        let crashed = known.is_some_and(|r| r.crashed);
         let record = Record {
             cpu: way.cpu,
             light: way.light,
             fits,
             left: film.left,
-            crashed: known.is_some_and(|r| r.crashed),
+            crashed,
+            sure: crashed || before.is_some(),
             // The same again keeps its date: it has to be tried anew some day.
-            at: known.filter(same).map_or(now, |k| k.at),
+            at: known
+                .filter(same)
+                .or(before)
+                .map_or(likely.unwrap_or(now), |k| k.at),
         };
         if known == Some(record) {
             return out;
@@ -617,6 +704,8 @@ mod tests {
         /// Seconds of film lost.
         lost: f64,
         overwhelmed: bool,
+        /// The film before said that too.
+        sure: bool,
         /// How often the decoder was changed with the film playing.
         switches: usize,
         dropped: f64,
@@ -632,6 +721,7 @@ mod tests {
                 at: NOW,
                 lost: 0.0,
                 overwhelmed: false,
+                sure: false,
                 switches: 0,
                 dropped: 0.0,
                 pos: 0.0,
@@ -642,7 +732,9 @@ mod tests {
             for change in changes {
                 match change {
                     Change::Learned => self.kept = self.tuner.learned(),
-                    Change::Overwhelmed { .. } => self.overwhelmed = true,
+                    Change::Overwhelmed { sure, .. } => {
+                        (self.overwhelmed, self.sure) = (true, sure)
+                    }
                     Change::Decoder(_) | Change::Light(_) => {}
                 }
             }
@@ -722,7 +814,7 @@ mod tests {
             kept["kinds"]["hevc 2160 30"],
             json!({
                 "cpu": false, "light": false, "fits": true, "left": false, "crashed": false,
-                "at": NOW
+                "sure": false, "at": NOW
             })
         );
         assert!(kept.get("opening").is_none());
@@ -740,7 +832,8 @@ mod tests {
         e.watch(&hd, 120);
         assert_eq!((e.way(), e.switches), (("card", "light"), 0));
         assert!(e.lost < 6.0, "lost {} s", e.lost);
-        // The next one starts that way, and so does a heavier one never seen here.
+        // Once the next one says so too they start that way, and so does a heavier one never seen here.
+        assert!(e.watch(&hd, 60).lost > 0.0);
         assert_eq!(e.watch(&hd, 60).lost, 0.0);
         assert_eq!(e.watch(&film("av1", 2160, 60.0), 60).lost, 0.0);
         // A lighter one may still be drawn in full.
@@ -759,6 +852,7 @@ mod tests {
         e.watch(&uhd, 120);
         assert_eq!((e.way(), e.switches), (("processor", "full"), 1));
         assert!(!e.overwhelmed && e.lost < 6.0, "lost {} s", e.lost);
+        assert!(e.watch(&uhd, 60).lost > 0.0);
         assert_eq!(e.watch(&uhd, 60).lost, 0.0);
         // Only for these: what it does well stays with it.
         e.watch(&film("h264", 1080, 24.0), 1);
@@ -776,9 +870,11 @@ mod tests {
         let mut e = Evening::on(weak);
         e.watch(&uhd, 120);
         assert_eq!(e.way(), ("card", "full"));
-        assert!(e.overwhelmed);
+        assert!(e.overwhelmed && !e.sure);
         assert_eq!(e.switches, 2, "there and back");
-        // The next one goes straight to that, and nothing is tried again.
+        // Once the next one says so too they go straight to that, and nothing is tried again.
+        e.watch(&uhd, 120);
+        assert_eq!((e.switches, e.sure), (2, true));
         e.watch(&uhd, 120);
         assert!(e.overwhelmed);
         assert_eq!((e.way(), e.switches), (("card", "full"), 0));
@@ -843,7 +939,8 @@ mod tests {
                 Change::Decoder(GPU),
                 Change::Overwhelmed {
                     lines: 2160,
-                    codec: "hevc".into()
+                    codec: "hevc".into(),
+                    sure: false
                 }
             ]
         );
@@ -928,9 +1025,9 @@ mod tests {
             ..GOOD
         };
         let mut e = Evening::on(hybrid);
-        e.watch(&uhd, 60);
+        e.watch(&uhd, 60).watch(&uhd, 60);
         e.at += 29 * DAY;
-        e.watch(&uhd, 60);
+        assert_eq!(e.watch(&uhd, 60).lost, 0.0);
         assert_eq!(e.way(), ("processor", "full"));
         // Watching meanwhile doesn't put it off.
         e.at += 2 * DAY;
@@ -939,7 +1036,7 @@ mod tests {
         assert_eq!(e.way(), ("card", "full"));
 
         let mut e = Evening::on(hybrid);
-        e.watch(&uhd, 60);
+        e.watch(&uhd, 60).watch(&uhd, 60);
         e.tuner = Tuner::new("this, with a new driver".into());
         e.pc = GOOD;
         e.watch(&uhd, 60);
@@ -984,6 +1081,109 @@ mod tests {
         assert_eq!(e.way(), ("card", "full"));
     }
 
+    /// However badly the processor does, and however many evenings later.
+    #[test]
+    fn a_driver_that_crashed_stays_out_of_what_nobody_keeps_up_with() {
+        let uhd = film("hevc", 2160, 24.0);
+        let mut e = Evening::on(Pc {
+            processor: 4.0,
+            ..GOOD
+        });
+        for _ in 0..2 {
+            e.watch(&uhd, 2);
+            e.tuner = Tuner::new("this".into());
+        }
+        for evening in 0..5 {
+            e.watch(&uhd, 60);
+            assert_eq!(e.way().0, "processor", "evening {evening}");
+        }
+    }
+
+    #[test]
+    fn a_source_that_never_opens_doesnt_wipe_out_a_crash() {
+        let uhd = film("hevc", 2160, 24.0);
+        let mut e = Evening::on(GOOD);
+        for _ in 0..2 {
+            e.watch(&uhd, 2);
+            e.tuner = Tuner::new("this".into());
+            // The first source of the next evening is dead: it ends without having opened.
+            e.tuner.remember(&e.kept.clone());
+            let changes = e.tuner.close();
+            e.carry_out(changes);
+        }
+        e.watch(&uhd, 2);
+        assert_eq!(e.way(), ("processor", "full"));
+    }
+
+    /// Two or seven seconds of a busy computer, with a card that does this film well.
+    #[test]
+    fn a_busy_moment_is_not_remembered_against_the_card() {
+        let uhd = film("hevc", 2160, 24.0);
+        for (secs, busy) in [(2, 4.0), (4, 4.0), (7, 8.0), (15, 8.0)] {
+            let mut e = Evening::on(GOOD);
+            e.watch(&uhd, 60);
+            e.pc.card = Some(busy);
+            e.go_on(&uhd, secs);
+            e.pc = GOOD;
+            e.go_on(&uhd, 60);
+            e.watch(&uhd, 60);
+            assert_eq!((e.way(), e.lost), (("card", "full"), 0.0), "{secs} s");
+        }
+    }
+
+    #[test]
+    fn a_lighter_picture_doesnt_last_forever_for_who_watches_two_kinds() {
+        let kinds = ["h264", "hevc"].map(|codec| film(codec, 1080, 24.0));
+        let mut e = Evening::on(Pc {
+            draws: (170.0, 6.6),
+            ..GOOD
+        });
+        for _ in 0..3 {
+            e.watch(&kinds[0], 60);
+        }
+        e.pc = GOOD;
+        for day in 0..40 {
+            e.at += DAY;
+            e.watch(&kinds[day % 2], 60);
+        }
+        assert_eq!(e.way(), ("card", "full"));
+    }
+
+    /// A pause that starts and ends between two looks: only the film's place tells of it.
+    #[test]
+    fn a_short_pause_is_no_loss() {
+        let mut t = Tuner::new("this".into());
+        t.open(&film("hevc", 2160, 24.0), NOW);
+        t.shown();
+        let mut pos = 0.0;
+        for s in 0..60 {
+            pos += if s % 2 == 0 { 0.4 } else { 1.0 };
+            if s % 2 == 0 {
+                t.interrupted();
+            }
+            let look = Look {
+                running: true,
+                pos,
+                fps: 24.0,
+                on_gpu: true,
+                ..Look::default()
+            };
+            let changes = t.look(&look, 1.0, NOW, || None);
+            assert!(changes.iter().all(|c| *c == Change::Learned), "{changes:?}");
+        }
+    }
+
+    #[test]
+    fn a_film_sped_up_has_opened_well_too() {
+        let mut t = Tuner::new("this".into());
+        t.open(&film("hevc", 2160, 24.0), NOW);
+        t.shown();
+        for _ in 0..5 {
+            t.look(&Look::default(), 1.0, NOW, || None);
+        }
+        assert!(!t.learned().contains("opening"), "{}", t.learned());
+    }
+
     #[test]
     fn the_switch_in_settings_keeps_the_card_out_of_it() {
         let uhd = film("hevc", 2160, 24.0);
@@ -993,8 +1193,10 @@ mod tests {
         });
         e.tuner.allow_gpu(false);
         e.watch(&uhd, 60);
+        e.watch(&uhd, 60);
         assert_eq!((e.way(), e.overwhelmed), (("processor", "full"), true));
         // And leaves no mark on what it does once it is back.
+        assert!(!e.sure);
         e.tuner.allow_gpu(true);
         e.watch(&uhd, 60);
         assert_eq!((e.way(), e.lost), (("card", "full"), 0.0));

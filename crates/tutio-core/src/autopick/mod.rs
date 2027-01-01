@@ -23,6 +23,7 @@ pub mod check;
 pub mod container;
 mod gather;
 pub mod habits;
+mod heavy;
 pub mod learn;
 mod looks;
 mod servers;
@@ -32,6 +33,7 @@ pub use browser::{BrowserCaps, Unplayable, browser_playable, browser_url_allowed
 use check::SLOW;
 pub use check::{Check, Verdict};
 pub use gather::{Gathering, Timing, Worth};
+pub use heavy::TooHeavy;
 use learn::Via;
 pub use looks::{Looks, Whose, may_look};
 pub use servers::servers;
@@ -115,6 +117,8 @@ pub struct Prefs {
     pub mobile: bool,
     /// The person's language group (`pt`), to compare with what a file says of its sound.
     pub listens: &'static str,
+    /// What of this title this device just didn't keep up with: only lighter sources are chosen.
+    pub too_heavy: Option<TooHeavy>,
 }
 
 /// Language groups: the markers that say a link is in that language. Words match whole (see
@@ -570,6 +574,11 @@ fn parts(s: &Stream, from: &Origin<'_>, prefs: &Prefs) -> Option<Parts> {
     let seen = from.check.and_then(|c| c.facts.class());
     let resolution = seen.unwrap_or(t.resolution);
     let vague = t.vague && seen.is_none();
+    if let Some(heavy) = &prefs.too_heavy
+        && !heavy.gives_way_to(resolution, &text)
+    {
+        return None;
+    }
     let tier = quality_points(prefs.quality, resolution);
     let mut points = tier;
     // "Full HD" and no pixel count: 720p as often as not (`docs/autopick.md`, *Real add-ons*).

@@ -109,6 +109,10 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     ("eof-reached", ffi::Format::Flag),
 ];
 
+/// What keeps a film from going by at its own pace, of [`OBSERVED`]: a change of one may start and end
+/// between two looks at the film.
+const INTERRUPTS: [&str; 3] = ["pause", "paused-for-cache", "speed"];
+
 /// mpv's option for who decodes. Decoder AutoTune's to set, film by film.
 const DECODER: &str = "hwdec";
 
@@ -309,10 +313,12 @@ impl Inner {
                     let learned = self.tuner().learned();
                     on_event(PlayerEvent::Tuned { learned });
                 }
-                tune::Change::Overwhelmed { lines, codec } => on_event(PlayerEvent::Property {
-                    name: "decoder-overwhelmed".into(),
-                    value: serde_json::json!({ "lines": lines, "codec": codec }),
-                }),
+                tune::Change::Overwhelmed { lines, codec, sure } => {
+                    on_event(PlayerEvent::Property {
+                        name: "decoder-overwhelmed".into(),
+                        value: serde_json::json!({ "lines": lines, "codec": codec, "sure": sure }),
+                    })
+                }
             }
         }
     }
@@ -803,6 +809,9 @@ fn event_loop(inner: Arc<Inner>, works: Works, mut on_event: impl FnMut(PlayerEv
         let now = Instant::now();
         if let Some(PlayerEvent::Property { name, value }) = &decoded {
             inner.desk(|d| d.hear(name, value));
+            if INTERRUPTS.contains(&name.as_str()) {
+                inner.tuner().interrupted();
+            }
             if name == "aid" {
                 inner.desk(Desk::rebuilt);
             }

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use tutio_core::autopick::check::check;
 use tutio_core::autopick::{
-    BrowserCaps, Found, Gathering, History, Prefs, Timing, Verdict, Worth, good_enough,
+    BrowserCaps, Found, Gathering, History, Prefs, Timing, TooHeavy, Verdict, Worth, good_enough,
 };
 use tutio_core::sources::{self, Ask, Here, Report, SourceCache, Went};
 use tutio_core::types::Stream;
@@ -523,6 +523,35 @@ async fn a_title_nobody_had_is_asked_for_again() {
     assert!(next_batch(&cache, ask, &[]).await.is_empty());
     assert!(next_batch(&cache, ask, &[]).await.is_empty());
     assert_eq!(stream_requests(&server).await, 2);
+}
+
+/// A title with nothing lighter than what was too heavy still has sources: nobody asks for them again.
+#[tokio::test]
+async fn a_title_with_nothing_lighter_is_not_asked_for_again() {
+    let client = AddonClient::default();
+    let (server, good) = addon(&client, GOOD, Duration::ZERO).await;
+    let addons = [good];
+    let mut prefs = Prefs::default();
+    let cache: Arc<SourceCache> = Arc::default();
+    for (lines, left) in [(None, false), (Some(720), true), (Some(720), true)] {
+        prefs.too_heavy = lines.map(|lines| TooHeavy {
+            lines,
+            codec: "h264".into(),
+            stream: serde_json::from_str(r#"{"url":"https://cdn/heavy.mkv"}"#).unwrap(),
+        });
+        let ask = Ask {
+            client: &client,
+            addons: &addons,
+            kind: "movie",
+            id: "tt1",
+            prefs: &prefs,
+            browser: None,
+            timing: quick(),
+            down: &[],
+        };
+        assert_eq!(next_batch(&cache, ask, &[]).await.is_empty(), left);
+    }
+    assert_eq!(stream_requests(&server).await, 1);
 }
 
 /// The app closing (the requests dropped half way) leaves nobody waiting.

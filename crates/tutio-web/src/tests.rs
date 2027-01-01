@@ -1323,6 +1323,17 @@ async fn a_browser_is_offered_only_sources_it_plays() {
         .map(|c| c["stream"]["url"].as_str().unwrap())
         .collect();
     assert_eq!(urls, ["https://cdn.example.com/film-hevc.mkv"]);
+    // Too heavy for this device, only a lighter one takes its place.
+    let heavy = json!({"lines": 2160, "codec": "", "stream": batch[0]["stream"]});
+    let lighter = call(
+        &web,
+        "auto_sources",
+        json!({"kind": "movie", "id": "tt1", "exclude": [], "binge": null, "tooHeavy": heavy}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(lighter.as_array().unwrap().len(), 1);
+    assert_eq!(lighter[0]["resolution"], 1080);
     // The reports teach the ranking, as in the apps: here the other source was picked by hand,
     // and it plays without stopping.
     let mut mp4 = batch[0].clone();

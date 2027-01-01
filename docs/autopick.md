@@ -254,7 +254,7 @@ somebody who picked small files by hand every night was offered the big one agai
 | What is learned | From what | Kept by | In the ranking |
 |---|---|---|---|
 | What plays **on each network** | A play or a failure there | Network and add-on (or server) | Up to about 40 points down; also in how likely it plays, which decides the waits |
-| Which **formats** this device shows (AV1, 10-bit HEVC, Dolby Vision alone, 4K) | A picture, or none; one nothing on the device keeps up with ([Decoder AutoTune](decoder-autotune.md)) counts three times, as it was measured | Device | Starts where the fixed points of a phone were, and moves with what happens |
+| Which **formats** this device shows (AV1, 10-bit HEVC, Dolby Vision alone, 4K) | A picture, or none; one nothing on the device keeps up with ([Decoder AutoTune](decoder-autotune.md)) counts once, and three times when the film before it was too heavy too | Device | Starts where the fixed points of a phone were, and moves with what happens |
 | How **heavy a film** the network and the server keep up with | Stops for data while it played; a server seen in a look to be too slow for the file | Network and server, by steps of twice the data | 40 points for each, a certainty lost or gained |
 | Whether a **server** works, without playing it | Files looked at and never played | Server | As a failure, for half; one that opens only takes back what failed before |
 | What this **person** likes better | A source picked by hand, against the one automatic mode would have played | Profile | 14 points at most between two sources, about a step of picture; nothing for one that fails |

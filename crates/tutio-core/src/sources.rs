@@ -68,9 +68,13 @@ impl Ask<'_> {
         key(self.addons, self.kind, self.id)
     }
 
-    /// Whether there is nothing at all to try in `found`, whatever failed already.
+    /// Whether there is nothing at all to try in `found`, whatever failed already or was too heavy.
     fn has_none(&self, found: &[Found]) -> bool {
-        batch(found, &History::default(), self.prefs, &[], self.browser).is_empty()
+        let prefs = Prefs {
+            too_heavy: None,
+            ..self.prefs.clone()
+        };
+        batch(found, &History::default(), &prefs, &[], self.browser).is_empty()
     }
 
     /// Whether a browser's `<video>` plays the source (the apps play them all).
@@ -585,8 +589,10 @@ pub enum Went {
     /// Its file came, and this device can't show it.
     Undecoded,
     /// It played, and this device can't keep up with its picture, whoever decodes it (Decoder
-    /// AutoTune).
+    /// AutoTune): the film before it said so too.
     TooHeavy,
+    /// It didn't this time: it may just have been busy.
+    MaybeTooHeavy,
     /// It doesn't fit on this device, or only plays from its start: only the file is to blame.
     TooBig,
 }
@@ -619,7 +625,7 @@ impl Report<'_> {
             Went::Played => vec![event(What::Played, 0)],
             Went::Failed => vec![event(What::Dropped, 0)],
             Went::Broke => vec![event(What::Broke, 0)],
-            Went::Undecoded | Went::TooHeavy | Went::TooBig => Vec::new(),
+            Went::Undecoded | Went::TooHeavy | Went::MaybeTooHeavy | Went::TooBig => Vec::new(),
         }
     }
 
@@ -628,10 +634,12 @@ impl Report<'_> {
             Went::Played => Start::Played(self.ms),
             Went::Failed | Went::Broke => Start::Failed,
             Went::Undecoded => Start::Undecoded,
-            Went::TooHeavy => {
+            Went::TooHeavy | Went::MaybeTooHeavy => {
                 let traits = autopick::traits(&self.source.stream);
                 let known = history(store, here);
-                return store.record_heard(&learn::heavy_lessons(&known, &traits, here.mobile));
+                let sure = self.went == Went::TooHeavy;
+                let lessons = learn::heavy_lessons(&known, &traits, here.mobile, sure);
+                return store.record_heard(&lessons);
             }
             Went::TooBig => return Ok(()),
         };
@@ -835,6 +843,50 @@ mod tests {
     }
 
     /// The same broken server, night after night, costs its add-on one failure.
+    /// The best picture was asked for, and 4K was too heavy once: the device may just have been busy, so
+    /// the next title still opens in 4K. Twice in a row, and the one after that opens in 1080p; also
+    /// where ten of them had played.
+    #[test]
+    fn a_format_is_avoided_once_a_second_film_was_too_heavy() {
+        let stream = |label: &str| -> Stream {
+            let url = format!("https://a/{label}.mkv");
+            serde_json::from_value(serde_json::json!({ "title": label, "url": url })).unwrap()
+        };
+        let found = [Found {
+            addon_url: "https://a/manifest.json".into(),
+            addon_name: "A".into(),
+            position: 0,
+            streams: vec![
+                stream("Film.2160p.WEB-DL.HEVC.10bit"),
+                stream("Film.1080p.WEB-DL.H264"),
+            ],
+        }];
+        let prefs = Prefs {
+            quality: autopick::Quality::Best,
+            ..Prefs::default()
+        };
+        let here = Here::default();
+        for played in [0, 10] {
+            let store = Store::open_in_memory().unwrap();
+            let ranked = || autopick::rank(&found, &history(&store, &here), &prefs);
+            let tell = |source: &Candidate, went| {
+                let ms = 900;
+                Report { source, went, ms }.teach(&store, &here).unwrap();
+            };
+            let uhd = ranked()[0].clone();
+            let hd = ranked()[1].clone();
+            for _ in 0..played {
+                tell(&uhd, Went::Played);
+            }
+            for (went, next) in [(Went::MaybeTooHeavy, 2160), (Went::TooHeavy, 1080)] {
+                tell(&uhd, Went::Played);
+                tell(&uhd, went);
+                tell(&hd, Went::Played);
+                assert_eq!(ranked()[0].resolution, next, "{went:?} after {played}");
+            }
+        }
+    }
+
     #[test]
     fn a_broken_server_counts_once_against_its_add_on() {
         let store = Store::open_in_memory().unwrap();

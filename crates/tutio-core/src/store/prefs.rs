@@ -54,6 +54,9 @@ fn lay_over(saved: &mut Map<String, Value>, changes: Map<String, Value>) -> bool
     changed
 }
 
+/// Whether the graphics card may decode (Decoder AutoTune); on unless it says otherwise.
+const HWDEC: &str = "hwdec";
+
 /// Takes the person's fields out of a saved `player` object: what an older version kept on the
 /// device, and what a backup of that version carries.
 pub(crate) fn split_old_player(json: &str) -> Option<(Map<String, Value>, String)> {
@@ -134,7 +137,11 @@ impl Store {
         self.atomically(|| {
             self.save_profile_prefs(profile, own)?;
             let mut saved = self.object_setting(keys::PLAYER)?;
+            let card_was_off = saved.get(HWDEC) == Some(&Value::Bool(false));
             if lay_over(&mut saved, device) {
+                if card_was_off && saved.get(HWDEC) != Some(&Value::Bool(false)) {
+                    self.forget_formats()?;
+                }
                 self.set_setting(keys::PLAYER, &Value::Object(saved).to_string())?;
             }
             Ok(())

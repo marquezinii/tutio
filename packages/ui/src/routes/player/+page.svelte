@@ -47,7 +47,7 @@
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { RunWatch } from "#lib/player/run.ts";
   import { SeamlessFailover, onWait } from "#lib/player/failover.ts";
-  import { lighter, type TooHeavy } from "#lib/player/frames.ts";
+  import type { Overwhelmed } from "#lib/player/frames.ts";
   import { Runway, STALL_AFTER_MS, SWITCH_AFTER_MS, StallWatch } from "#lib/player/stall.ts";
   import { DubChoice, wantedRegion } from "#lib/player/audio.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
@@ -271,8 +271,8 @@
   // page opens the sources and tells how they go (docs/seamless-failover.md).
   let current = $state<Candidate | null>(null);
   let attempt = 0;
-  const failover = new SeamlessFailover(async (left, beside, ahead) =>
-    request ? api.autoSources(request.meta.type, request.videoId, left, request.binge ?? null, runtimeMins ?? null, beside, ahead) : [],
+  const failover = new SeamlessFailover(async (left, beside, ahead, tooHeavy) =>
+    request ? api.autoSources(request.meta.type, request.videoId, left, request.binge ?? null, runtimeMins ?? null, beside, ahead, tooHeavy) : [],
   );
   // The last picture of the source that failed stays until the next one has its own: the player
   // was not stopped, only paused, and whoever opens the next source replaces it.
@@ -422,16 +422,15 @@
 
   /** This device can't keep up with the picture, whoever decodes it (docs/decoder-autotune.md):
    * automatic mode goes on with a lighter one, if there is one. What was picked by hand stays. */
-  async function tooHeavy(picture: TooHeavy) {
+  async function tooHeavy({ lines, codec, sure }: Overwhelmed) {
     const source = current;
     const mine = attempt;
     if (!source || !request || !gotPicture || exiting || ending) return;
-    // First, so that who comes next is chosen with it known.
-    await api.sourceReport(source, "too_heavy");
+    await api.sourceReport(source, sure ? "too_heavy" : "maybe_too_heavy");
     if (automatic && !pickedByHand() && failover.leavesSlow && !LIVE_TYPES.has(request.meta.type)) {
-      await failover.prepare(source, true);
+      await failover.prepare(source, { lines, codec, stream: source.stream });
       if (mine !== attempt || exiting || ending) return;
-      if (failover.first && lighter(failover.first, picture)) {
+      if (failover.ready) {
         failover.slowChanges++;
         return void failed(t("player.tooHeavy"), { blame: "nobody" });
       }
@@ -1222,7 +1221,7 @@
             if (e.value === true) flash("volume", t("sound.passthroughRefused"), 4000);
             break;
           case "decoder-overwhelmed":
-            if (e.value) void tooHeavy(e.value as TooHeavy);
+            if (e.value) void tooHeavy(e.value as Overwhelmed);
             break;
           case "track-list": {
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];

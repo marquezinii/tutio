@@ -2,7 +2,7 @@
 //! device, and the reports that teach the ranking what plays here.
 
 use tauri::{AppHandle, Manager};
-use tutio_core::autopick::{Binge, Candidate, Prefs, Timing};
+use tutio_core::autopick::{Binge, Candidate, Prefs, Timing, TooHeavy};
 use tutio_core::health::AddonHealth;
 use tutio_core::rt::BoxFuture;
 use tutio_core::sources::{self, Ask, PickedFor, Report, Watched, Went};
@@ -36,7 +36,8 @@ pub(super) fn in_background(app: &AppHandle) -> impl Fn(BoxFuture<()>) + use<> {
 /// device. Links in `exclude` (already tried) are left out. `binge`: the link the previous
 /// episode played from, so the next one prefers the same release. `minutes`: how long the title
 /// lasts, when its page said. `beside`: the source the player still has open; `ahead`: this only
-/// finds who could take over from it (Seamless Failover, `docs/seamless-failover.md`).
+/// finds who could take over from it (Seamless Failover, `docs/seamless-failover.md`). `too_heavy`:
+/// what this device didn't keep up with, so that only lighter ones come (Decoder AutoTune).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // The page's own, by name.
 pub async fn auto_sources(
@@ -49,10 +50,12 @@ pub async fn auto_sources(
     minutes: Option<f64>,
     beside: Option<Stream>,
     ahead: Option<bool>,
+    too_heavy: Option<TooHeavy>,
 ) -> CmdResult<Vec<Candidate>> {
     state.check_kids_title(&kind, &id).await?;
     let mut prefs = prefs_for(&state, &id, binge);
     prefs.secs = minutes.map(|m| m * 60.0);
+    prefs.too_heavy = too_heavy;
     let addons = state.enabled_addons().await;
     let down = sources::down(&state.store, &state.client, &addons);
     let ask = Ask {

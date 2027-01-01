@@ -6,10 +6,13 @@ describe("what Settings says of decoding on this computer", () => {
     const saved = {
       machine: "a card 1.2 | mpv",
       kinds: {
-        "h264 1080 30": { cpu: false, light: true, fits: true, left: false, crashed: false, at: 1 },
+        "h264 1080 30": { cpu: false, light: true, fits: true, left: false, crashed: false, sure: true, at: 1 },
         "av1 2160 30": { cpu: false, light: false, fits: true, left: true, crashed: false, at: 1 },
-        "hevc 2160 60": { cpu: false, light: false, fits: false, left: false, crashed: false, at: 1 },
-        "hevc 2160 30": { cpu: true, light: true, fits: true, left: false, crashed: false, at: 1 },
+        "hevc 2160 60": { cpu: false, light: false, fits: false, left: false, crashed: false, sure: true, at: 1 },
+        "hevc 2160 30": { cpu: true, light: true, fits: true, left: false, crashed: false, sure: true, at: 1 },
+        // One film alone: the next one opens the usual way again.
+        "av1 1080 30": { cpu: true, light: false, fits: true, left: false, crashed: false, sure: false, at: 1 },
+        "h264 2160 30": { cpu: false, light: false, fits: false, left: false, crashed: false, sure: false, at: 1 },
         "vp9 720 30": { cpu: false, light: false, fits: true, left: false, crashed: false, at: 1 },
       },
     };

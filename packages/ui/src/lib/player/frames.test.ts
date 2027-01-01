@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Candidate } from "../types";
-import { FrameWatch, type Going, lighter, linesOf } from "./frames";
+import { FrameWatch, type Going, linesOf } from "./frames";
 
 /** Looks at a film once a second; `loses(s)`: the share of its 24 frames lost in second `s`. Answers when
  * it was told that the device doesn't keep up, in seconds. */
@@ -17,14 +16,15 @@ function watch(secs: number, loses: (s: number) => number, going: (s: number) =>
 }
 
 describe("a browser that may not keep up with a film (docs/decoder-autotune.md)", () => {
-  it("says nothing of one that does, nor of a frame lost now and then", () => {
+  it("says nothing of one that does, nor of a few frames lost: no other source is worth the change", () => {
     expect(watch(3600, () => 0)).toEqual([]);
+    expect(watch(3600, () => 2 / 24)).toEqual([]);
     expect(watch(3600, (s) => (s % 2 ? 1 / 24 : 0))).toEqual([]);
   });
 
   it("says once, sooner the more it loses, that it doesn't", () => {
     expect(watch(600, () => 0.75)).toEqual([6]);
-    expect(watch(600, () => 1 / 3)).toEqual([11]);
+    expect(watch(600, () => 1 / 3)).toEqual([14]);
   });
 
   it("lets a moment pass when the device was busy, and what opens or jumps settle", () => {
@@ -41,7 +41,7 @@ describe("a browser that may not keep up with a film (docs/decoder-autotune.md)"
   // in three, and then a second or five "waiting", with ten seconds loaded.
   it("counts the stops of a film that has all it needs, if it loses frames too", () => {
     const stops = (s: number): Going => (s % 5 > 2 ? "stuck" : "runs");
-    expect(watch(600, () => 2 / 3, stops)).toEqual([5]);
+    expect(watch(600, () => 2 / 3, stops)).toEqual([6]);
     expect(watch(600, () => 0, stops)).toEqual([]);
   });
 
@@ -50,21 +50,9 @@ describe("a browser that may not keep up with a film (docs/decoder-autotune.md)"
   });
 });
 
-describe("what goes on for a picture too heavy", () => {
-  const of = (resolution: number) => ({ resolution }) as Candidate;
-
-  it("is smaller, or of the same size where the codec may be what was heavy", () => {
-    const uhd = { lines: 2160, codec: "hevc" };
-    expect([2160, 1440, 1080, 0].map((r) => lighter(of(r), uhd))).toEqual([false, true, true, false]);
-    expect(lighter(of(1080), { lines: 1080, codec: "av1" })).toBe(true);
-    expect(lighter(of(1080), { lines: 1080, codec: "h264" })).toBe(false);
-    expect(lighter(of(1080), { lines: 1080, codec: "" })).toBe(false);
-  });
-
-  it("goes by the area of the picture", () => {
-    expect(linesOf(3840, 1600)).toBe(2160);
-    expect(linesOf(2560, 1440)).toBe(1440);
-    expect(linesOf(1920, 800)).toBe(1080);
-    expect(linesOf(1280, 720)).toBe(720);
-  });
+it("a picture's size goes by its area", () => {
+  expect(linesOf(3840, 1600)).toBe(2160);
+  expect(linesOf(2560, 1440)).toBe(1440);
+  expect(linesOf(1920, 800)).toBe(1080);
+  expect(linesOf(1280, 720)).toBe(720);
 });

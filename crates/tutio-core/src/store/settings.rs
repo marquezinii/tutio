@@ -20,6 +20,10 @@ impl Store {
         if key == crate::keys::LANGUAGE {
             self.keep_rating_language(value)?;
         }
+        // "Test again", in Settings.
+        if key == crate::keys::DECODER && value.is_empty() {
+            self.forget_formats()?;
+        }
         // Only `account.*` keys travel to the cloud; the rest is per device.
         let account = crate::keys::is_account(key);
         self.conn.execute(

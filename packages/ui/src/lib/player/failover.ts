@@ -2,7 +2,7 @@
 // the film, by itself and as soon as it can (docs/seamless-failover.md). Here is the line of sources
 // and who comes next; stall.ts and run.ts notice the trouble, and routes/player opens the sources.
 import { isTorrentStream, streamKey } from "../playback.svelte";
-import type { Candidate, Stream } from "../types";
+import type { Candidate, Stream, TooHeavy } from "../types";
 import { PREPARE_AFTER_MS, STALL_AFTER_MS, SWITCH_AFTER_MS } from "./stall";
 
 /** How many sources automatic mode tries before it says that none works. */
@@ -35,8 +35,8 @@ export function onWait(ms: number, { ready, jump, slow }: { ready: boolean; jump
 }
 
 /** The best sources but those in `left` (by `streamKey`). `beside`: the one the player still has
- * open meanwhile. `ahead`: chosen for later, nothing opens yet. */
-type Ask = (left: string[], beside: Stream | null, ahead: boolean) => Promise<Candidate[]>;
+ * open meanwhile. `ahead`: chosen for later, nothing opens yet. `tooHeavy`: only lighter ones than this. */
+type Ask = (left: string[], beside: Stream | null, ahead: boolean, tooHeavy: TooHeavy | null) => Promise<Candidate[]>;
 
 /** The source to open now. `back`: it played well before, and none of the others did. */
 export interface Step {
@@ -67,6 +67,8 @@ export class SeamlessFailover {
   /** The first that only plays from its start, and whether nothing better is left. */
   private fromStart: Candidate | null = null;
   private anyPlace = false;
+  /** What this device didn't keep up with of this title: lighter ones come first from then on. */
+  private tooHeavy: TooHeavy | null = null;
   /** How often the film left a source only for being slow. */
   slowChanges = 0;
 
@@ -77,7 +79,7 @@ export class SeamlessFailover {
     this.tried.length = this.passed.length = 0;
     this.queue = [...first];
     this.engineDown = this.anyPlace = false;
-    this.searchError = this.foundAt = this.best = this.fromStart = null;
+    this.searchError = this.foundAt = this.best = this.fromStart = this.tooHeavy = null;
     this.reopened = this.wentBack = "";
     this.slowChanges = this.restsUntil = 0;
   }
@@ -91,11 +93,6 @@ export class SeamlessFailover {
   /** Whether there is a source to try without asking anybody. */
   get lined(): boolean {
     return this.queue.length > 0;
-  }
-
-  /** Who takes over, where somebody is `ready` to. */
-  get first(): Candidate | null {
-    return this.ready ? this.queue[0] : null;
   }
 
   /** Whether another source was found to take over, lately enough to count on. */
@@ -133,7 +130,7 @@ export class SeamlessFailover {
     // The source the title was opened with goes first.
     if (this.tried.length >= MAX_TRIES || (this.queue.length && !this.tried.length)) return;
     this.searchError = null;
-    const asked = this.ask(this.known(), held, false).catch((e) => {
+    const asked = this.find(held, false).catch((e) => {
       if (search === this.searches) this.searchError = e;
       return [];
     });
@@ -145,6 +142,12 @@ export class SeamlessFailover {
 
   private known(): string[] {
     return [...this.tried, ...this.passed];
+  }
+
+  /** Any other will do where no lighter one is left: a film that loses frames is better than none. */
+  private async find(beside: Stream | null, ahead: boolean): Promise<Candidate[]> {
+    const found = await this.ask(this.known(), beside, ahead, this.tooHeavy);
+    return found.length || !this.tooHeavy ? found : this.ask(this.known(), beside, ahead, null);
   }
 
   /** Without their engine, torrents leave the front of the line. Answers whether any did. */
@@ -171,14 +174,20 @@ export class SeamlessFailover {
   /**
    * Finds who would take over from `playing`, which is in trouble but not over: chosen now, and its
    * file looked at, the change takes a moment instead of a search. Asked at every sign of trouble,
-   * it asks the add-ons once, or a little later again when nobody came. `anew`: something was learned
-   * since that changes who comes first.
+   * it asks the add-ons once, or a little later again when nobody came. `tooHeavy`: this device doesn't
+   * keep up with its picture, so only a lighter one is worth the change.
    */
-  async prepare(playing: Candidate, anew = false): Promise<void> {
-    if (this.tried.length >= MAX_TRIES || (!anew && Date.now() < this.restsUntil)) return;
+  async prepare(playing: Candidate, tooHeavy: TooHeavy | null = null): Promise<void> {
+    if (this.tried.length >= MAX_TRIES || (!tooHeavy && Date.now() < this.restsUntil)) return;
     this.restsUntil = Date.now() + READY_FOR_MS;
     const search = this.searches;
-    const found = await this.ask(this.known(), playing.stream, true).catch(() => []);
+    if (tooHeavy) {
+      this.tooHeavy = tooHeavy;
+      // Who was ready for another trouble may be as heavy.
+      this.foundAt = null;
+    }
+    const asked = tooHeavy ? this.ask(this.known(), playing.stream, true, tooHeavy) : this.find(playing.stream, true);
+    const found = await asked.catch(() => []);
     const plays = this.engineDown ? found.filter((c) => !isTorrentStream(c.stream)) : found;
     if (search !== this.searches) return;
     if (!plays.length) {

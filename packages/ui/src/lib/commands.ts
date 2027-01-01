@@ -45,6 +45,7 @@ import type {
   PickedFor,
   Watched,
   Went,
+  TooHeavy,
 } from "./types";
 
 /** What the player is doing when it saves a position, for Trakt and SIMKL. */
@@ -207,7 +208,7 @@ export type Commands = {
   open_link: Cmd<{ url: string }, void>;
   app_ready: Cmd<{ stage: string }, void>;
   start_error: Cmd<None, string | null>;
-  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null; minutes: number | null; beside: Stream | null; ahead: boolean }, Candidate[]>;
+  auto_sources: Cmd<{ kind: string; id: string; exclude: string[] | null; binge: Binge | null; minutes: number | null; beside: Stream | null; ahead: boolean; tooHeavy: TooHeavy | null }, Candidate[]>;
   addons_answer: Cmd<None, boolean>;
   prefetch_sources: Cmd<{ kind: string; id: string }, number>;
   source_report: Cmd<{ source: Candidate; went: Went; ms: number; pickedFor: PickedFor | null }, void>;

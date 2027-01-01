@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { streamKey } from "../playback.svelte";
-import type { Candidate, Stream } from "../types";
+import type { Candidate, Stream, TooHeavy } from "../types";
 import { MAX_TRIES, READY_FOR_MS, SeamlessFailover, onWait } from "./failover";
 import { PREPARE_AFTER_MS, STALL_AFTER_MS, SWITCH_AFTER_MS } from "./stall";
 
@@ -19,7 +19,7 @@ const [a, b, c] = ["a", "b", "c"].map((n) => source(n));
 
 /** What the add-ons have, best first; `ask` leaves out what it is told to, as the core does. */
 let have: Candidate[];
-let asked: { left: string[]; beside: Stream | null; ahead: boolean }[];
+let asked: { left: string[]; beside: Stream | null; ahead: boolean; tooHeavy?: TooHeavy }[];
 let answers: () => Promise<unknown>;
 let failover: SeamlessFailover;
 const next = async () => (await failover.next(true))?.source;
@@ -29,10 +29,10 @@ beforeEach(() => {
   have = [a, b, c];
   asked = [];
   answers = () => Promise.resolve();
-  failover = new SeamlessFailover(async (left, beside, ahead) => {
-    asked.push({ left, beside, ahead });
+  failover = new SeamlessFailover(async (left, beside, ahead, tooHeavy) => {
+    asked.push({ left, beside, ahead, ...(tooHeavy && { tooHeavy }) });
     await answers();
-    return have.filter((s) => !left.includes(streamKey(s.stream)));
+    return have.filter((s) => !left.includes(streamKey(s.stream)) && (!tooHeavy || s.resolution < tooHeavy.lines));
   });
 });
 afterEach(() => vi.useRealTimers());
@@ -224,6 +224,39 @@ describe("another source at the ready", () => {
     release();
     await preparing;
     expect(failover.ready).toBe(false);
+  });
+
+  describe("for a picture this device doesn't keep up with", () => {
+    const of = (name: string, resolution: number) => ({ ...source(name), resolution });
+    const [uhd, hd] = [of("uhd", 2160), of("hd", 1080)];
+    const tooHeavy = { lines: 2160, codec: "hevc", stream: a.stream };
+
+    it("is a lighter one, however far down the list, and still is when the change comes", async () => {
+      have = [a, uhd, hd];
+      await failover.prepare(a);
+      await failover.prepare(a, tooHeavy);
+      expect(failover.ready).toBe(true);
+      expect(await next()).toBe(hd);
+      expect(asked.map((q) => q.tooHeavy)).toEqual([undefined, tooHeavy, tooHeavy]);
+    });
+
+    it("is nobody where none is lighter, not even who was ready for another trouble", async () => {
+      have = [a, uhd];
+      await failover.prepare(a);
+      expect(failover.ready).toBe(true);
+      await failover.prepare(a, tooHeavy);
+      expect(failover.ready).toBe(false);
+      // Should the source fail after that, one as heavy is better than none.
+      expect(await next()).toBe(uhd);
+    });
+
+    it("is forgotten with the title", async () => {
+      await failover.prepare(a, tooHeavy);
+      failover.restart([]);
+      have = [uhd];
+      expect(await next()).toBe(uhd);
+      expect(asked.at(-1)).not.toHaveProperty("tooHeavy");
+    });
   });
 
   it("torrents are nobody when their engine is down", async () => {

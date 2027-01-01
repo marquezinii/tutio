@@ -134,6 +134,7 @@ impl Web {
         let ahead = arg::<Option<bool>>(a, "ahead")?.unwrap_or(false);
         let mut prefs = self.source_prefs(&id, binge);
         prefs.secs = minutes.map(|m| m * 60.0);
+        prefs.too_heavy = arg(a, "tooHeavy")?;
         let (addons, caps) = (self.enabled_addons(), self.caps());
         let down = sources::down(&self.store, &self.client, &addons);
         let ask = Ask {

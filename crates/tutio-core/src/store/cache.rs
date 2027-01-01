@@ -159,9 +159,18 @@ impl Store {
         })
     }
 
-    /// Keeps what Decoder AutoTune `learned` of this computer. When it starts over (another graphics
-    /// card or driver, or somebody asked for it in Settings), the formats automatic mode learned to
-    /// avoid here get another chance too.
+    /// The formats automatic mode learned to avoid on this device get another chance: who decodes them
+    /// changed, or is to be found out anew.
+    pub(super) fn forget_formats(&self) -> Result<()> {
+        for format in Format::ALL {
+            self.conn
+                .execute("DELETE FROM source_stats WHERE addon = ?1", [format.key()])?;
+        }
+        Ok(())
+    }
+
+    /// Keeps what Decoder AutoTune `learned` of this computer. Learned on another graphics card or
+    /// driver, it starts over, and so do the formats.
     pub fn keep_decoding(&self, learned: &str) -> Result<()> {
         let machine = |json: &str| -> Option<String> {
             let kept: serde_json::Value = serde_json::from_str(json).ok()?;
@@ -169,11 +178,8 @@ impl Store {
         };
         self.atomically(|| {
             let before = self.setting(keys::DECODER)?;
-            if before.is_some_and(|b| machine(&b) != machine(learned)) {
-                for format in Format::ALL {
-                    self.conn
-                        .execute("DELETE FROM source_stats WHERE addon = ?1", [format.key()])?;
-                }
+            if before.is_some_and(|b| !b.is_empty() && machine(&b) != machine(learned)) {
+                self.forget_formats()?;
             }
             self.set_setting(keys::DECODER, learned)
         })
@@ -321,12 +327,24 @@ mod tests {
         assert!(knows(&s));
         s.keep_decoding(r#"{"machine":"new","kinds":{}}"#).unwrap();
         assert!(!knows(&s));
-        // "Test again", in Settings.
+        // "Test again", in Settings: at once, or the next title would still be chosen without them.
         avoided(&s);
         s.set_setting(keys::DECODER, "").unwrap();
-        s.keep_decoding(old).unwrap();
         assert!(!knows(&s));
+        s.keep_decoding(old).unwrap();
         assert_eq!(s.setting(keys::DECODER).unwrap().as_deref(), Some(old));
+        // What the processor alone didn't keep up with says nothing once the graphics card is back.
+        let switch = |on: bool| {
+            let changes = serde_json::json!({ "hwdec": on });
+            s.save_player_prefs(ME, changes.as_object().unwrap().clone())
+                .unwrap();
+        };
+        switch(false);
+        avoided(&s);
+        switch(false);
+        assert!(knows(&s));
+        switch(true);
+        assert!(!knows(&s));
     }
 
     #[test]

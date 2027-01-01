@@ -30,6 +30,7 @@ import type {
   PickedFor,
   Watched,
   Went,
+  TooHeavy,
 } from "./types";
 
 /** True inside the desktop app; false when the UI is opened in a plain browser (dev preview). */
@@ -240,10 +241,11 @@ export const api = {
    * Automatic mode: every addon's links for `id`, best first, without the ones in `exclude`
    * (already tried). `binge`: the link the previous episode played from. `minutes`: how long the
    * title lasts, when its page said. `beside`: the source playing meanwhile, when this only finds
-   * who could take over from it (`player/failover.ts`).
+   * who could take over from it (`player/failover.ts`). `tooHeavy`: what this device didn't keep up
+   * with, so that only lighter ones come.
    */
-  autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null, minutes: number | null = null, beside: Stream | null = null, ahead = false) =>
-    invoke("auto_sources", { kind: type, id, exclude, binge, minutes, beside, ahead }),
+  autoSources: (type: string, id: string, exclude: string[] = [], binge: Binge | null = null, minutes: number | null = null, beside: Stream | null = null, ahead = false, tooHeavy: TooHeavy | null = null) =>
+    invoke("auto_sources", { kind: type, id, exclude, binge, minutes, beside, ahead, tooHeavy }),
   /** Whether anything answers out there; a check that can't be made says yes (nobody waits on it). */
   addonsAnswer: () => invoke("addons_answer").catch(() => true),
   /** Gather `id`'s links ahead of time (the title whose page is open, or the next episode during

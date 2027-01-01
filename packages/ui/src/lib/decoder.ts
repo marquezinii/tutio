@@ -14,7 +14,8 @@ export interface Decoded {
 const CODECS: Record<string, string> = { h264: "H.264", hevc: "HEVC", mpeg2video: "MPEG-2", mpeg4: "MPEG-4" };
 const SIZES: Record<string, string> = { "2160": "4K" };
 
-/** One line for each kind of film, the heaviest first. What can't be read is left out. */
+/** One line for each kind of film, the heaviest first. Left out: what can't be read, and another way than the
+ * usual one that the next film has still to confirm (`sure`), since it won't open that way. */
 export function decodedHere(saved: string | null): Decoded[] {
   let kinds: unknown;
   try {
@@ -23,9 +24,9 @@ export function decodedHere(saved: string | null): Decoded[] {
     return [];
   }
   if (!kinds || typeof kinds !== "object") return [];
-  return Object.entries(kinds as Record<string, Partial<Record<"cpu" | "light" | "left" | "fits", boolean>> | null>)
+  return Object.entries(kinds as Record<string, Partial<Record<"cpu" | "light" | "left" | "fits" | "sure", boolean>> | null>)
     .map(([kind, how]) => ({ parts: kind.split(" "), how }))
-    .filter(({ parts, how }) => parts.length === 3 && !!how && typeof how === "object")
+    .filter(({ parts, how }) => parts.length === 3 && !!how && typeof how === "object" && (how.sure || !(how.cpu || how.light || how.fits === false)))
     .sort((a, b) => Number(b.parts[1]) - Number(a.parts[1]) || Number(b.parts[2]) - Number(a.parts[2]) || a.parts[0].localeCompare(b.parts[0]))
     .map(({ parts: [codec, lines, fps], how }) => {
       const who = how!.cpu || how!.left ? "processor" : "card";

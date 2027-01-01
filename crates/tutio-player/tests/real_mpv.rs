@@ -819,10 +819,13 @@ fn a_film_opens_the_way_that_keeps_up_with_it_here() {
 
     let now = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_secs();
     known["kinds"][&kind] =
-        serde_json::json!({ "cpu": true, "light": true, "fits": true, "at": now });
+        serde_json::json!({ "cpu": true, "light": true, "fits": true, "sure": true, "at": now });
     p.remember_decoding(&known.to_string());
     let restarted = |e: &PlayerEvent| *e == PlayerEvent::PlaybackRestart;
+    let ended = |e: &PlayerEvent| matches!(e, PlayerEvent::EndFile { .. });
     p.load(CLIP, None).unwrap();
+    // What the first film had still to say is not the second's.
+    wait_for(&rx, 20, "the end of the first film", ended);
     wait_for(&rx, 20, "the picture", |e| *e == PlayerEvent::FileLoaded);
     wait_for(&rx, 20, "the picture", restarted);
     assert_eq!(get("hwdec"), "no");
@@ -835,10 +838,30 @@ fn a_film_opens_the_way_that_keeps_up_with_it_here() {
     known["kinds"] = serde_json::json!({});
     p.remember_decoding(&known.to_string());
     p.load(other, None).unwrap();
+    wait_for(&rx, 20, "the end of the second film", ended);
     wait_for(&rx, 20, "the other film", |e| *e == PlayerEvent::FileLoaded);
     wait_for(&rx, 20, "the other film", restarted);
     assert_eq!(get("hwdec"), "auto-safe");
     assert_eq!(["scale", "dither", "hdr-compute-peak"].map(get), full);
+}
+
+/// Paused and on again within a second, it is further behind than it should be, and lost nothing.
+#[test]
+fn short_pauses_change_nothing_of_the_picture() {
+    let Some((p, rx)) = player() else { return };
+    let get = |name| p.get_property(name).unwrap().unwrap();
+    let full = ["hwdec", "scale"].map(get);
+    p.load("av://lavfi:testsrc=duration=60:size=640x360:rate=24", None)
+        .unwrap();
+    wait_for_position(&rx, 2.5);
+    // Out of step with the looks at the film, one a second: most start and end between two of them.
+    for _ in 0..10 {
+        p.set_property("pause", "yes").unwrap();
+        std::thread::sleep(Duration::from_millis(350));
+        p.set_property("pause", "no").unwrap();
+        std::thread::sleep(Duration::from_millis(900));
+    }
+    assert_eq!(["hwdec", "scale"].map(get), full);
 }
 
 /// A film this computer can't keep up with, whoever decodes it: made slow by a filter, which mpv
