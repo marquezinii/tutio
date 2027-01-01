@@ -406,6 +406,7 @@ pub async fn wind_down(app: &AppHandle) {
             }),
         )
         .await;
+        state.closed_well();
     }
     stop_torrents(app).await;
 }

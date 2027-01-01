@@ -10,6 +10,7 @@
 // send CORS headers. Only a sound mode changes that, and only for a host that turned out to send
 // them (`Way`, webSound.ts).
 import type { BufferAsk } from "./player/buffer";
+import { FrameWatch, type Going, LOOK_MS, linesOf, PLENTY_SECS } from "./player/frames";
 import { soundMode } from "./player/sound";
 import type { SoundShape } from "./player/soundDsp";
 import { readPlayerPrefs } from "./saved";
@@ -693,6 +694,7 @@ function unload(v: HTMLVideoElement) {
   stopFilling();
   speed = 1;
   swapping = false;
+  clearInterval(frames);
   v.removeAttribute("src");
   v.load();
 }
@@ -811,8 +813,32 @@ export async function webPlay(stream: Stream, resumeAt: number | null, kind: str
   await applySound(mine).catch(() => {});
   if (mine !== generation) throw "cancelled";
   start(element(), mine);
+  watchFrames();
   addSubtitles(stream, kind, videoId, mine);
   return { url: stream.url, fileName: stream.behaviorHints.filename ?? null };
+}
+
+let frames: ReturnType<typeof setInterval> | undefined;
+
+/** Looks whether this browser keeps up with the film's picture (Decoder AutoTune, player/frames.ts). */
+function watchFrames() {
+  const film = new FrameWatch();
+  clearInterval(frames);
+  frames = setInterval(() => {
+    const v = video;
+    const count = v?.getVideoPlaybackQuality?.();
+    if (!v || !count) return;
+    if (film.look({ total: count.totalVideoFrames, dropped: count.droppedVideoFrames, going: going(v) }))
+      prop("decoder-overwhelmed", { lines: linesOf(v.videoWidth, v.videoHeight), codec: "" });
+  }, LOOK_MS);
+}
+
+function going(v: HTMLVideoElement): Going {
+  // Out of sight nothing is drawn, and at another speed there are other frames to lose.
+  const seen = !document.hidden || document.pictureInPictureElement === v;
+  if (!seen || !shownPicture || swapping || v.paused || v.seeking || v.ended || speed !== 1) return "off";
+  if (!dry && !filling) return "runs";
+  return driedAt - v.currentTime >= PLENTY_SECS ? "stuck" : "waits";
 }
 
 /** Plays; where the browser refuses sound before a click on this page, plays muted instead (the

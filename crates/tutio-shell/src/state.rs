@@ -295,6 +295,21 @@ impl AppState {
         self.store.lock().unwrap().setting(key).ok().flatten()
     }
 
+    /// Keeps what Decoder AutoTune learned of this computer, as the player tells it; it gets it back
+    /// before every film (`apply_player_prefs`).
+    pub fn keep_decoding(&self, learned: &str) {
+        if let Err(e) = self.store.lock().unwrap().keep_decoding(learned) {
+            tracing::warn!(error = %e, "could not keep what was learned of decoding here");
+        }
+    }
+
+    /// The player was stopped for Tutio to close, or to be updated (`Store::closed_well`).
+    pub fn closed_well(&self) {
+        if let Err(e) = self.store.lock().unwrap().closed_well() {
+            tracing::warn!(error = %e, "could not note that the player closed well");
+        }
+    }
+
     /// The language of whoever is using Tutio (`Store::language`); empty until one is settled.
     pub fn language(&self) -> String {
         let active = self.profile();

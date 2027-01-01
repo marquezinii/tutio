@@ -271,6 +271,11 @@ The next episode's **Source** chosen, opened and its beginning loaded behind the
 to end, so it starts as soon as it is wanted. Only in **Automatic mode**.
 _Avoid_: prefetch (that is its first step, gathering the sources), autoplay
 
+**Decoder AutoTune** (decodificação ajustada ao aparelho):
+Who decodes a film (graphics card or processor) and how it is drawn, found out on each **Device** for each
+kind of film (codec, size, frames a second) by the frames it loses while it plays, and remembered there.
+_Avoid_: benchmark, hardware acceleration (that is only one of its choices)
+
 **Source history** (histórico das fontes):
 What one **Device** has learned about how each **Add-on**'s **Sources** played there, fading
 with time; it shapes the next ranking. It never leaves the device.

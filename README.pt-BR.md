@@ -123,6 +123,10 @@ depois de uma parada, espera ter o bastante para não parar de novo em seguida.
 O **Predictive Preloading** deixa o próximo episódio pronto antes de o atual acabar: acha a fonte, abre e começa
 a carregar por trás do filme, quando ele já tem tudo de que precisa. Aí o próximo começa na hora.
 
+O **Decoder AutoTune** acha o melhor jeito de tocar cada tipo de filme no seu computador. Se um perde quadros, ele
+separa o que é lento, decodificar ou desenhar, troca o certo com o filme tocando e lembra disso. Quando nada no
+aparelho dá conta, o modo automático segue com uma fonte mais leve.
+
 O **Source Health Engine** mostra de quem é a culpa. A página Addons diz como cada addon de fontes foi nos
 últimos 30 dias: quantas vezes e em quanto tempo respondeu, o que deu errado e como as fontes dele
 tocaram. O modo automático não espera por um que está fora do ar. Nada disso sai do seu aparelho.

@@ -449,6 +449,18 @@ const SLOWLY = 0.4;
 const breaks = (page: Page, how: "fail" | "cutShort" = "fail") => page.evaluate((how) => (window as unknown as Mock).tutioMock[how](), how);
 const mock = (page: Page, what: "dead" | "silent" | "startsOver" | "sources", ...args: (number | boolean)[]) =>
   page.evaluate(([what, args]) => (window as unknown as { tutioMock: Record<string, (...a: unknown[]) => void> }).tutioMock[what](...args), [what, args] as const);
+/** As the list of sources does it (the stand-in backend lists none). */
+async function pickByHand(page: Page, lines: number) {
+  await page.evaluate(async (lines) => {
+    const { queuePlayback } = await import("/src/lib/playback.svelte.ts" as string);
+    const stream = { url: `https://example.invalid/preview-${lines}.mkv`, name: `Preview\n${lines}p`, sources: [], subtitles: [], behaviorHints: { notWebReady: false } };
+    queuePlayback({ stream, addonUrl: "mock://preview", addonName: "Preview", picked: true, meta: { id: "tt1", type: "movie", name: "Film", genres: [] }, videoId: "tt1" });
+    const link = document.body.appendChild(document.createElement("a"));
+    link.href = "/player";
+    link.click();
+  }, lines);
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+}
 const tracksAgain = (page: Page) => page.evaluate(() => (window as unknown as Mock).tutioMock.tracks());
 
 test("the timeline under the focus tells a screen reader of the jumps, not of every second", async ({ page }) => {
@@ -660,6 +672,52 @@ test("a wait the person caused is not the connection's: it is short, and nothing
   expect(await asked()).toEqual({ ahead: "more", wait: 4 });
 });
 
+// Decoder AutoTune (docs/decoder-autotune.md): which decoder a film gets is the player's own business
+// (crates/tutio-player/src/tune.rs); the page hears of the one no decoder keeps up with.
+const tooHeavy = (page: Page, lines: number) => page.evaluate((n) => (window as unknown as Mock).tutioMock.tooHeavy(n), lines);
+const tooHeavySaid = (page: Page) => page.getByRole("status").filter({ hasText: "This device can't keep up with this video" });
+
+test("a picture too heavy for this device gives way to a lighter one, at the same place", async ({ page }) => {
+  await playMock(page);
+  const { time } = await film(page);
+  await tooHeavy(page, 1080);
+  await expect.poll(async () => (await film(page)).starts).toEqual([0, time]);
+  await page.clock.runFor(3000);
+  await expect(page.getByRole("button", { name: "Choose another source: Preview · 720p" })).toBeVisible();
+  // It isn't the add-on's fault.
+  expect((await film(page)).reports.filter((went) => went !== "played")).toEqual(["too_heavy"]);
+  // With nothing lighter left the film goes on as it can, and the person is told.
+  await page.clock.runFor(8000);
+  await tooHeavy(page, 720);
+  await expect(tooHeavySaid(page)).toBeVisible();
+  expect((await film(page)).starts).toHaveLength(2);
+});
+
+test("a source picked by hand stays, however heavy: the person is told", async ({ page }) => {
+  await page.clock.install();
+  await openHome(page);
+  await pickByHand(page, 1080);
+  await page.clock.runFor(8000);
+  await tooHeavy(page, 1080);
+  await expect(tooHeavySaid(page)).toBeVisible();
+  await page.clock.runFor(5000);
+  expect((await film(page)).starts).toEqual([0]);
+});
+
+test("Settings tell what plays best on this computer, and can have it tested again", async ({ page }) => {
+  await openHome(page);
+  await page.evaluate(async () => {
+    const { api } = await import("/src/lib/api.ts" as string);
+    await api.setSetting("decoder", JSON.stringify({ kinds: { "hevc 2160 60": { light: true, fits: true }, "av1 1080 30": { cpu: true, fits: true }, "h264 720 30": {} } }));
+  });
+  await page.locator('a[href="/settings"]').last().click();
+  const found = page.locator(".option", { hasText: "What works best on this computer" });
+  await expect(found.locator("small")).toHaveText(["HEVC 4K 60 fps: graphics card, with a lighter picture", "AV1 1080p: processor", "H.264 720p: graphics card"]);
+  await found.getByRole("button", { name: "Test again" }).click();
+  await expect(found).toHaveCount(0);
+  await expect(page.getByText("The next videos will be tested again.")).toBeVisible();
+});
+
 test("a source that sends again keeps the film, however often it stopped", async ({ page }) => {
   await playMock(page);
   for (let i = 0; i < 4; i++) {
@@ -832,16 +890,7 @@ test("a film whose connection ended goes on by itself on the next source", async
 test("in automatic mode, a source picked by hand gets its half minute", async ({ page }) => {
   await page.clock.install();
   await openHome(page);
-  // As the list of sources does it (the stand-in backend lists none).
-  await page.evaluate(async () => {
-    const { queuePlayback } = await import("/src/lib/playback.svelte.ts" as string);
-    const stream = { url: "https://example.invalid/preview-720.mkv", name: "Preview\n720p", sources: [], subtitles: [], behaviorHints: { notWebReady: false } };
-    queuePlayback({ stream, addonUrl: "mock://preview", addonName: "Preview", picked: true, meta: { id: "tt1", type: "movie", name: "Film", genres: [] }, videoId: "tt1" });
-    const link = document.body.appendChild(document.createElement("a"));
-    link.href = "/player";
-    link.click();
-  });
-  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await pickByHand(page, 720);
   await page.clock.runFor(8000);
   const time = await filmWaits(page);
   await page.clock.runFor(27_000);

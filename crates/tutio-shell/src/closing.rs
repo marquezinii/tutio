@@ -230,6 +230,7 @@ async fn drop_player(app: &AppHandle) {
         };
         if let Some(player) = player {
             let _ = player.command(&["stop"]);
+            state.closed_well();
         }
     })
     .await;

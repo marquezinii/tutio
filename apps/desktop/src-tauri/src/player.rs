@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager};
-use tutio_player::{PlayerOptions, default_library_candidates};
+use tutio_player::{PlayerEvent, PlayerOptions, default_library_candidates};
+use tutio_shell::state::AppState;
 use tutio_shell::{BoxFuture, SharedPlayer};
 
 struct Mpv(tutio_player::Player);
@@ -16,6 +17,8 @@ impl tutio_shell::Player for Mpv {
             // receiver gets Dolby and DTS undecoded. The player builds the filters itself.
             "sound" => self.0.set_sound(serde_json::from_str(value)?),
             "passthrough" => self.0.set_passthrough(value == "yes"),
+            // What Decoder AutoTune learned here before.
+            "decoder" => self.0.remember_decoding(value),
             // Nor this: how much of the film to keep loaded, in the page's words.
             "buffer" => self.0.set_buffer(serde_json::from_str(value)?)?,
             _ => self.0.set_property(name, value)?,
@@ -65,6 +68,36 @@ fn library_dirs(app: &AppHandle) -> Vec<PathBuf> {
     dirs
 }
 
+/// The graphics cards of this computer and their drivers, for Decoder AutoTune to know when it is
+/// another one. Empty where nobody says.
+fn graphics() -> String {
+    #[cfg(windows)]
+    {
+        use windows_registry::LOCAL_MACHINE;
+        // Where Windows keeps the display adapters, each in a key of its own ("0000", "0001"...).
+        const ADAPTERS: &str =
+            r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+        let Ok(adapters) = LOCAL_MACHINE.open(ADAPTERS) else {
+            return String::new();
+        };
+        let mut cards: Vec<String> = adapters
+            .keys()
+            .into_iter()
+            .flatten()
+            .filter_map(|name| {
+                let card = adapters.open(name).ok()?;
+                let driver = card.get_string("DriverVersion").ok()?;
+                Some(format!("{} {driver}", card.get_string("DriverDesc").ok()?))
+            })
+            .collect();
+        cards.sort();
+        cards.dedup();
+        cards.join(", ")
+    }
+    #[cfg(not(windows))]
+    String::new()
+}
+
 pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
     let window = app
         .get_webview_window("main")
@@ -82,11 +115,25 @@ pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
         PlayerOptions {
             wid,
             config_dir: app.path().app_config_dir().ok().map(|d| d.join("mpv")),
+            machine: graphics(),
             ..PlayerOptions::default()
         },
-        move |event| {
-            let _ = emitter.emit("player", &event);
+        move |event| match &event {
+            PlayerEvent::Tuned { learned } => emitter.state::<AppState>().keep_decoding(learned),
+            _ => {
+                let _ = emitter.emit("player", &event);
+            }
         },
     )?;
     Ok(Arc::new(Mpv(player)))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    /// Every Windows has one, a virtual machine's too.
+    #[test]
+    fn the_graphics_cards_are_named_with_their_drivers() {
+        let cards = super::graphics();
+        assert!(cards.contains(' ') && cards.contains('.'), "{cards:?}");
+    }
 }

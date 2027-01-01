@@ -2,6 +2,7 @@
 
 use super::subtitles::subs_choice;
 use crate::state::AppState;
+use tutio_core::keys;
 use tutio_core::player_prefs::PlayerPrefs;
 use tutio_core::sound::SoundMode;
 use tutio_core::subtitles::{self, default_langs};
@@ -111,6 +112,8 @@ pub(super) fn apply_player_prefs(
             set("sub-shadow-color", "#80000000");
         }
     }
+    // Windows: how this computer best decodes each kind of film, and whether the graphics card may.
+    set("decoder", &state.setting(keys::DECODER).unwrap_or_default());
     set(
         "hwdec",
         if prefs.hwdec == Some(false) {
@@ -146,7 +149,7 @@ mod tests {
     use super::*;
     use crate::player::{BoxFuture, Player, SharedPlayer};
     use std::sync::{Arc, Mutex};
-    use tutio_core::{Store, keys};
+    use tutio_core::Store;
 
     /// A player that only remembers what it was told, in order.
     #[derive(Default)]

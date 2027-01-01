@@ -4,9 +4,10 @@ use rusqlite::{OptionalExtension, params};
 
 use super::{Store, now};
 use crate::autopick::habits::{Habits, Leaning};
-use crate::autopick::learn::{Heard, NETWORK_MARK};
+use crate::autopick::learn::{Format, Heard, NETWORK_MARK};
 use crate::autopick::{AddonStat, History, SourceStat};
 use crate::error::Result;
+use crate::keys;
 
 /// An addon's record halves in a month without new attempts.
 const ADDON_HALF_LIFE: i64 = 30 * 24 * 3600;
@@ -158,6 +159,39 @@ impl Store {
         })
     }
 
+    /// Keeps what Decoder AutoTune `learned` of this computer. When it starts over (another graphics
+    /// card or driver, or somebody asked for it in Settings), the formats automatic mode learned to
+    /// avoid here get another chance too.
+    pub fn keep_decoding(&self, learned: &str) -> Result<()> {
+        let machine = |json: &str| -> Option<String> {
+            let kept: serde_json::Value = serde_json::from_str(json).ok()?;
+            Some(kept["machine"].as_str()?.to_owned())
+        };
+        self.atomically(|| {
+            let before = self.setting(keys::DECODER)?;
+            if before.is_some_and(|b| machine(&b) != machine(learned)) {
+                for format in Format::ALL {
+                    self.conn
+                        .execute("DELETE FROM source_stats WHERE addon = ?1", [format.key()])?;
+                }
+            }
+            self.set_setting(keys::DECODER, learned)
+        })
+    }
+
+    /// Tutio closes as it should: the film that was just opening took nothing down, though its
+    /// player may be gone before it can say so.
+    pub fn closed_well(&self) -> Result<()> {
+        let kept = self.setting(keys::DECODER)?.unwrap_or_default();
+        let Ok(mut kept) = serde_json::from_str::<serde_json::Value>(&kept) else {
+            return Ok(());
+        };
+        match kept.as_object_mut().and_then(|k| k.remove("opening")) {
+            Some(_) => self.set_setting(keys::DECODER, &kept.to_string()),
+            None => Ok(()),
+        }
+    }
+
     /// Keeps what a pick by hand changed of what `profile` likes (`autopick::habits_after`).
     pub fn save_source_habits(&self, profile: i64, changed: &[(String, Leaning)]) -> Result<()> {
         self.atomically(|| {
@@ -260,6 +294,59 @@ mod tests {
     fn heard(s: &Store, key: &str, ok: bool, ms: u64) {
         let lesson = (key.to_owned(), Heard::of(ok, ms));
         s.record_heard(&[lesson]).unwrap();
+    }
+
+    /// A new graphics card may well decode what the old one couldn't.
+    #[test]
+    fn formats_get_another_chance_when_decoding_is_learned_anew() {
+        let s = Store::open_in_memory().unwrap();
+        let avoided = |s: &Store| {
+            heard(s, "#2160", false, 0);
+            heard(s, "https://a", false, 0);
+        };
+        let knows = |s: &Store| {
+            let h = s.source_history(ME).unwrap();
+            assert!(
+                h.addons.contains_key("https://a"),
+                "no add-on's record goes"
+            );
+            h.addons.contains_key("#2160")
+        };
+        avoided(&s);
+        let old = r#"{"machine":"old","kinds":{}}"#;
+        s.keep_decoding(old).unwrap();
+        assert!(knows(&s), "the first time there is nothing to start over");
+        s.keep_decoding(r#"{"machine":"old","kinds":{"av1 2160 30":{"cpu":true}}}"#)
+            .unwrap();
+        assert!(knows(&s));
+        s.keep_decoding(r#"{"machine":"new","kinds":{}}"#).unwrap();
+        assert!(!knows(&s));
+        // "Test again", in Settings.
+        avoided(&s);
+        s.set_setting(keys::DECODER, "").unwrap();
+        s.keep_decoding(old).unwrap();
+        assert!(!knows(&s));
+        assert_eq!(s.setting(keys::DECODER).unwrap().as_deref(), Some(old));
+    }
+
+    #[test]
+    fn closing_in_the_middle_of_an_opening_is_no_crash() {
+        let s = Store::open_in_memory().unwrap();
+        let kept = || {
+            let json = s.setting(keys::DECODER).unwrap()?;
+            Some(serde_json::from_str::<serde_json::Value>(&json).unwrap())
+        };
+        s.closed_well().unwrap();
+        assert_eq!(kept(), None);
+        let learned =
+            serde_json::json!({ "machine": "this", "kinds": { "av1 2160 30": { "cpu": true } } });
+        let mut opening = learned.clone();
+        opening["opening"] = serde_json::json!({ "kind": "hevc 2160 30", "times": 1 });
+        for json in [opening, learned.clone()] {
+            s.keep_decoding(&json.to_string()).unwrap();
+            s.closed_well().unwrap();
+            assert_eq!(kept().as_ref(), Some(&learned));
+        }
     }
 
     #[test]

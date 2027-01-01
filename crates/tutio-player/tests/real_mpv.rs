@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tutio_player::{Ahead, Buffer, Player, PlayerError, PlayerEvent, PlayerOptions};
 
@@ -791,6 +791,87 @@ fn limits_in_mpv_conf_are_never_changed() {
     let get = |name| p.get_property(name).unwrap().unwrap();
     assert_eq!(get("demuxer-max-bytes"), (40 << 20).to_string());
     assert!(get("cache-pause-wait").starts_with("10"));
+}
+
+/// What Decoder AutoTune learned, as the app gets it.
+fn learned(rx: &Receiver<PlayerEvent>) -> serde_json::Value {
+    let is = |e: &PlayerEvent| matches!(e, PlayerEvent::Tuned { .. });
+    match wait_for(rx, 20, "word of what was learned", is) {
+        PlayerEvent::Tuned { learned } => serde_json::from_str(&learned).unwrap(),
+        _ => unreachable!(),
+    }
+}
+
+/// What was learned of a kind of film holds from its first frame: mpv knows who decodes, and how
+/// lightly to draw, before it opens a decoder. The next film of another kind is drawn in full.
+#[test]
+fn a_film_opens_the_way_that_keeps_up_with_it_here() {
+    let Some((p, rx)) = player() else { return };
+    let get = |name| p.get_property(name).unwrap().unwrap();
+    let full = ["scale", "dither", "hdr-compute-peak"].map(get);
+    p.load(CLIP, None).unwrap();
+    // Nobody saw one of these play here: noted until it does, should it take Tutio down.
+    let mut known = learned(&rx);
+    let kind = known["opening"]["kind"].as_str().unwrap().to_owned();
+    assert!(kind.ends_with(" 720 30"), "{kind}");
+    assert!(known["machine"].as_str().unwrap().contains("mpv"));
+    assert_eq!(get("hwdec"), "auto-safe");
+
+    let now = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    known["kinds"][&kind] =
+        serde_json::json!({ "cpu": true, "light": true, "fits": true, "at": now });
+    p.remember_decoding(&known.to_string());
+    let restarted = |e: &PlayerEvent| *e == PlayerEvent::PlaybackRestart;
+    p.load(CLIP, None).unwrap();
+    wait_for(&rx, 20, "the picture", |e| *e == PlayerEvent::FileLoaded);
+    wait_for(&rx, 20, "the picture", restarted);
+    assert_eq!(get("hwdec"), "no");
+    assert_eq!(
+        ["scale", "dither", "hdr-compute-peak"].map(get),
+        ["bilinear", "no", "no"]
+    );
+
+    let other = "av://lavfi:testsrc=duration=3:size=64x48:rate=60";
+    known["kinds"] = serde_json::json!({});
+    p.remember_decoding(&known.to_string());
+    p.load(other, None).unwrap();
+    wait_for(&rx, 20, "the other film", |e| *e == PlayerEvent::FileLoaded);
+    wait_for(&rx, 20, "the other film", restarted);
+    assert_eq!(get("hwdec"), "auto-safe");
+    assert_eq!(["scale", "dither", "hdr-compute-peak"].map(get), full);
+}
+
+/// A film this computer can't keep up with, whoever decodes it: made slow by a filter, which mpv
+/// waits for as for a slow decoder.
+#[test]
+fn a_film_nothing_keeps_up_with_is_told_once() {
+    let Some((p, rx)) = player() else { return };
+    p.set_property("vf", "lavfi=[scale=3840:2160,gblur=sigma=90:steps=6]")
+        .unwrap();
+    p.load("av://lavfi:testsrc=duration=60:size=640x360:rate=60", None)
+        .unwrap();
+    let told = |e: &PlayerEvent| matches!(e, PlayerEvent::Property { name, .. } if name == "decoder-overwhelmed");
+    wait_for(&rx, 40, "word that nothing keeps up", told);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!rx.try_iter().any(|e| told(&e)), "told twice");
+}
+
+/// Whoever chose a decoder in `mpv.conf` keeps it, and the switch in Settings still turns it off.
+#[test]
+fn a_decoder_in_mpv_conf_stands() {
+    let Some(dll) = library() else { return };
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("own-decoder");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("mpv.conf"), "hwdec=nvdec\nscale=spline36\n").unwrap();
+    let options = PlayerOptions {
+        config_dir: Some(dir),
+        ..PlayerOptions::default()
+    };
+    let p = Player::new(&[dll], options, |_| {}).unwrap();
+    for (asked, has) in [("auto-safe", "nvdec"), ("no", "no"), ("auto-safe", "nvdec")] {
+        p.set_property("hwdec", asked).unwrap();
+        assert_eq!(p.get_property("hwdec").unwrap().as_deref(), Some(has));
+    }
 }
 
 /// A film of silence, `secs` long, whole at once.

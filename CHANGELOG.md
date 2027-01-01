@@ -14,6 +14,9 @@ numbers are stamped by CI when a release is published.
   changes.
 - **Predictive Preloading: the next episode starts at once.** Before this one ends, Tutio finds the next
   one's source, opens it and loads its beginning, once what you are watching has all it needs.
+- **Decoder AutoTune: the best way to play on your computer.** If a film loses frames, Tutio finds out
+  whether decoding or drawing it is too slow, changes that while it plays and remembers it. When nothing
+  on the device keeps up, automatic mode goes on with a lighter source. Settings tell what it found.
 - **Closing Tutio while a film opens no longer crashes it.** That crash also kept a waiting update from
   being installed.
 - **See how your add-ons are doing.** On the Add-ons page, each one that gives sources says whether it is

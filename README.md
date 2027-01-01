@@ -123,6 +123,10 @@ further ahead, and after a stop it waits for enough not to stop again right away
 **Predictive Preloading** gets the next episode ready before this one ends: its source is found, opened and
 starts loading behind the film, once the film has all it needs. Then it starts at once.
 
+**Decoder AutoTune** finds the best way to play each kind of film on your computer. If one loses frames, it
+tells slow decoding from slow drawing, changes the right one while the film plays and remembers it. When
+nothing on the device keeps up, automatic mode goes on with a lighter source.
+
 **Source Health Engine** tells you whose fault it is. The Add-ons page says how each source add-on has been
 doing over the last 30 days: how often and how fast it answered, what went wrong and how its sources
 played. Automatic mode doesn't wait for one that is down. None of it leaves your device.

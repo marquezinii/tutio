@@ -32,6 +32,7 @@
   import { install, pwa } from "#lib/pwa.svelte.ts";
   import { SOUND_MODES, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { filmVolume } from "#lib/filmVolume.svelte.ts";
+  import { DECODER_KEY, decodedHere, type Decoded, type Way } from "#lib/decoder.ts";
   import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, SoundMode, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
   import type { MessageKey } from "#lib/i18n/en.ts";
 
@@ -283,6 +284,7 @@
   // What only this page keeps a copy of; a restored backup may have changed it.
   function loadSaved() {
     api.setting(ANISKIP_KEY).then((v) => (aniskip = v !== "0")).catch(() => {});
+    if (!isAndroid && !inWeb) api.setting(DECODER_KEY).then((v) => (decoded = decodedHere(v))).catch(() => {});
     loadHiddenRows()
       .then((h) => (hidden = h))
       .catch(() => {});
@@ -339,6 +341,25 @@
   // for films and series. A key of its own, read by the core (tutio_core::keys ANISKIP), on unless
   // set to "0". A switch that didn't save flips back and says so.
   const ANISKIP_KEY = "skip.aniskip";
+  // What Decoder AutoTune found out about this computer.
+  let decoded = $state.raw<Decoded[]>([]);
+  const DECODED: Record<Way, MessageKey> = {
+    card: "settings.decodedCard",
+    cardLight: "settings.decodedCardLight",
+    processor: "settings.decodedProcessor",
+    processorLight: "settings.decodedProcessorLight",
+    heavy: "settings.decodedHeavy",
+  };
+  async function decodeAnew() {
+    try {
+      await api.setSetting(DECODER_KEY, "");
+      decoded = [];
+      flash(t("settings.decodedCleared"));
+    } catch (e) {
+      flash(errorTextOr(e, "err.unexpected"));
+    }
+  }
+
   let aniskip = $state(true);
   async function setAniskip(e: Event) {
     const box = e.currentTarget as HTMLInputElement;
@@ -819,6 +840,15 @@
         {@render option("sound.passthrough", "sound.passthroughHint", prefs.passthrough ?? false, (e) => setPref("passthrough", on(e)))}
 
         {@render option("settings.hwdec", "settings.hwdecHint", prefs.hwdec, (e) => setPref("hwdec", on(e)))}
+        {#if prefs.hwdec && decoded.length}
+          <div class="option">
+            <div class="option-text">
+              <b>{t("settings.decoded")}</b>
+              {#each decoded as d (d.film)}<small>{t(DECODED[d.way], { film: d.film })}</small>{/each}
+            </div>
+            <button class="btn small" onclick={decodeAnew}>{t("settings.decodedAgain")}</button>
+          </div>
+        {/if}
       {/if}
 
       {@render option("player.skipAniSkip", inWeb ? "player.skipAniSkipWebHint" : "player.skipAniSkipHint", aniskip, setAniskip)}

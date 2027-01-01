@@ -131,6 +131,11 @@ pub const UI: &str = "ui";
 /// [`profile_prefs`]; `store::prefs` puts both together.
 pub const PLAYER: &str = "player";
 
+/// What Decoder AutoTune learned of this computer (JSON, `tutio-player`'s `tune.rs`): how each kind of
+/// film is best decoded and drawn here. It says nothing of any other, so it stays out of backups.
+/// Emptied by Settings › Video and sound, everything is tried again.
+pub const DECODER: &str = "decoder";
+
 /// This device's language: the one of whoever chose none of their own ([`profile_prefs`]).
 pub const LANGUAGE: &str = "language";
 
@@ -203,7 +208,8 @@ pub fn is_device_secret(key: &str) -> bool {
 /// the viewing log, which goes inside each profile too (`ProfileData::viewing`). Nor what this
 /// device's system said its language was: taken for another device's, a restored language would be
 /// dropped at the next start. Nor that the guide was gone through: each device's own (R-SET-5), and a
-/// restore cut short in the middle of the guide must find it open again.
+/// restore cut short in the middle of the guide must find it open again. Nor how this computer best
+/// decodes films.
 pub fn travels_in_backup(key: &str) -> bool {
     !is_device_secret(key)
         && !key.starts_with(SUBS_CHOICE_PREFIX)
@@ -214,6 +220,7 @@ pub fn travels_in_backup(key: &str) -> bool {
         && key != DISCORD_PRESENCE
         && key != LANGUAGE_SYSTEM
         && key != WELCOME_DONE
+        && key != DECODER
 }
 
 /// Whether a backup's setting is restored here: only what travels in backups
@@ -255,6 +262,7 @@ mod tests {
         assert_eq!(subs_choice(3), "subs.choice.3");
         assert_eq!(pin_tries(3), "pin_tries.3");
         assert_eq!(PLAYER, "player");
+        assert_eq!(DECODER, "decoder");
         assert_eq!(UI, "ui");
         assert_eq!(LANGUAGE, "language");
         assert_eq!(LANGUAGE_SYSTEM, "language.system");
@@ -318,6 +326,7 @@ mod tests {
             &subs_choice(2),
             DISCORD_PRESENCE,
             WELCOME_DONE,
+            DECODER,
             &viewing_row("0a1b2c3d", 2027, 0),
         ] {
             assert!(!travels_in_backup(key), "{key}");

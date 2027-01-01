@@ -9,13 +9,14 @@ mod buffer;
 mod ffi;
 mod pace;
 mod sound;
+mod tune;
 
 use std::ffi::{CStr, CString, c_char};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 use thiserror::Error;
@@ -24,6 +25,7 @@ pub use buffer::{Ahead, Buffer};
 use ffi::{Api, MpvHandle};
 use sound::{Change, Desk};
 pub use sound::{Sound, Squeeze};
+use tune::{Look, Tuner};
 
 #[derive(Debug, Error)]
 pub enum PlayerError {
@@ -80,6 +82,11 @@ pub enum PlayerEvent {
         name: String,
         value: serde_json::Value,
     },
+    /// What Decoder AutoTune learned of this computer, for the app to keep and give back
+    /// ([`Player::remember_decoding`]). Not for the UI.
+    Tuned {
+        learned: String,
+    },
     Shutdown,
 }
 
@@ -101,6 +108,9 @@ const OBSERVED: &[(&str, ffi::Format)] = &[
     ("speed", ffi::Format::Double),
     ("eof-reached", ffi::Format::Flag),
 ];
+
+/// mpv's option for who decodes. Decoder AutoTune's to set, film by film.
+const DECODER: &str = "hwdec";
 
 /// What mpv sends with every request it makes, whoever it is to: often an add-on's key.
 const HEADERS: &str = "http-header-fields";
@@ -132,6 +142,8 @@ struct Inner {
     handle: MpvHandle,
     /// Held while its changes go to mpv, so two threads' changes never cross.
     desk: Mutex<Desk>,
+    /// Only the event thread carries out what it answers.
+    tuner: Mutex<Tuner>,
 }
 
 // SAFETY (Send and Sync): libmpv's client API is thread-safe; `mpv_wait_event` is only ever
@@ -225,6 +237,94 @@ impl Inner {
     }
 }
 
+impl Inner {
+    fn tuner(&self) -> MutexGuard<'_, Tuner> {
+        self.tuner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn json(&self, name: &str) -> serde_json::Value {
+        let text = self.get_property(name).ok().flatten();
+        text.and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    /// How the film is going, for Decoder AutoTune.
+    fn film_now(&self) -> Look {
+        let text = |name| self.get_property(name).ok().flatten();
+        let number = |name| text(name).and_then(|v| v.parse::<f64>().ok());
+        let is = |name, what: &str| text(name).as_deref() == Some(what);
+        let held = is("paused-for-cache", "yes") || is("pause", "yes");
+        let own_pace = || number("speed").is_some_and(|s| (s - 1.0).abs() < 0.01);
+        if held || !is("core-idle", "no") || !own_pace() {
+            return Look {
+                held,
+                ..Look::default()
+            };
+        }
+        Look {
+            running: true,
+            held,
+            dropped: number("frame-drop-count").unwrap_or_default() as u64,
+            pos: number("time-pos").unwrap_or_default(),
+            fps: number("estimated-vf-fps")
+                .or_else(|| number("container-fps"))
+                .unwrap_or_default(),
+            screen: number("display-fps"),
+            on_gpu: text("hwdec-current").is_some_and(|d| d != "no"),
+        }
+    }
+
+    /// How much of a frame's time the graphics card takes to draw it, at `fps` frames a second. mpv
+    /// times each step of it; not every output does.
+    fn drawing(&self, fps: f64) -> Option<f64> {
+        let passes = self.json("vo-passes");
+        let steps = passes["fresh"].as_array().filter(|s| !s.is_empty())?;
+        let ns: f64 = steps.iter().filter_map(|s| s["last"].as_f64()).sum();
+        Some(ns / 1e9 * fps)
+    }
+
+    /// Carries out what Decoder AutoTune asks for. `draws`: how mpv draws by itself, of what is
+    /// Tutio's to change ([`tune::LIGHT`]).
+    fn tune(
+        &self,
+        changes: Vec<tune::Change>,
+        draws: &[(&'static str, String)],
+        on_event: &mut impl FnMut(PlayerEvent),
+    ) {
+        let set = |name: &str, value: &str| {
+            if let Err(e) = self.set_property(name, value) {
+                tracing::warn!(name, value, error = %e, "mpv refused a change to the picture");
+            }
+        };
+        for change in changes {
+            match change {
+                tune::Change::Decoder(decoder) => set(DECODER, decoder),
+                tune::Change::Light(on) => {
+                    for (name, full) in draws {
+                        let light = tune::LIGHT.iter().find(|(n, _)| on && n == name);
+                        set(name, light.map_or(full, |(_, value)| value));
+                    }
+                }
+                tune::Change::Learned => {
+                    let learned = self.tuner().learned();
+                    on_event(PlayerEvent::Tuned { learned });
+                }
+                tune::Change::Overwhelmed { lines, codec } => on_event(PlayerEvent::Property {
+                    name: "decoder-overwhelmed".into(),
+                    value: serde_json::json!({ "lines": lines, "codec": codec }),
+                }),
+            }
+        }
+    }
+}
+
+/// Seconds since 1970.
+fn today() -> u64 {
+    SystemTime::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |since| since.as_secs())
+}
+
 /// Options for a new player.
 #[derive(Debug, Clone, Default)]
 pub struct PlayerOptions {
@@ -232,6 +332,9 @@ pub struct PlayerOptions {
     pub wid: Option<i64>,
     /// Directory for mpv's own config (`mpv.conf`, `input.conf`), for power users.
     pub config_dir: Option<PathBuf>,
+    /// What this computer goes by (its graphics cards and their drivers): what Decoder AutoTune
+    /// learned on another one doesn't count.
+    pub machine: String,
     /// Leave the sound to mpv alone: no limiter, no modes, no volume watched. Only for the
     /// measurements in `tests/sound` to compare with.
     pub plain_sound: bool,
@@ -243,6 +346,8 @@ pub struct Player {
     inner: Arc<Inner>,
     /// What of the buffer Smart Buffer may change.
     ours: buffer::Ours,
+    /// Who decodes, when somebody's `mpv.conf` says so: Decoder AutoTune stays out of it.
+    decoder: Option<String>,
     loading: Arc<Loading>,
     _quit_on_drop: Arc<QuitGuard>,
 }
@@ -302,6 +407,7 @@ impl Player {
             api,
             handle: MpvHandle(raw),
             desk: Mutex::default(),
+            tuner: Mutex::new(Tuner::new(String::new())),
         });
 
         let set = |name: &str, value: &str| -> Result<()> {
@@ -326,7 +432,7 @@ impl Player {
         let (bytes, wait) = (buffer::BYTES.to_string(), buffer::WAIT.to_string());
         for (name, value) in [
             ("vo", "gpu-next"),
-            ("hwdec", "auto-safe"),
+            (DECODER, tune::GPU),
             // Also with the next episode waiting ([`Player::load_next`]): who goes on to it, and
             // when, is the page's to say.
             ("keep-open", KEEP_OPEN),
@@ -384,16 +490,35 @@ impl Player {
             inner.check("on_loaded hook", code)?;
         }
 
-        let ours = buffer::Ours::of(|name| inner.get_property(name).ok().flatten());
+        let get = |name: &str| inner.get_property(name).ok().flatten();
+        let ours = buffer::Ours::of(get);
+        // Another mpv decodes in its own way too.
+        let mpv = get("mpv-version").unwrap_or_default();
+        *inner.tuner() = Tuner::new(format!("{} | {mpv}", options.machine));
+        let decoder = get(DECODER).filter(|d| d != tune::GPU);
+        // What somebody wrote in `mpv.conf` stands.
+        let draws = tune::LIGHT
+            .iter()
+            .map(|(name, _)| (*name, get(name).unwrap_or_default()))
+            .filter(|(name, now)| {
+                get(&format!("option-info/{name}/default-value")).as_ref() == Some(now)
+            })
+            .collect();
+        let works = Works {
+            shapes: !options.plain_sound,
+            tunes: decoder.is_none(),
+            draws,
+        };
         let events = Arc::clone(&inner);
         thread::Builder::new()
             .name("tutio-mpv-events".into())
-            .spawn(move || event_loop(events, !options.plain_sound, on_event))?;
+            .spawn(move || event_loop(events, works, on_event))?;
 
         Ok(Self {
             _quit_on_drop: Arc::new(QuitGuard(Arc::clone(&inner))),
             inner,
             ours,
+            decoder,
             loading: Arc::default(),
         })
     }
@@ -505,6 +630,16 @@ impl Player {
         if name == HEADERS && !value.is_empty() && self.loading.next.load(Ordering::SeqCst) {
             self.command(&["playlist-clear"])?;
         }
+        // Whether the graphics card may decode at all: which one does is Decoder AutoTune's to say.
+        if name == DECODER {
+            let allowed = value != tune::CPU;
+            let Some(theirs) = &self.decoder else {
+                self.inner.tuner().allow_gpu(allowed);
+                return Ok(());
+            };
+            let value = if allowed { theirs } else { tune::CPU };
+            return self.inner.set_property(name, value);
+        }
         // Above 100 % the limiter must be there before the volume is, and leave after it.
         if name == "volume"
             && let Ok(volume) = value.parse::<f64>()
@@ -533,6 +668,11 @@ impl Player {
             return done;
         }
         self.inner.set_property(name, value)
+    }
+
+    /// What the app kept of [`PlayerEvent::Tuned`], for the films opened from now on.
+    pub fn remember_decoding(&self, learned: &str) {
+        self.inner.tuner().remember(learned);
     }
 
     /// Shapes the sound of what plays now and of everything after it.
@@ -577,8 +717,19 @@ impl Player {
 /// How often to look whether the output took an undecoded stream, until it opens.
 const LOOK: Duration = Duration::from_millis(150);
 
-/// `shapes`: whether the sound is this player's to look after (`PlayerOptions::plain_sound`).
-fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEvent)) {
+/// How often Decoder AutoTune looks how the film is going.
+const LOOK_AT_FILM: Duration = Duration::from_secs(1);
+
+/// What is this player's to look after.
+struct Works {
+    /// The sound (`PlayerOptions::plain_sound`).
+    shapes: bool,
+    /// Who decodes, and how lightly the picture is drawn: these of mpv's options, as it has them.
+    tunes: bool,
+    draws: Vec<(&'static str, String)>,
+}
+
+fn event_loop(inner: Arc<Inner>, works: Works, mut on_event: impl FnMut(PlayerEvent)) {
     // Positions arrive once per frame; the UI gets a few a second (see `pace`).
     let mut pacer = pace::Pacer::default();
     // While an undecoded stream may be on its way to the output: when to look whether it was
@@ -587,8 +738,11 @@ fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEv
     let mut refused: Option<String> = None;
     // When the filters just put into a playing film may start to act.
     let mut act_at: Option<Instant> = None;
+    // When to look how the film is going, and when that was last done.
+    let mut film_at: Option<Instant> = None;
+    let mut film_seen = Instant::now();
     loop {
-        // Waits for mpv, or only until a held position or one of the two above is due (mpv's
+        // Waits for mpv, or only until a held position or one of those above is due (mpv's
         // timeout is in seconds, negative for none).
         let now = Instant::now();
         let (listening, offering) = {
@@ -597,12 +751,19 @@ fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEv
         };
         act_at = listening.then(|| act_at.unwrap_or(now + sound::LISTEN));
         look_at = offering.then(|| look_at.unwrap_or(now + LOOK));
+        let watching = inner.tuner().watching();
+        film_at = watching.then(|| film_at.unwrap_or(now + LOOK_AT_FILM));
         let left = |at: Instant| at.saturating_duration_since(now);
-        let timeout = [pacer.wait(now), look_at.map(left), act_at.map(left)]
-            .into_iter()
-            .flatten()
-            .min()
-            .map_or(-1.0, |left| left.as_secs_f64());
+        let timeout = [
+            pacer.wait(now),
+            look_at.map(left),
+            act_at.map(left),
+            film_at.map(left),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map_or(-1.0, |left| left.as_secs_f64());
         // SAFETY: only this thread waits on events; the returned pointer is valid
         // until the next mpv_wait_event call.
         let raw = unsafe { (inner.api.wait_event)(inner.handle.0, timeout) };
@@ -614,6 +775,12 @@ fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEv
             let track = inner.get_property("current-tracks/audio").ok().flatten();
             let track = track.and_then(|t| serde_json::from_str(&t).ok());
             inner.desk(|d| d.open(&track.unwrap_or_default()));
+            if works.tunes {
+                let picture = inner.json("current-tracks/video");
+                let changes = inner.tuner().open(&picture, today());
+                inner.tune(changes, &works.draws, &mut on_event);
+                film_seen = Instant::now();
+            }
             // SAFETY: valid handle and the id mpv just gave.
             unsafe { (inner.api.hook_continue)(inner.handle.0, id) };
         }
@@ -621,11 +788,16 @@ fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEv
             inner.desk(Desk::rebuilt);
         }
         let mut decoded = ffi::decode_event(&inner.api, event);
-        if shapes && decoded == Some(PlayerEvent::PlaybackRestart) {
-            inner.sound_now();
+        if decoded == Some(PlayerEvent::PlaybackRestart) {
+            inner.tuner().shown();
+            if works.shapes {
+                inner.sound_now();
+            }
         }
         if matches!(decoded, Some(PlayerEvent::EndFile { .. })) {
             inner.desk(Desk::close);
+            let changes = inner.tuner().close();
+            inner.tune(changes, &works.draws, &mut on_event);
         }
         let shutdown = decoded == Some(PlayerEvent::Shutdown);
         let now = Instant::now();
@@ -658,6 +830,14 @@ fn event_loop(inner: Arc<Inner>, shapes: bool, mut on_event: impl FnMut(PlayerEv
         if act_at.is_some_and(|at| at <= now) {
             act_at = None;
             inner.desk(Desk::heard);
+        }
+        if film_at.is_some_and(|at| at <= now) {
+            film_at = None;
+            let secs = (now - std::mem::replace(&mut film_seen, now)).as_secs_f64();
+            let film = inner.film_now();
+            let drawing = || inner.drawing(film.fps);
+            let changes = inner.tuner().look(&film, secs, today(), drawing);
+            inner.tune(changes, &works.draws, &mut on_event);
         }
         let out = match decoded {
             Some(e) => pacer.offer(e, now),

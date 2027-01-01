@@ -106,7 +106,7 @@ export type VideoOut = { id: string; title: string | null; released: string | nu
 export type ViewedTitleIn = { metaId: string; metaType: string; name: string; facts?: FactsIn };
 export type ViewingStatusOut = { on: boolean; empty: boolean; account: boolean };
 export type WatchedIn = { episode: boolean; length: number; secs: number; waits: number; waited: number };
-export type WentIn = "played" | "failed" | "broke" | "undecoded" | "too_big";
+export type WentIn = "played" | "failed" | "broke" | "undecoded" | "too_heavy" | "too_big";
 
 export type RustCommands = {
   addon_install: { args: { url: string }; ret: AddonOut };

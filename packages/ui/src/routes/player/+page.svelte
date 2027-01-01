@@ -47,6 +47,7 @@
   import { SOUND_MODES, dragCeiling, maxVolume, soundMode, soundPatch } from "#lib/player/sound.ts";
   import { RunWatch } from "#lib/player/run.ts";
   import { SeamlessFailover, onWait } from "#lib/player/failover.ts";
+  import { lighter, type TooHeavy } from "#lib/player/frames.ts";
   import { Runway, STALL_AFTER_MS, SWITCH_AFTER_MS, StallWatch } from "#lib/player/stall.ts";
   import { DubChoice, wantedRegion } from "#lib/player/audio.ts";
   import { sendToPlayer } from "#lib/playerSend.ts";
@@ -417,6 +418,25 @@
     if (!reached || mine !== attempt || status !== "buffering" || paused || !failover.ready) return;
     if (slow) failover.slowChanges++;
     stoodStill(slow);
+  }
+
+  /** This device can't keep up with the picture, whoever decodes it (docs/decoder-autotune.md):
+   * automatic mode goes on with a lighter one, if there is one. What was picked by hand stays. */
+  async function tooHeavy(picture: TooHeavy) {
+    const source = current;
+    const mine = attempt;
+    if (!source || !request || !gotPicture || exiting || ending) return;
+    // First, so that who comes next is chosen with it known.
+    await api.sourceReport(source, "too_heavy");
+    if (automatic && !pickedByHand() && failover.leavesSlow && !LIVE_TYPES.has(request.meta.type)) {
+      await failover.prepare(source, true);
+      if (mine !== attempt || exiting || ending) return;
+      if (failover.first && lighter(failover.first, picture)) {
+        failover.slowChanges++;
+        return void failed(t("player.tooHeavy"), { blame: "nobody" });
+      }
+    }
+    if (mine === attempt && !exiting) flash("info", t("player.tooHeavy"), 6000);
   }
 
   /** The player is let go of for good, with the picture it still held. */
@@ -1046,7 +1066,7 @@
     if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
   }
 
-  const FILE_PROPS = ["time-pos", "seek-refused", "duration", "demuxer-cache-time", "demuxer-cache-idle", "paused-for-cache", "eof-reached", "track-list", "chapter-list"];
+  const FILE_PROPS = ["time-pos", "seek-refused", "duration", "demuxer-cache-time", "demuxer-cache-idle", "paused-for-cache", "eof-reached", "track-list", "chapter-list", "decoder-overwhelmed"];
   function onEvent(e: PlayerEvent) {
     const aboutFile = e.type !== "property" || FILE_PROPS.includes(e.name);
     if (aboutFile && !attemptLive) return;
@@ -1200,6 +1220,9 @@
           case "passthrough-refused":
             // Windows: this device didn't take Dolby or DTS as they are; the film goes on decoded.
             if (e.value === true) flash("volume", t("sound.passthroughRefused"), 4000);
+            break;
+          case "decoder-overwhelmed":
+            if (e.value) void tooHeavy(e.value as TooHeavy);
             break;
           case "track-list": {
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];

@@ -93,6 +93,11 @@ export class SeamlessFailover {
     return this.queue.length > 0;
   }
 
+  /** Who takes over, where somebody is `ready` to. */
+  get first(): Candidate | null {
+    return this.ready ? this.queue[0] : null;
+  }
+
   /** Whether another source was found to take over, lately enough to count on. */
   get ready(): boolean {
     return this.lined && this.tried.length < MAX_TRIES && this.foundAt !== null && Date.now() - this.foundAt < READY_FOR_MS;
@@ -166,10 +171,11 @@ export class SeamlessFailover {
   /**
    * Finds who would take over from `playing`, which is in trouble but not over: chosen now, and its
    * file looked at, the change takes a moment instead of a search. Asked at every sign of trouble,
-   * it asks the add-ons once, or a little later again when nobody came.
+   * it asks the add-ons once, or a little later again when nobody came. `anew`: something was learned
+   * since that changes who comes first.
    */
-  async prepare(playing: Candidate): Promise<void> {
-    if (this.tried.length >= MAX_TRIES || Date.now() < this.restsUntil) return;
+  async prepare(playing: Candidate, anew = false): Promise<void> {
+    if (this.tried.length >= MAX_TRIES || (!anew && Date.now() < this.restsUntil)) return;
     this.restsUntil = Date.now() + READY_FOR_MS;
     const search = this.searches;
     const found = await this.ask(this.known(), playing.stream, true).catch(() => []);

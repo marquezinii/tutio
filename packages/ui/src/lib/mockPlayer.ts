@@ -177,6 +177,8 @@ const controls = {
   },
   /** Nothing more comes than the next `secs` of the film, which plays on. */
   runsOut: (secs: number) => void (loadedTo = state.time + secs),
+  /** This device can't keep up with the picture, of so many lines. */
+  tooHeavy: (lines: number) => prop("decoder-overwhelmed", { lines, codec: "hevc" }),
   /** The sources there are from now on, best first. */
   sources: (...of: number[]) => void (heights = of),
   /** Nothing answers any more, or everything again. */

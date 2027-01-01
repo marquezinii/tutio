@@ -495,8 +495,8 @@ export interface Candidate {
 }
 
 /** How the player's try at a source went; `broke`: it played, and failed later; `undecoded`: this
- * device can't show it; `too_big`: it doesn't fit on it. */
-export type Went = "played" | "failed" | "broke" | "undecoded" | "too_big";
+ * device can't show it; `too_heavy`: nor keep up with its picture; `too_big`: it doesn't fit on it. */
+export type Went = "played" | "failed" | "broke" | "undecoded" | "too_heavy" | "too_big";
 
 /** The title a source was picked by hand for. */
 export interface PickedFor {
@@ -564,6 +564,7 @@ export type SettingKey =
   | "import_hint_dismissed"
   | "sources_hint_dismissed"
   | "skip.aniskip"
+  | "decoder"
   | "discord.presence";
 
 /** What the page may change in the player: the shell's `allowed_property` and `sound-mode`

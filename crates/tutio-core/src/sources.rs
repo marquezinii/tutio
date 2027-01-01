@@ -584,6 +584,9 @@ pub enum Went {
     Broke,
     /// Its file came, and this device can't show it.
     Undecoded,
+    /// It played, and this device can't keep up with its picture, whoever decodes it (Decoder
+    /// AutoTune).
+    TooHeavy,
     /// It doesn't fit on this device, or only plays from its start: only the file is to blame.
     TooBig,
 }
@@ -616,7 +619,7 @@ impl Report<'_> {
             Went::Played => vec![event(What::Played, 0)],
             Went::Failed => vec![event(What::Dropped, 0)],
             Went::Broke => vec![event(What::Broke, 0)],
-            Went::Undecoded | Went::TooBig => Vec::new(),
+            Went::Undecoded | Went::TooHeavy | Went::TooBig => Vec::new(),
         }
     }
 
@@ -625,6 +628,11 @@ impl Report<'_> {
             Went::Played => Start::Played(self.ms),
             Went::Failed | Went::Broke => Start::Failed,
             Went::Undecoded => Start::Undecoded,
+            Went::TooHeavy => {
+                let traits = autopick::traits(&self.source.stream);
+                let known = history(store, here);
+                return store.record_heard(&learn::heavy_lessons(&known, &traits, here.mobile));
+            }
             Went::TooBig => return Ok(()),
         };
         let Some(via) = via(self.source) else {
