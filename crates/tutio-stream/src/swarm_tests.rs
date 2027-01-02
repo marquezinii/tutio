@@ -1,6 +1,7 @@
 //! The engine against a real swarm of one: a librqbit session on 127.0.0.1 that has the whole
 //! file. No DHT, no tracker and no local discovery, so nothing leaves this machine.
 
+use std::collections::BTreeMap;
 use std::io::IoSlice;
 use std::net::Ipv4Addr;
 use std::num::NonZeroU32;
@@ -157,9 +158,18 @@ impl Swarm {
             .unwrap()
     }
 
-    /// How much of each file is here.
+    /// How much of each file is here, by name: a torrent made from a folder has its files as the disk
+    /// lists them, and Linux lists them by a hash that differs from one machine to another.
     fn here(&self, engine: &StreamEngine) -> Vec<u64> {
-        engine.torrent(&self.hash).unwrap().stats().file_progress
+        let torrent = engine.torrent(&self.hash).unwrap();
+        let progress = torrent.stats().file_progress;
+        let by_name: BTreeMap<_, _> = torrent
+            .with_metadata(|m| {
+                let names = m.file_infos.iter().map(|f| f.relative_filename.clone());
+                names.zip(progress.clone()).collect()
+            })
+            .unwrap();
+        by_name.into_values().collect()
     }
 
     /// Waits for `bytes` of a file, and then as a film goes on once it is all here: librqbit lets go
