@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use clips::{ACTION, Film, TALK, WHISPER, read_wav, write_wav};
+use clips::{ACTION, AFTER, Film, TALK, WHISPER, read_wav, write_wav};
 use meter::Sound;
 use serde_json::{Value, json};
 use tutio_player::{Player, PlayerEvent, PlayerOptions};
@@ -223,6 +223,11 @@ impl Heard {
         self.whole.between(t.0 + 0.5, t.1 - 0.2).loudness()
     }
 
+    /// Loudness of the voice in the conversation right after the action, from its second second on.
+    fn back_after_action(&self) -> f64 {
+        self.voice.between(AFTER.0 + 1.0, AFTER.0 + 2.2).loudness()
+    }
+
     /// How much the voice's own gain moves within one steady conversation, dB: the breathing of
     /// a filter that follows the level too closely.
     fn breathing(&self, film: &Film) -> f64 {
@@ -385,6 +390,7 @@ fn a_film_in_surround_on_two_speakers() {
     assert!((even.loud(TALK) - original.loud(TALK)).abs() < 1.5);
     assert!((even.over_rest(TALK) - original.over_rest(TALK)).abs() < 1.0);
     assert!(even.over_rest(ACTION) > 0.0);
+    assert!(even.back_after_action() > original.back_after_action() - 1.0);
     assert!((8.0..13.0).contains(&even.whole.range()));
     assert!(even.breathing(&film) < night.breathing(&film));
     // Night: the whisper comes up, the action comes down to the conversation.
@@ -560,8 +566,10 @@ fn a_film_in_stereo() {
     let climb = |h: &Heard| h.loud(ACTION) - h.loud(TALK);
     assert!(climb(&voices) < climb(&original) - 6.0);
     assert!(climb(&even) < climb(&original) - 9.0);
-    assert!(climb(&even) < climb(&voices) && climb(&night) < climb(&even));
-    assert!(even.voice_at(WHISPER) > original.voice_at(WHISPER) + 6.0);
+    assert!(climb(&night) < climb(&even));
+    // The loud scenes come down as in Clearer voices; only Even brings the quiet lines up too.
+    assert!(even.voice_at(WHISPER) > voices.voice_at(WHISPER) + 3.0);
+    assert!(even.back_after_action() > original.back_after_action() - 1.0);
     assert!((even.loud(TALK) - original.loud(TALK)).abs() < 1.5);
     assert!(even.breathing(&film) < night.breathing(&film));
     assert!(night.voice_at(WHISPER) > original.voice_at(WHISPER) + 5.0);
@@ -726,8 +734,11 @@ fn changes_during_playback_leave_no_gap() {
             "av://lavfi:{tone},pan={layout},arealtime=speed=4"
         )));
         let mut last = 0.0;
+        // At this speed a step lasts about as long as new filters listen (`LISTEN`): after "original"
+        // and its like, each step goes on up, or its level would be taken for a jump.
         for step in [
-            "voices", "night", "original", "130", "115", "100", "even", "night", "voices",
+            "voices", "night", "original", "130", "115", "100", "night", "even", "voices",
+            "original", "even",
         ] {
             studio.wait("position", |e| {
                 matches!(e, PlayerEvent::Property { name, value }

@@ -764,7 +764,7 @@ export default {
   "sound.night": "Noite",
   "sound.originalHint": "O filme como foi mixado, sem mexer em nada.",
   "sound.voicesHint": "Traz as vozes para a frente e segura a música e os efeitos. Rende mais com som surround: num filme em estéreo, só dá para suavizar as cenas altas.",
-  "sound.evenHint": "As conversas ficam como estão, as cenas de ação descem e os sussurros sobem, para você não mexer no volume toda hora.",
+  "sound.evenHint": "As cenas de ação descem e os sussurros sobem, para perto de uma conversa normal. Assim você não precisa mexer no volume toda hora.",
   "sound.nightHint": "Os sussurros sobem e as explosões descem, para assistir baixinho.",
   "sound.webHint": "No navegador, só funciona com as fontes que deixam a página mexer no som delas.",
   "hdr.shown": "Em HDR na tela",

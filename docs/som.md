@@ -23,22 +23,24 @@ Depois de uma cena alta, o volume volta ao normal em cerca de 2 s (`releaseMs`).
 medição com um filme de verdade, abaixo.
 
 **Volume equilibrado é o Audio Normalizer do Tutio** (2027-01-01): para quem abaixa o volume na luta e
-sobe de novo na conversa. A conversa fica no volume em que estava, a ação desce para perto dela e o
-sussurro sobe. Ele ocupa o meio que faltava:
+sobe de novo na conversa. A ação desce e o sussurro sobe, para perto do volume de uma conversa normal. Ele
+ocupa o meio que faltava:
 
-- "Vozes mais claras" muda o equilíbrio entre voz e música, e em 5.1 quase não mexe na diferença entre
-  cenas (no filme de verdade medido, a variação ficou em 24,3, contra 23,1 do Original).
+- "Vozes mais claras" muda o equilíbrio entre voz e música. Em 5.1 só segura a música e os efeitos: num
+  filme de verdade a ação ficou 4 dB mais perto da fala, contra 11 aqui. Em estéreo, onde a voz não se
+  separa, **os dois seguram as cenas altas do mesmo jeito**; este também sobe as falas baixas.
 - "Noite" aproxima tudo, corta os picos em −12 dB e baixa a conversa 2 dB: é para assistir baixinho.
 - Aqui a ação continua sendo a cena mais alta, e numa cena calma a música fica como foi mixada.
 
-A forma segue a dos perfis de compressão da Dolby para filmes (Film Standard e Film Light): o volume da
-conversa é o ponto que não se mexe, o que está abaixo sobe um pouco, o que está acima desce. É também o
-que a Apple TV faz em "Reduce Loud Sounds".
+A forma segue a dos [perfis de compressão da Dolby para filmes](https://docs.telosalliance.com/docs/la5300-dolby-encoding-and-monitoring):
+o que está abaixo da conversa sobe um pouco, o que está acima desce. Lá o ponto parado é o volume de
+conversa que cada filme declara; aqui é fixo, perto de −27 LUFS, que é onde o streaming mixa a fala.
 
 Os números moram num lugar só, [`crates/tutio-core/src/sound.json`](../crates/tutio-core/src/sound.json).
 O Windows os transforma em filtros do mpv, e o Android (`SoundDsp.kt`) e o navegador
-(`soundDsp.ts`) fazem a mesma conta. Os três são cobrados pelos mesmos 36 casos medidos no libmpv
-(`crates/tutio-core/tests/sound-cases.json`), com no máximo 0,4 dB de diferença.
+(`soundDsp.ts`) fazem a mesma conta. Os três são cobrados pelos mesmos casos medidos no libmpv
+(`crates/tutio-core/tests/sound-cases.json`), com no máximo 0,4 dB de diferença. São 36, e o Android, em
+pausa, ainda não rodou os 9 do Volume equilibrado.
 
 **Num arquivo estéreo as vozes já estão misturadas com o resto e não dá para separá-las.** Ali
 "Vozes mais claras" só baixa as cenas altas, e a proporção entre voz e música não melhora (veja a
@@ -94,6 +96,18 @@ meio segundo (95 % do tempo, menos que isso): descer é segurar uma cena alta, s
 O mesmo trecho já em estéreo: "Vozes mais claras" sobe 2,7 e desce 3,8; "Noite", 3,3 e 5,5; o
 "normalizar" antigo, 2,7 e 3,5; nada estoura.
 
+**Ação contra fala, no filme inteiro** (2027-01-01): *Sintel* até os créditos, com o som mexido pela
+conta do navegador. "Fala" é o volume da fala do meio, pelos horários da legenda do próprio filme;
+"ação" é o do décimo mais alto do filme, em janelas de 3 s. É a medida do que o Volume equilibrado
+promete:
+
+| | Fala, 5.1 | Ação, 5.1 | Distância | Fala, estéreo | Ação, estéreo | Distância |
+|---|---|---|---|---|---|---|
+| **Original** | −33,4 | −11,6 | **21,8** | −38,9 | −16,4 | **22,5** |
+| **Vozes mais claras** | −31,6 | −13,5 | 18,1 | −35,3 | −24,3 | 11,0 |
+| **Volume equilibrado** | −30,9 | −19,8 | **11,2** | −33,2 | −23,9 | **9,3** |
+| **Noite** | −32,9 | −24,7 | 8,3 | −34,8 | −27,0 | 7,8 |
+
 O que os números decidiram:
 
 - **O diálogo não some ao juntar 5.1 em estéreo.** A diferença entre voz e resto muda menos de
@@ -104,16 +118,21 @@ O que os números decidiram:
   3,1. Com 3 s subiria 2,1, mas um sussurro logo depois de uma luta ficaria 3 dB mais baixo.
 - **O estéreo do modo Noite não ganhou o +1 dB** que o 5.1 ganhou: ali ele fazia a troca de modo dar
   um salto de 1,9 dB.
-- **Volume equilibrado: a ação fica 4 dB acima da conversa, e não 14** (5 em estéreo, e não 15). A
-  conversa muda menos de 1,5 dB, então trocar de modo não dá salto. Comprimir só o conjunto daria um
-  número parecido, mas levaria a voz junto: em 5.1, no meio da ação, ela ficaria 8 dB abaixo dos efeitos.
-  Segurando antes os outros canais, fica 1 dB acima.
-- **Um filme mixado 8 dB mais baixo continua equilibrado**: a ação fica 6 dB acima da conversa em 5.1 e
-  5 em estéreo, e a conversa sobe 4 dB (6 em estéreo) em direção ao volume dos outros filmes.
-- **Volume equilibrado ainda não foi medido no filme de verdade**, que não estava mais no computador. O
-  que se sabe: ele comprime menos que Noite em todos os pontos, com a mesma volta de 2 s, e um teste
-  cobra isso (`even_is_gentler_than_night_everywhere`); na conversa sintética a voz oscila 2,7 dB, contra
-  4,6 de Noite.
+- **Volume equilibrado corta pela metade a distância entre ação e fala**: de 22 para 11 dB num filme de
+  verdade em 5.1, e para 9 em estéreo. No sintético, mais comportado, vai de 14 para 4 (em estéreo, de 15
+  para 5), e a conversa muda menos de 1,5 dB. As falas do *Sintel* são mais baixas que as de costume: sobem 2,5 dB
+  em 5.1 e 5,7 em estéreo.
+- **Comprimir só o conjunto levaria a voz junto**: em 5.1, no meio da ação, ela ficaria 8 dB abaixo dos
+  efeitos. Segurando antes os outros canais, fica 1 dB acima.
+- **Em estéreo, a fala no meio da ação desce com ela** (7,7 dB no filme sintético, contra 2,5 em 5.1) e volta ao
+  volume de antes cerca de 1,4 s depois que a ação acaba.
+- **Filmes mixados em volumes diferentes também se aproximam.** Com a conversa 8 dB mais baixa que o comum, ela
+  sobe 4 dB (6 em estéreo); 8 dB mais alta, como em muita coisa feita para TV, desce 4.
+- **Ele oscila menos que Noite no filme de verdade.** Num trecho de luta e silêncio do *Sintel* (7:30 a 11:30,
+  em 5.1), a voz sobe 1,9 dB em meio segundo e desce 2,9, contra 3,0 e 5,2 de Noite e 3,1 e 3,6 do
+  "normalizar" antigo. Em estéreo, sobe 2,9 e desce 4,4, contra 3,3 e 5,2 de Noite.
+- **Comprimir mais não compensa**: em 5.1, quatro ajustes mais fortes aproximaram a ação da fala no máximo
+  mais 1,5 dB.
 - **Noite baixa o filme todo.** Por isso o volume cai ao escolhê-lo: a ideia é a pessoa subir o
   volume uma vez e não mexer mais.
 - **Ficaram de fora**, por não ajudarem nas medições: equalização e separação centro/lados em
@@ -151,6 +170,8 @@ TUTIO_SOUND_WRITE=1 cargo test --release -p tutio-player --test sound -- --test-
 
 # Um filme de verdade: um WAV 5.1, float de 32 bits, 48 kHz (o ffmpeg faz de qualquer arquivo com
 # -vn -ar 48000 -c:a pcm_f32le). Uns 4 minutos bastam: o filme inteiro ocupa muita memória.
+# O Sintel está em download.blender.org/durian/movies (Sintel.2010.1080p.mkv.zip, 1,2 GB); o trecho de
+# 7:30 a 11:30 sai com: ffmpeg -drc_scale 0 -ss 450 -t 240 -i Sintel.2010.1080p.mkv -vn -ar 48000 -c:a pcm_f32le trecho.wav
 TUTIO_SOUND_FILM=trecho.wav cargo test --release -p tutio-player --test sound -- --nocapture --ignored a_real_film
 
 # ...e cobra os outros dois por eles:
@@ -176,7 +197,8 @@ soa bem. Falta uma pessoa ouvir:
 2. **Vozes mais claras** em 5.1: se a música recua com naturalidade. No filme medido a voz ganha
    15 dB sobre o resto, o que pode até ser demais para quem gosta da trilha.
 3. **130 %** em caixas de notebook: o limitador não deixa estourar no digital, mas a caixa pode.
-4. **Volume equilibrado**: se a ação ainda tem força, e se a volta do volume depois dela passa
-   despercebida.
+4. **Volume equilibrado**: se a ação ainda tem força, se a volta do volume depois dela passa despercebida, e
+   se o chiado de um filme antigo incomoda: nas pausas ele sobe até 6,5 dB em 5.1 e 10 em estéreo (em Noite,
+   11 e 12).
 5. **Direto para o receiver**: que um aparelho de verdade aceita. Aqui só foi possível provar que a
    recusa é tratada.

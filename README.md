@@ -134,9 +134,9 @@ it; when it doesn't, the picture is adapted, and the player says why.
 **Frame Rate Matching** puts your screen at the film's own frame rate in full screen, when it takes it, so slow
 camera moves don't jerk. Off until you turn it on in Settings (Windows).
 
-**Audio Normalizer** ends the reaching for the volume. With the *Even volume* sound mode, conversations stay as
-loud as they are, action scenes come down to them and whispers come up. Nothing distorts, and the action is
-still the loudest part. In the browser it works with the sources that let the page handle their sound.
+**Audio Normalizer** ends the reaching for the volume. With the *Even volume* sound mode, action scenes come
+down and whispers come up, closer to a normal conversation. Nothing distorts, and the action is still the
+loudest part. In the browser it works with the sources that let the page handle their sound.
 
 **Source Health Engine** tells you whose fault it is. The Add-ons page says how each source add-on has been
 doing over the last 30 days: how often and how fast it answered, what went wrong and how its sources

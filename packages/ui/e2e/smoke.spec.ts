@@ -1440,7 +1440,7 @@ test("a sound mode chosen while watching stays for the next titles and shows in 
   await expect(sound).toHaveValue("voices");
   await expect(sound).toHaveAccessibleDescription(/voices forward/);
   await sound.selectOption("Even volume");
-  await expect(sound).toHaveAccessibleDescription(/action scenes come down/);
+  await expect(sound).toHaveAccessibleDescription(/Action scenes come down/);
   await sound.selectOption("Night");
   await expect(sound).toHaveAccessibleDescription(/Whispers/);
   await expect(page.getByRole("slider", { name: "Starting volume" })).toHaveAttribute("max", "130");

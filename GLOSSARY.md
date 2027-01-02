@@ -286,7 +286,7 @@ In full screen, the screen at the film's own **rate** (or a multiple of it) inst
 _Avoid_: refresh rate switching, sync to display (that is mpv changing the sound's speed, which Tutio doesn't do)
 
 **Audio Normalizer** (volume equilibrado):
-The sound mode "Even volume": a conversation as loud as it was mixed, action scenes and whispers closer to it.
+The sound mode "Even volume": action scenes and whispers closer to the volume of a normal conversation.
 One of the four sound modes, with Original, Clearer voices and Night.
 _Avoid_: normalize (the old switch, which now reads as Night), loudness levelling (between one film and
 another, which Tutio doesn't measure)

@@ -134,9 +134,9 @@ depois; quando não, a imagem é adaptada, e o player diz por quê.
 O **Frame Rate Matching** põe a tela na taxa de quadros do filme em tela cheia, quando ela aceita, e os
 movimentos lentos de câmera ficam sem trancos. Fica desligado até você ligar em Ajustes (Windows).
 
-O **Audio Normalizer** acaba com o sobe e desce do volume. No modo de som *Volume equilibrado*, as conversas ficam
-como estão, as cenas de ação descem para perto delas e os sussurros sobem. Nada distorce, e a ação continua sendo
-a parte mais alta. No navegador, funciona com as fontes que deixam a página mexer no som delas.
+O **Audio Normalizer** acaba com o sobe e desce do volume. No modo de som *Volume equilibrado*, as cenas de
+ação descem e os sussurros sobem, para perto de uma conversa normal. Nada distorce, e a ação continua sendo a
+parte mais alta. No navegador, funciona com as fontes que deixam a página mexer no som delas.
 
 O **Source Health Engine** mostra de quem é a culpa. A página Addons diz como cada addon de fontes foi nos
 últimos 30 dias: quantas vezes e em quanto tempo respondeu, o que deu errado e como as fontes dele

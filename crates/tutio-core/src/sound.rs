@@ -15,8 +15,8 @@ pub enum SoundMode {
     Original,
     /// Conversations over the music and the effects.
     Voices,
-    /// Conversations as loud as they were, whispers and action closer to them: no reaching for the
-    /// volume in the middle of a film.
+    /// Whispers and action closer to a normal conversation: no reaching for the volume in the middle
+    /// of a film.
     Even,
     /// Whispers come up, explosions come down: a film at a low volume, late.
     Night,
@@ -120,8 +120,7 @@ mod tests {
         assert!(s.rest.is_none() && s.surround.is_none() && s.stereo.is_none());
     }
 
-    /// Even works like Night, only less: it turns later, by less, and leaves the peaks alone. So its
-    /// gain never moves faster than Night's, which was measured on a real film (`docs/som.md`).
+    /// Each part of Even starts later than Night's and presses less, without Night's low ceiling.
     #[test]
     fn even_is_gentler_than_night_everywhere() {
         let (even, night) = (SoundMode::Even.shape(), SoundMode::Night.shape());

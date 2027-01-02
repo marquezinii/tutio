@@ -766,7 +766,7 @@ export default {
   "sound.night": "Nuit",
   "sound.originalHint": "Le film tel qu’il a été mixé, sans aucune retouche.",
   "sound.voicesHint": "Met les voix en avant et retient la musique et les effets. L’effet est plus net avec un son surround : sur un film en stéréo, seules les scènes fortes peuvent être adoucies.",
-  "sound.evenHint": "Les conversations gardent leur niveau, les scènes d’action baissent et les murmures montent, pour ne pas toucher sans cesse au volume.",
+  "sound.evenHint": "Les scènes d’action baissent et les murmures montent, plus près d’une conversation normale, pour ne pas avoir à toucher sans cesse au volume.",
   "sound.nightHint": "Les murmures montent et les explosions baissent, pour regarder à faible volume.",
   "sound.webHint": "Dans le navigateur, cela ne marche qu’avec les sources qui laissent la page traiter leur son.",
   "hdr.shown": "En HDR à l'écran",
