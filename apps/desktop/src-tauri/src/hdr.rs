@@ -26,6 +26,9 @@ use crate::screen::{self, Found};
 /// The screen stays as it is this long after a film stops, or leaves full screen: another one may be
 /// opening, or the same one come back.
 const LINGER: Duration = Duration::from_secs(3);
+/// A screen that couldn't go back after the film (the computer was locked, a TV was off) is asked
+/// again this often.
+const AGAIN: Duration = Duration::from_secs(30);
 /// How long the film waits for the screen, at most, and then for its picture to be back.
 const TURNS_ON: Duration = Duration::from_secs(3);
 const SETTLES: Duration = Duration::from_secs(1);
@@ -91,7 +94,6 @@ trait World {
 
 /// A screen Tutio has at a film's rate. Nothing is noted of it: should Tutio end without undoing it,
 /// Windows does.
-#[derive(PartialEq)]
 struct Rated {
     path: String,
     /// What the person has it at.
@@ -112,6 +114,7 @@ struct Film {
 struct Screens<W> {
     world: W,
     linger: Duration,
+    again: Duration,
     wish: Option<bool>,
     matches: bool,
     full: bool,
@@ -127,6 +130,7 @@ impl<W: World> Screens<W> {
     fn new(world: W) -> Self {
         Self {
             linger: LINGER,
+            again: AGAIN,
             wish: None,
             matches: false,
             full: false,
@@ -172,7 +176,11 @@ impl<W: World> Screens<W> {
             .map(|f| f.path.clone());
         film.seen_to |= turns_on.is_some();
         let rated = here.as_ref().and_then(|found| self.rate_for(fps?, found));
-        let new_rate = rated != self.rated;
+        // By the screen itself: Windows sets it up anew when it was gone, or its HDR is switched.
+        let new_rate = match (&rated, &here) {
+            (Some(rated), Some(here)) => rated.rate != here.rate,
+            _ => self.rated.is_some(),
+        };
         if turns_on.is_some() || new_rate {
             if turns_on.is_some() {
                 // The film was moved to another screen, and opened again.
@@ -251,6 +259,11 @@ impl<W: World> Screens<W> {
         did
     }
 
+    /// Whether a screen isn't as the person has it.
+    fn changed(&self) -> bool {
+        !self.owed.is_empty() || self.rated.is_some()
+    }
+
     /// Every screen as the person has it.
     fn let_go(&mut self) {
         self.set_rate(None);
@@ -286,7 +299,12 @@ impl<W: World> Screens<W> {
                 None => words.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match word {
-                Ok(Word::Opening) => (back_at, self.film) = (None, Some(Film::default())),
+                Ok(Word::Opening) => {
+                    self.film = Some(Film::default());
+                    if self.full {
+                        back_at = None;
+                    }
+                }
                 Ok(Word::Film { film, shown, fps }) => self.hear_film(film, shown, fps),
                 Ok(Word::Wish(wish)) => {
                     if std::mem::replace(&mut self.wish, wish) != wish {
@@ -311,8 +329,7 @@ impl<W: World> Screens<W> {
                 }
                 Ok(Word::Stopped) => {
                     self.film = None;
-                    let changed = !self.owed.is_empty() || self.rated.is_some();
-                    back_at = changed.then(|| Instant::now() + self.linger);
+                    back_at = self.changed().then(|| Instant::now() + self.linger);
                 }
                 Ok(Word::LetGo(waits)) => {
                     (back_at, self.film) = (None, None);
@@ -321,10 +338,15 @@ impl<W: World> Screens<W> {
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     back_at = None;
-                    match self.film {
+                    match &self.film {
                         // Still on, in a window.
-                        Some(_) => self.look(),
-                        None => self.let_go(),
+                        Some(film) if film.told.is_some() => self.look(),
+                        // Still opening: there is no picture to hold.
+                        Some(_) => drop(self.set_rate(None)),
+                        None => {
+                            self.let_go();
+                            back_at = self.changed().then(|| Instant::now() + self.again);
+                        }
                     }
                 }
                 Ok(Word::Closed(waits)) => break Some(waits),
@@ -338,6 +360,9 @@ impl<W: World> Screens<W> {
 
 struct Here {
     app: AppHandle,
+    /// Tutio's, with mpv's inside. Kept: only the main thread can be asked for it, and that one may
+    /// be waiting for this.
+    window: Option<i64>,
     player: Player,
     /// The film is paused for the screen, and not by somebody ([`Keeper::pause_is_theirs`]).
     held: Arc<AtomicBool>,
@@ -345,7 +370,7 @@ struct Here {
 
 impl World for Here {
     fn screen(&self) -> Option<Found> {
-        screen::all(&self.app).into_iter().next()
+        screen::all(self.window, true).into_iter().next()
     }
     fn set_hdr(&self, path: &str, on: bool) -> bool {
         screen::set_hdr(path, on)
@@ -353,16 +378,18 @@ impl World for Here {
     fn set_rate(&self, path: &str, rate: Option<u32>) -> bool {
         let did = screen::set_rate(path, rate);
         if did {
-            // mpv draws in a window of ours, where Windows doesn't tell it of this. 0: as it finds.
-            let hertz = rate.map_or(0.0, rate::hertz).to_string();
-            let _ = self.player.set_property("display-fps-override", &hertz);
+            screen::tell_mpv(self.window);
         }
         did
     }
     fn hold(&self) -> bool {
+        // Before asking: whoever pauses it from here on takes it back.
+        self.held.store(true, Ordering::SeqCst);
         let paused = self.player.get_property("pause").ok().flatten();
         let going = paused.as_deref() == Some("no");
-        self.held.store(going, Ordering::SeqCst);
+        if !going {
+            self.held.store(false, Ordering::SeqCst);
+        }
         going && self.player.set_property("pause", "yes").is_ok()
     }
     fn go_on(&self) {
@@ -473,9 +500,10 @@ impl Drop for Keeper {
     }
 }
 
-/// Starts it for `player`, whose events already go to `words`.
+/// Starts it for `player`, in `window`, whose events already go to `words`.
 pub fn keep(
     app: AppHandle,
+    window: Option<i64>,
     player: Player,
     (words, heard): (Sender<Word>, Receiver<Word>),
 ) -> Keeper {
@@ -483,6 +511,7 @@ pub fn keep(
     follow_window(&app, words.clone());
     let here = Here {
         app,
+        window,
         player,
         held: held.clone(),
     };
@@ -518,12 +547,16 @@ fn follow_window(app: &AppHandle, words: Sender<Word>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use std::sync::Mutex;
 
-    /// A computer with one screen, that writes down what happens to it.
+    /// A computer that writes down what happens to its screens.
     struct Desk {
+        /// The one the film is on.
+        path: Mutex<&'static str>,
         screen: Mutex<Screen>,
-        rate: Mutex<u32>,
+        /// Of the ones that aren't at 60.
+        rates: Mutex<HashMap<String, u32>>,
         refuses: AtomicBool,
         paused: bool,
         noted: Mutex<Vec<String>>,
@@ -534,8 +567,9 @@ mod tests {
     impl Desk {
         fn with(nits: f64) -> Self {
             Self {
+                path: Mutex::new("tv"),
                 screen: Mutex::new(Screen::new("TV".into(), true, false, Some(nits))),
-                rate: Mutex::new(60),
+                rates: Mutex::default(),
                 refuses: AtomicBool::new(false),
                 paused: false,
                 noted: Mutex::default(),
@@ -550,6 +584,11 @@ mod tests {
         fn turns(&self, on: bool) {
             self.screen.lock().unwrap().on = on;
         }
+        /// The window is dragged to another screen.
+        fn moves(&self, path: &'static str, nits: f64) {
+            *self.path.lock().unwrap() = path;
+            *self.screen.lock().unwrap() = Screen::new("TV".into(), true, false, Some(nits));
+        }
         fn refuses(&self, refuses: bool) {
             self.refuses.store(refuses, Ordering::SeqCst);
         }
@@ -560,10 +599,11 @@ mod tests {
 
     impl World for &Desk {
         fn screen(&self) -> Option<Found> {
+            let path = *self.path.lock().unwrap();
             Some(Found {
-                path: "tv".into(),
+                path: path.into(),
                 screen: self.screen.lock().unwrap().clone(),
-                rate: *self.rate.lock().unwrap(),
+                rate: *self.rates.lock().unwrap().get(path).unwrap_or(&60),
                 rates: vec![23, 24, 25, 50, 60],
             })
         }
@@ -571,7 +611,8 @@ mod tests {
             self.did(rate.map_or(format!("{path} usual"), |rate| format!("{path} {rate}")));
             let does = !self.refuses.load(Ordering::SeqCst);
             if does {
-                *self.rate.lock().unwrap() = rate.unwrap_or(60);
+                let rate = rate.unwrap_or(60);
+                self.rates.lock().unwrap().insert(path.into(), rate);
             }
             does
         }
@@ -590,8 +631,8 @@ mod tests {
         fn go_on(&self) {
             self.did("go on");
         }
-        fn settle(&self, _: Option<&str>) {
-            self.did("settle");
+        fn settle(&self, hdr: Option<&str>) {
+            self.did(hdr.map_or("settle".into(), |path| format!("settle {path}")));
         }
         fn noted(&self) -> Vec<String> {
             self.noted.lock().unwrap().clone()
@@ -619,12 +660,21 @@ mod tests {
 
     /// The player goes on while `talk` says things to it, and looks at what came of each.
     fn meanwhile(desk: &Desk, linger: Duration, talk: impl FnOnce(&dyn Fn(Word) -> Vec<String>)) {
+        meanwhile_again(desk, linger, AGAIN, talk);
+    }
+
+    fn meanwhile_again(
+        desk: &Desk,
+        linger: Duration,
+        again: Duration,
+        talk: impl FnOnce(&dyn Fn(Word) -> Vec<String>),
+    ) {
         let (says, hears) = channel();
         // `says` goes in: a check that fails ends the player too.
         std::thread::scope(move |s| {
             s.spawn(move || {
                 let mut screens = Screens::new(desk);
-                screens.linger = linger;
+                (screens.linger, screens.again) = (linger, again);
                 screens.run(&hears);
             });
             talk(&|word| {
@@ -663,7 +713,7 @@ mod tests {
         [yes, Word::Opening, film(Some(Hdr::Hdr10Plus), false)]
     }
 
-    const ON: [&str; 5] = ["hold", "note tv", "tv true", "settle", "go on"];
+    const ON: [&str; 5] = ["hold", "note tv", "tv true", "settle tv", "go on"];
     const OFF: [&str; 2] = ["tv false", "note "];
     const TO_24: [&str; 5] = ["hold", "tv 23", "settle", "go on", "say 23"];
     const BACK_IN_THE_FILM: [&str; 4] = ["hold", "tv usual", "settle", "go on"];
@@ -930,7 +980,13 @@ mod tests {
             },
         ];
         let once = [
-            "hold", "note tv", "tv true", "tv 23", "settle", "go on", "say 23",
+            "hold",
+            "note tv",
+            "tv true",
+            "tv 23",
+            "settle tv",
+            "go on",
+            "say 23",
         ];
         let back = ["tv usual", "tv false", "note "];
         assert_eq!(after(&desk, words), [&once[..], &back].concat());
@@ -958,6 +1014,82 @@ mod tests {
             // What the person has is still known: 30 is shown well at 60.
             say(Word::Opening);
             assert_eq!(say(film_at(30.0)), BACK_IN_THE_FILM);
+        });
+    }
+
+    /// The next episode is still opening: nothing says yet what it is, and nobody waits for it.
+    #[test]
+    fn out_of_full_screen_while_a_film_opens_the_rate_goes_back_too() {
+        let desk = Desk::with(248.4);
+        meanwhile(&desk, AT_ONCE, |say| {
+            matches(23.976).into_iter().for_each(|w| drop(say(w)));
+            assert!(say(Word::Opening).is_empty());
+            assert_eq!(say(Word::Full(false)), ["tv usual"]);
+            assert!(say(film_at(23.976)).is_empty(), "it is in a window");
+        });
+        // The other way around: out of full screen, and the next one opens before the rate is back.
+        let soon = Duration::from_millis(300);
+        meanwhile(&desk, soon, |say| {
+            matches(23.976).into_iter().for_each(|w| drop(say(w)));
+            say(Word::Full(false));
+            say(Word::Opening);
+            std::thread::sleep(soon);
+            assert_eq!(*desk.did.lock().unwrap(), ["tv usual"]);
+        });
+    }
+
+    /// Whatever Windows did to it meanwhile: it was off at its button, or its HDR was switched.
+    #[test]
+    fn a_screen_that_lost_the_films_rate_goes_to_it_again() {
+        let desk = Desk::with(248.4);
+        meanwhile(&desk, IN_A_WHILE, |say| {
+            matches(23.976).into_iter().for_each(|w| drop(say(w)));
+            desk.rates.lock().unwrap().clear();
+            say(Word::Opening);
+            assert_eq!(say(film_at(23.976)), TO_24);
+        });
+    }
+
+    #[test]
+    fn a_film_taken_to_another_screen_counts_once_it_is_full() {
+        // Its rate: the screen it was on goes back first.
+        let desk = Desk::with(248.4);
+        meanwhile(&desk, IN_A_WHILE, |say| {
+            matches(23.976).into_iter().for_each(|w| drop(say(w)));
+            say(Word::Full(false));
+            desk.moves("desk", 248.4);
+            let moved = ["hold", "tv usual", "desk 23", "settle", "go on", "say 23"];
+            assert_eq!(say(Word::Full(true)), moved);
+        });
+        // And HDR, with the rates left alone.
+        let desk = Desk::with(248.4);
+        meanwhile(&desk, IN_A_WHILE, |say| {
+            begins().into_iter().for_each(|w| drop(say(w)));
+            desk.moves("tv", 800.0);
+            assert_eq!(say(Word::Full(true)), ON);
+            say(Word::Full(false));
+            assert!(say(Word::Full(true)).is_empty(), "seen to");
+        });
+    }
+
+    /// Nobody opens another film: the computer was locked right after the last one.
+    #[test]
+    fn a_screen_that_couldnt_go_back_is_asked_again_by_itself() {
+        let desk = Desk::with(800.0);
+        let again = Duration::from_millis(400);
+        meanwhile_again(&desk, AT_ONCE, again, |say| {
+            say(Word::MatchRate(true));
+            say(Word::Full(true));
+            begins().into_iter().for_each(|w| drop(say(w)));
+            say(film_at(23.976));
+            desk.refuses(true);
+            assert_eq!(say(Word::Stopped), ["tv usual", "tv false"]);
+            desk.refuses(false);
+            std::thread::sleep(again);
+            let did = std::mem::take(&mut *desk.did.lock().unwrap());
+            assert_eq!(did, ["tv usual", "tv false", "note "]);
+            std::thread::sleep(again * 2);
+            assert!(desk.did.lock().unwrap().is_empty(), "once it is back");
         });
     }
 

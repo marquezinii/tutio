@@ -161,7 +161,7 @@ pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
             }
         },
     )?;
-    let keeper = hdr::keep(app.clone(), player.clone(), words);
+    let keeper = hdr::keep(app.clone(), wid, player.clone(), words);
     Ok(Arc::new(Mpv(keeper, player)))
 }
 

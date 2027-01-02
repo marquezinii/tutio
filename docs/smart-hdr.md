@@ -70,7 +70,7 @@ a pessoa sair do player, e mais 3 s, para não piscar de um episódio para o out
 - Um arquivo (`hdr-on`, na pasta de dados) lista as telas que o Tutio ligou e ainda não devolveu. Se ele cair no meio, a
   próxima abertura desfaz.
 - Uma tela desligada no botão ou tirada da tomada continua na lista, e volta ao que era quando aparecer de novo: no filme
-  seguinte, ao fechar ou na próxima abertura.
+  seguinte, ao fechar, na próxima abertura ou, fora do player, em até 30 s.
 - Se a pessoa desligar o HDR pelo Windows com o filme passando, fica desligado até o próximo filme. Se ela o ligar, passa a
   ser dela.
 - Se o Windows recusar o pedido, o Tutio também o desfaz, porque ele guarda a escolha mesmo assim (veja abaixo).
@@ -140,7 +140,7 @@ cena: a cor deles não foi conferida.
 
 - **Dados crus de HDR10+ e Dolby Vision** não vão para a tela (veja "O filme"), e por isso o Tutio também não diz se ela os
   aceita.
-- **Mudar a janela de tela no meio do filme** não liga nem desliga nada: a tela é olhada quando o filme abre.
+- **Mudar a janela de tela no meio do filme** só conta quando ele entra em tela cheia, ou no filme seguinte.
 - **Dolby Vision sem HDR10 por baixo** continua valendo um pouco menos no automático, também no Windows.
 - **Desligar o computador ou sair da conta do Windows com um filme em HDR** pode não dar tempo de devolver a tela. Ela volta
   quando o Tutio abrir de novo.

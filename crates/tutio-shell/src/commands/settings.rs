@@ -34,7 +34,7 @@ pub fn setting_set(state: Shared<'_>, key: String, value: String) -> CmdResult<(
 /// This device's screens, the one Tutio is on first (Smart HDR, docs/smart-hdr.md).
 #[tauri::command]
 pub async fn screens(app: AppHandle, state: Shared<'_>) -> CmdResult<Vec<Screen>> {
-    Ok((state.screens)(&app))
+    Ok((state.screens)(&app, true))
 }
 
 /// The player's preferences in force for whoever is using Tutio: this device's and their own

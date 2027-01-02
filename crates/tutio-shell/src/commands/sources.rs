@@ -16,7 +16,7 @@ use crate::state::{AppState, Shared};
 fn prefs_for(app: &AppHandle, state: &Shared<'_>, id: &str, binge: Option<Binge>) -> Prefs {
     let player = player_prefs(state);
     let turns_on = player.smart_hdr == Some(true);
-    let here = (state.screens)(app).into_iter().next();
+    let here = (state.screens)(app, false).into_iter().next();
     Prefs {
         hdr: here.is_some_and(|screen| screen.shows(turns_on)),
         ..player.source_prefs(&state.language(), id, binge, cfg!(target_os = "android"))

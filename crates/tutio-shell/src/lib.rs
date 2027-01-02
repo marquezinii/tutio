@@ -54,7 +54,8 @@ pub struct Platform {
     /// on the device, hashed): automatic mode learns apart what plays on each. `None`: unknown.
     pub network: state::NetworkOf,
     /// The device's screens, the one Tutio is on first: whether each shows HDR, and how well. Empty
-    /// where nobody says.
+    /// where nobody says. Told `true`, also whether each has a better rate for some film
+    /// ([`tutio_core::hdr::Screen::adapts`]), which takes longer.
     pub screens: state::ScreensOf,
 }
 

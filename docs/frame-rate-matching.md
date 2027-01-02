@@ -41,12 +41,12 @@ opção só aparece se alguma tela do computador tem uma taxa melhor para algum 
 | Quando | O que acontece |
 |---|---|
 | O filme abre em tela cheia, ou a pessoa entra nela | O filme espera, a tela muda, e ele segue 1 s depois. O player diz "Tela em 24 Hz para este vídeo" |
-| Sai da tela cheia | A taxa volta 3 s depois; voltar antes disso não muda nada |
-| Um filme segue o outro | Só muda se a taxa do novo pedir outra |
+| Sai da tela cheia | A taxa volta 3 s depois, mesmo com o próximo vídeo ainda abrindo; voltar antes disso não muda nada |
+| Um filme segue o outro | Só muda se a taxa do novo pedir outra, ou se a tela saiu da que o Tutio pôs (foi desligada no botão, por exemplo) |
 | Sai do player | A taxa volta 3 s depois |
 | Fecha o Tutio | A taxa volta antes de o programa terminar |
 | O Tutio cai | O Windows devolve a taxa sozinho |
-| O Windows recusa (computador bloqueado, por exemplo) | O filme segue como estava. Recusada a volta, ela é pedida de novo no filme seguinte e ao fechar |
+| O Windows recusa (computador bloqueado, por exemplo) | O filme segue como estava. Recusada a volta ao sair do player, ela é pedida de novo a cada 30 s, no filme seguinte e ao fechar |
 
 Se o filme também liga o HDR ([Smart HDR](smart-hdr.md)), as duas trocas são feitas numa espera só: primeiro o HDR, que
 remonta a imagem da tela, e depois a taxa.
@@ -55,8 +55,11 @@ remonta a imagem da tela, e depois a taxa.
 pessoa e é desfeita quando o processo termina, como for. `SetDisplayConfig` aceita a taxa em fração, mas a tela continua
 nela depois que o programa acaba. Para voltar, o Tutio pede a taxa gravada: se a pessoa a mudou durante o filme, vale a nova.
 
-**O mpv precisa ser avisado.** Ele desenha numa janela dentro da do Tutio, e o Windows só conta a mudança às janelas
-principais. Sem o aviso (`display-fps-override`), ele calcularia a hora de cada quadro pela taxa antiga.
+**O mpv precisa ser avisado.** Ele calcula a hora de cada quadro pela taxa da tela, e só a lê de novo quando a janela dele
+abre, muda de tela ou recebe o aviso do Windows (`WM_DISPLAYCHANGE`). Essa janela fica dentro da do Tutio. A documentação
+da Microsoft diz que as de dentro também recebem o aviso; como isso não foi medido aqui, o Tutio o repassa
+(`tell_mpv`), e receber duas vezes não muda nada. Fixar a taxa no mpv (`display-fps-override`) não serve: desfeito, ele
+voltaria à que leu ao abrir a janela, que pode ser a do filme anterior.
 
 No navegador uma página não muda a taxa da tela. No Android nada muda: o app está em pausa.
 
@@ -64,14 +67,15 @@ No navegador uma página não muda a taxa da tela. No Android nada muda: o app e
 
 - `crates/tutio-core/src/rate.rs`: qual taxa serve a qual filme.
 - `crates/tutio-player/src/lib.rs` `picture_now`: a taxa que o arquivo declara.
-- `apps/desktop/src-tauri/src/screen.rs` `rates`, `set_rate`: as taxas de cada tela e a troca.
+- `apps/desktop/src-tauri/src/screen.rs` `rates`, `set_rate`, `tell_mpv`: as taxas de cada tela, a troca e o aviso ao mpv.
 - `apps/desktop/src-tauri/src/hdr.rs` `Screens`: quando trocar, esperar e devolver, junto com o Smart HDR, porque os dois
   mexem na mesma tela.
 - `packages/ui/src/routes/settings/+page.svelte`: a opção (`matchRate`); `routes/player/+page.svelte`: o aviso
   (`screen-rate`).
 
 Testes: `rate.rs`, `screen.rs` e `hdr.rs` têm os seus, `crates/tutio-player/tests/real_mpv.rs` confere a taxa no libmpv que
-vai no app, e `packages/ui/e2e/smoke.spec.ts` confere a opção e o aviso.
+vai no app, e `packages/ui/e2e/smoke.spec.ts` confere a opção e o aviso. O de `screen.rs` abre esse libmpv numa janela que
+ninguém vê e confere que ele lê a tela de novo ao ser avisado.
 
 ## O que foi verificado
 
@@ -92,6 +96,9 @@ achou 23,97597 por segundo, com 7 milionésimos de segundo de variação: a taxa
 Para repetir só a troca: `TUTIO_RATE_SCREEN="<nome da tela>" cargo test -p tutio-desktop
 a_screen_goes_to_a_films_rate_and_back -- --ignored --nocapture` (a tela escurece duas vezes).
 
+**Essas medições são de quando a taxa era fixada no mpv.** O aviso que a substituiu foi conferido no libmpv do app, mas não
+com uma troca de verdade.
+
 **Só com testes:** a taxa e o HDR trocados juntos, porque nenhuma tela à mão ganha com HDR, e a passagem de um filme para outro
 de taxa diferente. **Não testado:** placas AMD e Intel, TVs e notebooks com taxa dinâmica.
 
@@ -100,7 +107,7 @@ de taxa diferente. **Não testado:** placas AMD e Intel, TVs e notebooks com tax
 - **Os relógios do som e da tela nunca são idênticos:** de tempos em tempos um quadro ainda se repete, mais numa tela que só
   tem uma taxa aproximada. O mpv evitaria isso acertando o som pela tela (`video-sync=display-resample`). Ficou de fora por
   mexer no som, e porque na medição acima não fez falta.
-- **Vídeo que não declara a taxa**, ou de taxa variável, não muda nada.
+- **Vídeo que não declara a taxa** não muda nada. Um de taxa variável conta pela que declara.
 - **Filme de 24 quadros guardado a 29,97** (DVDs americanos) é tratado como 29,97.
 - **A velocidade do player** não conta: a 1,5× a tela fica na taxa do filme.
 - **Um segundo de filme** aparece antes da troca: a taxa é lida com a imagem pronta, junto com o HDR.

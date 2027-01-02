@@ -52,7 +52,7 @@ pub fn run() {
             open_window: tutio_shell::open_as_configured,
             in_foreground: player::in_foreground,
             network: updater::network,
-            screens: |_| Vec::new(),
+            screens: |_, _| Vec::new(),
         },
     );
 }

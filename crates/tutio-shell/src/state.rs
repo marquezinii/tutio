@@ -13,7 +13,7 @@ use crate::player::{BoxFuture, NewPlayer, SharedPlayer};
 pub type NetworkOf = fn(&AppHandle) -> BoxFuture<'static, Option<String>>;
 
 /// This device's screens ([`crate::Platform::screens`]).
-pub type ScreensOf = fn(&AppHandle) -> Vec<tutio_core::hdr::Screen>;
+pub type ScreensOf = fn(&AppHandle, bool) -> Vec<tutio_core::hdr::Screen>;
 
 /// A network that takes longer to name itself goes unnamed: a play waits for the answer.
 const NETWORK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
@@ -592,7 +592,7 @@ impl AppState {
             cache_dir: std::env::temp_dir().join("tutio-test-torrents"),
             sources: Default::default(),
             network: |_| Box::pin(async { None }),
-            screens: |_| Vec::new(),
+            screens: |_, _| Vec::new(),
             pin_turn: Default::default(),
             trackers: Arc::new(tutio_core::trackers::Trackers::new(None, None)),
             tracker_sends: Arc::default(),

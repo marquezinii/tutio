@@ -10,28 +10,36 @@ use tutio_shell::hdr::Screen;
 pub struct Found {
     pub path: String,
     pub screen: Screen,
-    /// The rate it is at, and all it takes at its size, in Windows' whole numbers.
+    /// The rate it is at, and all it takes at its size, in Windows' whole numbers; if asked for.
     pub rate: u32,
     pub rates: Vec<u32>,
 }
 
-/// The screens in use, the one Tutio is on first. Empty where nobody says.
-pub fn all(app: &AppHandle) -> Vec<Found> {
+/// The screens in use, the one `window` is on first. Empty where nobody says. `rates`: with the ones
+/// each takes, which Windows is slow to list (0.1 s for two screens).
+pub fn all(window: Option<i64>, rates: bool) -> Vec<Found> {
     #[cfg(windows)]
-    {
-        let window = app.get_webview_window("main").and_then(|w| w.hwnd().ok());
-        system::all(window.map(|w| w.0 as isize))
-    }
+    return system::all(window.map(|w| w as isize), rates);
     #[cfg(not(windows))]
     {
-        let _ = app;
+        let _ = (window, rates);
         Vec::new()
     }
 }
 
 /// As the shared app asks for them (`tutio_shell::Platform`).
-pub fn screens(app: &AppHandle) -> Vec<Screen> {
-    all(app).into_iter().map(|found| found.screen).collect()
+pub fn screens(app: &AppHandle, rates: bool) -> Vec<Screen> {
+    #[cfg(windows)]
+    let window = app.get_webview_window("main").and_then(|w| w.hwnd().ok());
+    #[cfg(windows)]
+    let window = window.map(|w| w.0 as i64);
+    #[cfg(not(windows))]
+    let window = {
+        let _ = app;
+        None
+    };
+    let found = all(window, rates).into_iter();
+    found.map(|found| found.screen).collect()
 }
 
 /// Whether the screen `path` is in HDR by now, and not only to be ([`Screen::on`]).
@@ -70,6 +78,16 @@ pub fn set_rate(path: &str, rate: Option<u32>) -> bool {
     }
 }
 
+/// Has the mpv inside `window` read its screen's rate again: it times each frame by that, and only
+/// reads it when its window opens, goes to another screen or is told of a change. Windows may not
+/// tell a window inside another.
+pub fn tell_mpv(window: Option<i64>) {
+    #[cfg(windows)]
+    let _ = window.map(|w| system::tell_mpv(w as isize));
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 #[cfg(windows)]
 mod system {
     use std::collections::HashMap;
@@ -86,7 +104,7 @@ mod system {
         DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo, GetDisplayConfigBufferSizes,
         QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
     };
-    use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LUID};
+    use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LUID, WPARAM};
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput6};
     use windows::Win32::Graphics::Gdi::{
         CDS_FULLSCREEN, CDS_TYPE, ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_SUCCESSFUL,
@@ -94,7 +112,8 @@ mod system {
         ENUM_DISPLAY_SETTINGS_MODE, EnumDisplaySettingsExW, GetMonitorInfoW,
         MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
     };
-    use windows::core::{HSTRING, Interface};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, PostMessageW, WM_DISPLAYCHANGE};
+    use windows::core::{HSTRING, Interface, PCWSTR, w};
 
     use super::Found;
 
@@ -337,10 +356,12 @@ mod system {
     }
 
     pub fn set_rate(path: &str, rate: Option<u32>) -> bool {
-        let here = |(_, target): &(End, End)| named(*target).is_some_and(|(_, p)| p == path);
-        let Some((source, _)) = paths().into_iter().find(here) else {
+        let here = |(_, target): &&(End, End)| named(*target).is_some_and(|(_, p)| p == path);
+        let paths = paths();
+        let Some((source, _)) = paths.iter().find(here) else {
             // One that is gone has nothing to undo: back, Windows sets it up as the person has it.
-            return rate.is_none();
+            // With none at all, it may be Windows that didn't answer.
+            return rate.is_none() && !paths.is_empty();
         };
         let wanted = DEVMODEW {
             dmSize: size_of::<DEVMODEW>() as u16,
@@ -354,7 +375,7 @@ mod system {
             Some(_) => (Some(&raw const wanted), CDS_FULLSCREEN),
             None => (None, CDS_TYPE::default()),
         };
-        let display = HSTRING::from(display(source));
+        let display = HSTRING::from(display(*source));
         // SAFETY: the mode outlives the call, and says which of its fields count.
         let answer = unsafe { ChangeDisplaySettingsExW(&display, mode, None, kind, None) };
         if answer != DISP_CHANGE_SUCCESSFUL {
@@ -367,7 +388,16 @@ mod system {
         answer == DISP_CHANGE_SUCCESSFUL
     }
 
-    pub fn all(window: Option<isize>) -> Vec<Found> {
+    pub fn tell_mpv(window: isize) -> windows::core::Result<()> {
+        // SAFETY: Windows checks both windows, and the message points to nothing.
+        unsafe {
+            let inside = Some(HWND(window as *mut _));
+            let mpv = FindWindowExW(inside, None, w!("mpv"), PCWSTR::null())?;
+            PostMessageW(Some(mpv), WM_DISPLAYCHANGE, WPARAM(0), LPARAM(0))
+        }
+    }
+
+    pub fn all(window: Option<isize>, with_rates: bool) -> Vec<Found> {
         let here = window.and_then(under);
         let bright = brightness();
         let mut found: Vec<(bool, Found)> = paths()
@@ -376,7 +406,11 @@ mod system {
                 let (name, path) = named(target)?;
                 let (hdr, on) = hdr(target);
                 let display = display(source);
-                let (rate, rates) = rates(&display);
+                let (rate, rates) = if with_rates {
+                    rates(&display)
+                } else {
+                    Default::default()
+                };
                 let screen = Screen {
                     adapts: rate::helps(rate, &rates),
                     ..Screen::new(name, hdr, on, bright.get(&display).copied())
@@ -461,7 +495,7 @@ mod system {
         /// changed.
         #[test]
         fn the_screens_of_this_computer_are_read() {
-            let found = all(None);
+            let found = all(None, true);
             for f in &found {
                 println!("{f:?}");
                 assert!(!f.path.is_empty());
@@ -474,6 +508,79 @@ mod system {
             }
             assert!(!set_hdr("no such screen", true));
             assert!(!set_rate("no such screen", Some(24)));
+            // One that isn't among the others is gone; with no others, nobody knows.
+            assert_eq!(set_rate("no such screen", None), !found.is_empty());
+        }
+
+        /// In the libmpv the app ships, and in a window nobody sees.
+        #[test]
+        fn mpv_reads_its_screen_again_when_told() {
+            use std::time::{Duration, Instant};
+            use tutio_player::{Player, PlayerOptions};
+            use windows::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+                WS_OVERLAPPED,
+            };
+            let dir = std::env::temp_dir().join(format!("tutio-mpv-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let log = dir.join("log.txt");
+            // Windows draws it by itself: CI has no graphics card.
+            let told = format!("log-file=\"{}\"\nao=null\nd3d11-warp=yes\n", log.display());
+            std::fs::write(dir.join("mpv.conf"), told.replace('\\', "/")).unwrap();
+            // SAFETY: a plain window of Windows' own class, destroyed below by this same thread.
+            let window = unsafe {
+                CreateWindowExW(
+                    Default::default(),
+                    w!("STATIC"),
+                    None,
+                    WS_OVERLAPPED,
+                    0,
+                    0,
+                    64,
+                    48,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .unwrap();
+            let here = window.0 as isize;
+            let dll = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lib/libmpv-2.dll");
+            let options = PlayerOptions {
+                wid: Some(here as i64),
+                config_dir: Some(dir.clone()),
+                ..Default::default()
+            };
+            let player = Player::new(&[dll], options, |_| {}).unwrap();
+            player
+                .load("av://lavfi:testsrc=size=64x48:rate=10", None)
+                .unwrap();
+            // mpv's window talks to the one it is in, which has to answer meanwhile.
+            let reads = |want: usize| {
+                let until = Instant::now() + Duration::from_secs(20);
+                loop {
+                    let mut msg = MSG::default();
+                    // SAFETY: the message outlives both calls.
+                    while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                        unsafe { DispatchMessageW(&msg) };
+                    }
+                    let log = std::fs::read_to_string(&log).unwrap_or_default();
+                    let did = log.matches("DPI detected").count();
+                    if did >= want || Instant::now() > until {
+                        return did;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            let (opened, told) = (reads(1), tell_mpv(here));
+            let again = reads(opened + 1);
+            drop(player);
+            // SAFETY: made above, by this thread.
+            unsafe { DestroyWindow(window) }.unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(told.is_ok(), "{told:?}");
+            assert_eq!((opened, again), (1, 2));
         }
 
         /// The rate itself, on a real screen: only on the one that is named, since it goes dark.
@@ -483,7 +590,7 @@ mod system {
             let Ok(name) = std::env::var("TUTIO_RATE_SCREEN") else {
                 return;
             };
-            let found = || all(None).into_iter().find(|f| f.screen.name == name);
+            let found = || all(None, true).into_iter().find(|f| f.screen.name == name);
             let before = found().expect("the screen named");
             let film = rate::best(23.976, before.rate, &before.rates).expect("a better rate");
             let did = set_rate(&before.path, Some(film));
@@ -505,7 +612,7 @@ mod system {
             let Ok(name) = std::env::var("TUTIO_HDR_SCREEN") else {
                 return;
             };
-            let found = || all(None).into_iter().find(|f| f.screen.name == name);
+            let found = || all(None, true).into_iter().find(|f| f.screen.name == name);
             let before = found().expect("the screen named");
             assert!(before.screen.hdr && !before.screen.on, "{before:?}");
             // How long Windows takes to answer, and the screen to be as asked.
