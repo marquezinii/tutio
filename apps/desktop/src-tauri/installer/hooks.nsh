@@ -8,8 +8,10 @@
 ; So, before anything is copied:
 ; 1. A Tutio still running from this folder is closed first, as the installer's own check does
 ;    right after this hook (a Tutio that played a video holds lib\libmpv-2.dll itself).
-; 2. Then wait (up to 30 s) until every file in lib\ can be written. If one stays locked, stop
-;    the update there, with nothing changed: Tutio still starts as the old version, sees the
+; 2. Then wait (up to 30 s) until everything it replaces can be written: Tutio.exe, the files in
+;    lib\ and the uninstaller (an old one left behind makes Tutio take a good update for half of
+;    one, and install it again as it opens: src/installs.rs). If one stays locked, stop the
+;    update there, with nothing changed: Tutio still starts as the old version, sees the
 ;    update didn't go through, and tries again later. When the person asked for it ("Restart
 ;    and update", `/R`), or wants Tutio open (3), the old Tutio opens again instead of nothing.
 ;
@@ -30,6 +32,22 @@
 
 !include LogicLib.nsh
 
+; Adds one to $R3 when another program keeps FILE from being written. Uses $R2.
+!macro TUTIO_COUNT_LOCKED FILE
+  ${If} ${FileExists} "${FILE}"
+    ; The installer overwrites read-only files anyway; only another program's lock counts.
+    SetFileAttributes "${FILE}" NORMAL
+    ClearErrors
+    ; Opened for writing and closed at once: nothing is written.
+    FileOpen $R2 "${FILE}" a
+    ${If} ${Errors}
+      IntOp $R3 $R3 + 1
+    ${Else}
+      FileClose $R2
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   ${If} $UpdateMode = 1
   ${AndIf} ${FileExists} "$INSTDIR\lib\*.*"
@@ -42,22 +60,15 @@
     StrCpy $R4 0
     tutio_locked_round:
       StrCpy $R3 0
+      !insertmacro TUTIO_COUNT_LOCKED "$INSTDIR\${MAINBINARYNAME}.exe"
+      !insertmacro TUTIO_COUNT_LOCKED "$INSTDIR\uninstall.exe"
       ClearErrors
       FindFirst $R0 $R1 "$INSTDIR\lib\*.*"
       ${DoWhile} $R1 != ""
         ${If} $R1 != "."
         ${AndIf} $R1 != ".."
         ${AndIfNot} ${FileExists} "$INSTDIR\lib\$R1\*.*"
-          ; The installer overwrites read-only files anyway; only another program's lock counts.
-          SetFileAttributes "$INSTDIR\lib\$R1" NORMAL
-          ClearErrors
-          ; Opened for writing and closed at once: nothing is written.
-          FileOpen $R2 "$INSTDIR\lib\$R1" a
-          ${If} ${Errors}
-            IntOp $R3 $R3 + 1
-          ${Else}
-            FileClose $R2
-          ${EndIf}
+          !insertmacro TUTIO_COUNT_LOCKED "$INSTDIR\lib\$R1"
         ${EndIf}
         ClearErrors
         FindNext $R0 $R1
@@ -81,7 +92,7 @@
           Pop $R2
           Pop $R1
           Pop $R0
-          DetailPrint "A file in $INSTDIR\lib stays in use by another program: update stopped, nothing changed."
+          DetailPrint "A file in $INSTDIR stays in use by another program: update stopped, nothing changed."
           SetErrorLevel 5
           Abort
         ${EndIf}

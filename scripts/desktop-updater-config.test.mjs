@@ -90,7 +90,18 @@ test("the_installer_hooks_stay_silent", () => {
   // opening Tutio at the end for somebody who tried to meanwhile, and what Tutio leaves behind
   // as it is uninstalled.
   const macros = [...code.matchAll(/^!macro\s+(\w+)/gm)].map((m) => m[1]);
-  assert.deepEqual(macros, ["NSIS_HOOK_PREINSTALL", "NSIS_HOOK_POSTINSTALL", "NSIS_HOOK_POSTUNINSTALL"]);
+  assert.deepEqual(macros, [
+    "TUTIO_COUNT_LOCKED",
+    "NSIS_HOOK_PREINSTALL",
+    "NSIS_HOOK_POSTINSTALL",
+    "NSIS_HOOK_POSTUNINSTALL",
+  ]);
+  // Everything the installer replaces is waited for: a file it can't write is skipped in silence,
+  // and an old uninstaller reads as half an update (installs.rs).
+  assert.deepEqual(
+    [...code.matchAll(/!insertmacro TUTIO_COUNT_LOCKED "(.+)"/g)].map((m) => m[1]),
+    ["$INSTDIR\\${MAINBINARYNAME}.exe", "$INSTDIR\\uninstall.exe", "$INSTDIR\\lib\\$R1"],
+  );
   assert.match(code, /\$\{If\} \$UpdateMode = 1/);
 });
 
