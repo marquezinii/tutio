@@ -23,7 +23,7 @@ pub use player::{BoxFuture, NewPlayer, Player, SharedPlayer};
 /// The clock, Discord's "Watching" rules, what a screen's HDR is worth and which links install an
 /// add-on, for the desktop app
 /// (which reaches the core only through here).
-pub use tutio_core::{addon::install_link, clock, hdr, presence};
+pub use tutio_core::{addon::install_link, clock, hdr, presence, rate};
 
 /// Process start, for the startup-time measurement reported by `app_ready`.
 pub(crate) static STARTED: OnceLock<Instant> = OnceLock::new();

@@ -281,6 +281,10 @@ A film's HDR format told from the file, what each screen really does with HDR, a
 on for the film when the screen **gains** from it and the person said it may.
 _Avoid_: HDR mode, tone mapping (that is what happens when the screen doesn't gain)
 
+**Frame Rate Matching** (a tela na taxa de quadros do vídeo):
+In full screen, the screen at the film's own **rate** (or a multiple of it) instead of the person's **usual** one.
+_Avoid_: refresh rate switching, sync to display (that is mpv changing the sound's speed, which Tutio doesn't do)
+
 **Source history** (histórico das fontes):
 What one **Device** has learned about how each **Add-on**'s **Sources** played there, fading
 with time; it shapes the next ranking. It never leaves the device.

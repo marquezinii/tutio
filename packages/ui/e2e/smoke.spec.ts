@@ -720,7 +720,7 @@ test("Settings tell what plays best on this computer, and can have it tested aga
 
 // Smart HDR (docs/smart-hdr.md): the app finds out what the film and the screen are, and turns HDR on
 // (apps/desktop/src-tauri/src/hdr.rs); the page shows it, and asks once whether it may.
-const TV = { name: "TV", hdr: true, on: false, nits: 800, gains: true };
+const TV = { name: "TV", hdr: true, on: false, nits: 800, gains: true, adapts: true };
 type Told = Parameters<MockControls["hdr"]>[0];
 const filmHdr = (page: Page, told: Told) => page.evaluate((t) => (window as unknown as Mock).tutioMock.hdr(t), told);
 const smartHdr = (page: Page) => page.locator("label.switch", { hasText: "Automatic HDR (Smart HDR)" }).getByRole("checkbox");
@@ -786,6 +786,25 @@ test("the question about HDR waits for its film, and goes with it", async ({ pag
   // It wasn't there to be read: the next film in HDR asks.
   await filmHdr(page, told);
   await expect(question(page)).toBeVisible();
+});
+
+// Frame Rate Matching (docs/frame-rate-matching.md): the app changes the screen by itself once Settings
+// let it (apps/desktop/src-tauri/src/hdr.rs); the page says why the screen went dark.
+test("Settings let the screen go to the film's rate, and the player says when it did", async ({ page }) => {
+  await openHome(page);
+  const settings = page.locator('a[href="/settings"]').last();
+  await settings.click();
+  const option = page.locator("label.switch", { hasText: "Automatic screen rate (Frame Rate Matching)" });
+  await expect(option.getByRole("checkbox")).not.toBeChecked();
+  await option.click();
+  await expect(option.getByRole("checkbox")).toBeChecked();
+  await page.locator('a[href="/"]').first().click();
+  await settings.click();
+  await expect(option.getByRole("checkbox")).toBeChecked();
+
+  await playMock(page);
+  await page.evaluate(() => (window as unknown as Mock).tutioMock.screenRate(23.976));
+  await expect(page.getByText("Screen at 24 Hz for this video")).toBeVisible();
 });
 
 test("a source that sends again keeps the film, however often it stopped", async ({ page }) => {

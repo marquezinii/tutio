@@ -21,6 +21,8 @@ numbers are stamped by CI when a release is published.
   or Dolby Vision, and how your screen is showing it. If HDR is off in Windows and the screen is worth it,
   Tutio asks once, then turns it on for those films and off again when you leave. Automatic mode prefers
   HDR sources there, and a browser no longer gets Dolby Vision it would show in purple and green.
+- **Frame Rate Matching: films without the jerks.** Turn it on in Settings, and in full screen your screen
+  goes to the film's own rate, such as 24 Hz, when it takes it, and back when you leave. Windows only.
 - **Closing Tutio while a film opens no longer crashes it.** That crash also kept a waiting update from
   being installed.
 - **See how your add-ons are doing.** On the Add-ons page, each one that gives sources says whether it is

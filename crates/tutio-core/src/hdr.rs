@@ -22,6 +22,8 @@ pub struct Screen {
     /// Films gain from HDR on it. One that takes HDR and doesn't say how bright it is counts: TVs
     /// are the ones that leave it out.
     pub gains: bool,
+    /// Some films move better at another of its rates (`rate::helps`).
+    pub adapts: bool,
 }
 
 impl Screen {
@@ -32,6 +34,7 @@ impl Screen {
             on,
             nits,
             gains: hdr && nits.is_none_or(|nits| nits >= BRIGHT),
+            adapts: false,
         }
     }
 

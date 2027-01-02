@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { type FilmHdr, hdrName, hdrShown, nitsOf, screenHdr } from "./hdr";
 import type { ScreenInfo } from "./types";
 
-const tv: ScreenInfo = { name: "TV", hdr: true, on: false, nits: 800, gains: true };
+const tv: ScreenInfo = { name: "TV", hdr: true, on: false, nits: 800, gains: true, adapts: false };
 const dim: ScreenInfo = { ...tv, nits: 248.38, gains: false };
 const plain: ScreenInfo = { ...tv, hdr: false, nits: null, gains: false };
 const film = (screen: ScreenInfo | null, shown = false): FilmHdr => ({ format: "hdr10Plus", shown, screen, offer: false });

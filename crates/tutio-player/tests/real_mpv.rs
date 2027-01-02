@@ -800,21 +800,23 @@ fn in_hdr(curve: &str) -> String {
     )
 }
 
-/// The app hears of each film's HDR once its picture is there, of one alike the last too, and of a
-/// film with none. Nothing goes to a screen here, so nothing is shown in HDR.
+/// The app hears of each film's HDR and rate once its picture is there, of one alike the last too,
+/// and of a film with no HDR. Nothing goes to a screen here, so nothing is shown in HDR.
 #[test]
-fn the_hdr_of_each_film_is_told() {
+fn the_picture_of_each_film_is_told() {
     let Some((p, rx)) = player() else { return };
     let (pq, hlg) = (in_hdr("smpte2084"), in_hdr("arib-std-b67"));
-    for (url, film) in [
-        (pq.as_str(), Some(Hdr::Hdr10)),
-        (&pq, Some(Hdr::Hdr10)),
-        (&hlg, Some(Hdr::Hlg)),
-        (CLIP, None),
+    let film = CLIP.replace("rate=10", "rate=24000/1001");
+    for (url, hdr, rate) in [
+        (pq.as_str(), Some(Hdr::Hdr10), 10.0),
+        (&pq, Some(Hdr::Hdr10), 10.0),
+        (&hlg, Some(Hdr::Hlg), 10.0),
+        (CLIP, None, 10.0),
+        (&film, None, 23.976),
     ] {
         p.load(url, None).unwrap();
-        let told = wait_for(&rx, 20, "word of its HDR", |e| match e {
-            PlayerEvent::Hdr { .. } => true,
+        let told = wait_for(&rx, 20, "word of its picture", |e| match e {
+            PlayerEvent::Picture { .. } => true,
             // Only the app hears of what it is told by.
             PlayerEvent::Property { name, .. } => {
                 assert!(!name.ends_with("gamma"), "{name}");
@@ -822,7 +824,11 @@ fn the_hdr_of_each_film_is_told() {
             }
             _ => false,
         });
-        assert_eq!(told, PlayerEvent::Hdr { film, shown: false }, "{url}");
+        assert!(
+            matches!(told, PlayerEvent::Picture { hdr: h, shown: false, fps: Some(fps) }
+                if h == hdr && (fps - rate).abs() < 0.001),
+            "{url}: {told:?}"
+        );
     }
 }
 

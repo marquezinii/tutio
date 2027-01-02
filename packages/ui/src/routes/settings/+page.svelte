@@ -345,7 +345,7 @@
   const ANISKIP_KEY = "skip.aniskip";
   // What Decoder AutoTune found out about this computer.
   let decoded = $state.raw<Decoded[]>([]);
-  // What this computer's screens do with HDR.
+  // What this computer's screens do with HDR, and whether another rate would suit some films.
   let screens = $state.raw<ScreenInfo[]>([]);
   const DECODED: Record<Way, MessageKey> = {
     card: "settings.decodedCard",
@@ -856,6 +856,9 @@
 
         {#if screens.some((s) => s.gains)}
           {@render option("hdr.smart", "hdr.smartHint", prefs.smartHdr ?? false, (e) => setPref("smartHdr", on(e)))}
+        {/if}
+        {#if screens.some((s) => s.adapts)}
+          {@render option("rate.match", "rate.matchHint", prefs.matchRate ?? false, (e) => setPref("matchRate", on(e)))}
         {/if}
         {#if screens.length}
           <div class="option">

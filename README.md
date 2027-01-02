@@ -131,6 +131,9 @@ nothing on the device keeps up, automatic mode goes on with a lighter source.
 HDR or only takes the signal. When it does, Tutio can turn HDR on in Windows for the film and back off after
 it; when it doesn't, the picture is adapted, and the player says why.
 
+**Frame Rate Matching** puts your screen at the film's own frame rate in full screen, when it takes it, so slow
+camera moves don't jerk. Off until you turn it on in Settings (Windows).
+
 **Source Health Engine** tells you whose fault it is. The Add-ons page says how each source add-on has been
 doing over the last 30 days: how often and how fast it answered, what went wrong and how its sources
 played. Automatic mode doesn't wait for one that is down. None of it leaves your device.

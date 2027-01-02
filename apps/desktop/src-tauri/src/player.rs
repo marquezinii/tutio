@@ -28,6 +28,8 @@ impl tutio_shell::Player for Mpv {
                 "no" => Some(false),
                 _ => None,
             })),
+            // Whether the screen may go to the film's rate.
+            "match-rate" => self.0.tell(Word::MatchRate(value == "yes")),
             // Nor this: how much of the film to keep loaded, in the page's words.
             "buffer" => self.1.set_buffer(serde_json::from_str(value)?)?,
             "pause" => {
@@ -136,7 +138,7 @@ pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
     };
     let emitter = app.clone();
     let words = std::sync::mpsc::channel();
-    let hdr = words.0.clone();
+    let screens = words.0.clone();
     let player = tutio_player::Player::new(
         &default_library_candidates(&library_dirs(app)),
         PlayerOptions {
@@ -147,10 +149,11 @@ pub fn create(app: &AppHandle) -> anyhow::Result<SharedPlayer> {
         },
         move |event| match &event {
             PlayerEvent::Tuned { learned } => emitter.state::<AppState>().keep_decoding(learned),
-            PlayerEvent::Hdr { film, shown } => {
-                let _ = hdr.send(Word::Film {
-                    film: *film,
+            PlayerEvent::Picture { hdr, shown, fps } => {
+                let _ = screens.send(Word::Film {
+                    film: *hdr,
                     shown: *shown,
+                    fps: *fps,
                 });
             }
             _ => {

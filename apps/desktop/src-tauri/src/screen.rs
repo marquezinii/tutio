@@ -1,6 +1,6 @@
 //! This computer's screens: whether each takes HDR, whether Windows has it in HDR now and how
-//! bright it gets (`tutio_core::hdr` says what that is worth), and turning its HDR on and off, as
-//! Settings › Display does.
+//! bright it gets (`tutio_core::hdr` says what that is worth), the rates it takes
+//! (`tutio_core::rate`), and changing its HDR and its rate, as Settings › Display does.
 
 use tauri::{AppHandle, Manager};
 use tutio_shell::hdr::Screen;
@@ -10,6 +10,9 @@ use tutio_shell::hdr::Screen;
 pub struct Found {
     pub path: String,
     pub screen: Screen,
+    /// The rate it is at, and all it takes at its size, in Windows' whole numbers.
+    pub rate: u32,
+    pub rates: Vec<u32>,
 }
 
 /// The screens in use, the one Tutio is on first. Empty where nobody says.
@@ -54,11 +57,25 @@ pub fn set_hdr(path: &str, on: bool) -> bool {
     }
 }
 
+/// Has the screen `path` at `rate`, or (`None`) at the one the person chose in Windows; whether
+/// Windows did. Takes under a second, and the screen stays dark for about another. Windows undoes
+/// it by itself when Tutio's process ends, however it does.
+pub fn set_rate(path: &str, rate: Option<u32>) -> bool {
+    #[cfg(windows)]
+    return system::set_rate(path, rate);
+    #[cfg(not(windows))]
+    {
+        let _ = (path, rate);
+        false
+    }
+}
+
 #[cfg(windows)]
 mod system {
     use std::collections::HashMap;
 
     use tutio_shell::hdr::{Screen, told_nits};
+    use tutio_shell::rate;
     use windows::Win32::Devices::Display::{
         DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
         DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
@@ -72,9 +89,12 @@ mod system {
     use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LUID};
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput6};
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
+        CDS_FULLSCREEN, CDS_TYPE, ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_SUCCESSFUL,
+        DM_DISPLAYFREQUENCY, ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_FLAGS,
+        ENUM_DISPLAY_SETTINGS_MODE, EnumDisplaySettingsExW, GetMonitorInfoW,
+        MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
     };
-    use windows::core::Interface;
+    use windows::core::{HSTRING, Interface};
 
     use super::Found;
 
@@ -284,6 +304,69 @@ mod system {
         answer.as_bool().then(|| text(&info.szDevice))
     }
 
+    fn mode(display: &str, which: ENUM_DISPLAY_SETTINGS_MODE) -> Option<DEVMODEW> {
+        let mut mode = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let flags = ENUM_DISPLAY_SETTINGS_FLAGS::default();
+        // SAFETY: `dmSize` says which version of the struct this is.
+        let answer =
+            unsafe { EnumDisplaySettingsExW(&HSTRING::from(display), which, &mut mode, flags) };
+        answer.as_bool().then_some(mode)
+    }
+
+    /// The display's rate, and all it takes with everything else as it is.
+    fn rates(display: &str) -> (u32, Vec<u32>) {
+        let Some(now) = mode(display, ENUM_CURRENT_SETTINGS) else {
+            return (0, Vec::new());
+        };
+        // SAFETY: every bit of the union is a number.
+        let picture = |m: &DEVMODEW| unsafe {
+            let interlaced = m.Anonymous2.dmDisplayFlags;
+            (m.dmPelsWidth, m.dmPelsHeight, m.dmBitsPerPel, interlaced)
+        };
+        let mut rates: Vec<u32> = (0..)
+            .map_while(|n| mode(display, ENUM_DISPLAY_SETTINGS_MODE(n)))
+            .filter(|m| picture(m) == picture(&now))
+            .map(|m| m.dmDisplayFrequency)
+            .collect();
+        rates.sort_unstable();
+        rates.dedup();
+        (now.dmDisplayFrequency, rates)
+    }
+
+    pub fn set_rate(path: &str, rate: Option<u32>) -> bool {
+        let here = |(_, target): &(End, End)| named(*target).is_some_and(|(_, p)| p == path);
+        let Some((source, _)) = paths().into_iter().find(here) else {
+            // One that is gone has nothing to undo: back, Windows sets it up as the person has it.
+            return rate.is_none();
+        };
+        let wanted = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            dmFields: DM_DISPLAYFREQUENCY,
+            dmDisplayFrequency: rate.unwrap_or_default(),
+            ..Default::default()
+        };
+        // Temporary: never written down as the person's choice, and undone as the process ends.
+        // With no mode at all, it is the one that is written down.
+        let (mode, kind) = match rate {
+            Some(_) => (Some(&raw const wanted), CDS_FULLSCREEN),
+            None => (None, CDS_TYPE::default()),
+        };
+        let display = HSTRING::from(display(source));
+        // SAFETY: the mode outlives the call, and says which of its fields count.
+        let answer = unsafe { ChangeDisplaySettingsExW(&display, mode, None, kind, None) };
+        if answer != DISP_CHANGE_SUCCESSFUL {
+            tracing::warn!(
+                error = answer.0,
+                rate,
+                "Windows didn't change the screen's rate"
+            );
+        }
+        answer == DISP_CHANGE_SUCCESSFUL
+    }
+
     pub fn all(window: Option<isize>) -> Vec<Found> {
         let here = window.and_then(under);
         let bright = brightness();
@@ -293,8 +376,18 @@ mod system {
                 let (name, path) = named(target)?;
                 let (hdr, on) = hdr(target);
                 let display = display(source);
-                let screen = Screen::new(name, hdr, on, bright.get(&display).copied());
-                Some((here.as_ref() == Some(&display), Found { path, screen }))
+                let (rate, rates) = rates(&display);
+                let screen = Screen {
+                    adapts: rate::helps(rate, &rates),
+                    ..Screen::new(name, hdr, on, bright.get(&display).copied())
+                };
+                let found = Found {
+                    path,
+                    screen,
+                    rate,
+                    rates,
+                };
+                Some((here.as_ref() == Some(&display), found))
             })
             .collect();
         found.sort_by_key(|(here, _)| !here);
@@ -374,8 +467,34 @@ mod system {
                 assert!(!f.path.is_empty());
                 assert!(f.screen.nits.is_none_or(|n| n > 0.0));
                 assert!(f.screen.hdr || !f.screen.on);
+                assert!(
+                    f.rates.contains(&f.rate),
+                    "the one it is at is one it takes"
+                );
             }
             assert!(!set_hdr("no such screen", true));
+            assert!(!set_rate("no such screen", Some(24)));
+        }
+
+        /// The rate itself, on a real screen: only on the one that is named, since it goes dark.
+        #[test]
+        #[ignore = "a screen goes dark: TUTIO_RATE_SCREEN=<its name>"]
+        fn a_screen_goes_to_a_films_rate_and_back() {
+            let Ok(name) = std::env::var("TUTIO_RATE_SCREEN") else {
+                return;
+            };
+            let found = || all(None).into_iter().find(|f| f.screen.name == name);
+            let before = found().expect("the screen named");
+            let film = rate::best(23.976, before.rate, &before.rates).expect("a better rate");
+            let did = set_rate(&before.path, Some(film));
+            let during = found();
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            // Before any check: whatever happened, it goes back.
+            let back = set_rate(&before.path, None);
+            println!("{} -> {film}: {did}, and back: {back}", before.rate);
+            assert!(did && back);
+            assert_eq!(during.expect("still there").rate, film);
+            assert_eq!(found(), Some(before));
         }
 
         /// The switch itself, on a real screen: only on the one that is named, since it goes dark.

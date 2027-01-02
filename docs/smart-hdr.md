@@ -92,9 +92,11 @@ No Android nada muda: o app está em pausa.
 ## Onde está cada parte
 
 - `crates/tutio-core/src/hdr.rs`: o que é uma tela que ganha com HDR, e os números que o Windows inventa.
-- `crates/tutio-player/src/hdr.rs`: o formato do filme e se ele sai em HDR, pelas palavras do mpv; `lib.rs` `hdr_now`.
+- `crates/tutio-player/src/hdr.rs`: o formato do filme e se ele sai em HDR, pelas palavras do mpv; `lib.rs`
+  `picture_now`.
 - `apps/desktop/src-tauri/src/screen.rs`: as telas, lidas do Windows, e o liga e desliga.
-- `apps/desktop/src-tauri/src/hdr.rs`: quando ligar, esperar e desfazer (`SmartHdr`).
+- `apps/desktop/src-tauri/src/hdr.rs`: quando ligar, esperar e desfazer (`Screens`, que também cuida da
+  [taxa da tela](frame-rate-matching.md)).
 - `packages/ui/src/lib/hdr.ts`: as frases; `routes/player/+page.svelte`: o selo e a pergunta; `webPlayer.ts` `measureCaps`: o
   navegador.
 - `crates/tutio-core/src/autopick/mod.rs` `HDR`, `traits.rs` `hdr` e `browser.rs`: a escolha da fonte.

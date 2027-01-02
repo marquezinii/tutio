@@ -20,6 +20,7 @@ pub mod kids;
 pub mod manifests;
 pub mod player_prefs;
 pub mod presence;
+pub mod rate;
 pub mod relevance;
 pub mod rt;
 pub mod saga;

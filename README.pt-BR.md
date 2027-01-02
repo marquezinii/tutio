@@ -131,6 +131,9 @@ O **Smart HDR** reconhece HDR10, HDR10+ e Dolby Vision pelo próprio arquivo, e 
 verdade ou só aceita o sinal. Quando mostra, o Tutio pode ligar o HDR do Windows para o filme e desligar
 depois; quando não, a imagem é adaptada, e o player diz por quê.
 
+O **Frame Rate Matching** põe a tela na taxa de quadros do filme em tela cheia, quando ela aceita, e os
+movimentos lentos de câmera ficam sem trancos. Fica desligado até você ligar em Ajustes (Windows).
+
 O **Source Health Engine** mostra de quem é a culpa. A página Addons diz como cada addon de fontes foi nos
 últimos 30 dias: quantas vezes e em quanto tempo respondeu, o que deu errado e como as fontes dele
 tocaram. O modo automático não espera por um que está fora do ar. Nada disso sai do seu aparelho.

@@ -450,6 +450,8 @@ export interface PlayerPrefs {
   hwdec?: boolean;
   /** Windows: HDR is turned on in the system for HDR films (lib/hdr.ts). Unset: the player asks. */
   smartHdr?: boolean;
+  /** Windows: in full screen, the screen goes to the film's own frame rate. Default off. */
+  matchRate?: boolean;
   /** Volume each title starts at (0-130). */
   volume?: number;
   /** What `soundMode` was before there were modes: true reads as night (lib/player/sound.ts). */
@@ -589,6 +591,8 @@ export interface ScreenInfo {
   nits: number | null;
   /** HDR films look better in HDR on it. */
   gains: boolean;
+  /** Some films move better at another of its rates. */
+  adapts: boolean;
 }
 
 /** What the page may change in the player: the shell's `allowed_property` and `sound-mode`

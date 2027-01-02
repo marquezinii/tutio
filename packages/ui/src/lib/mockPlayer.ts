@@ -184,6 +184,8 @@ const controls = {
   tooHeavy: (lines: number) => prop("decoder-overwhelmed", { lines, codec: "hevc", sure: true }),
   /** The film is in HDR (or not, `null`), and what the screen makes of it. */
   hdr: (told: FilmHdr | null) => prop("hdr", (hdr = told)),
+  /** The screen went to this rate for the film. */
+  screenRate: (hertz: number) => prop("screen-rate", hertz),
   /** The sources there are from now on, best first. */
   sources: (...of: number[]) => void (heights = of),
   /** Nothing answers any more, or everything again. */

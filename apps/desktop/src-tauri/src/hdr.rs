@@ -1,9 +1,13 @@
-//! Smart HDR (docs/smart-hdr.md): an HDR film on a screen that shows HDR, with HDR off in Windows.
-//! Tutio turns it on for the film, if the person said it may, and back off when they leave the
-//! player. What a screen is worth is `tutio_core::hdr`'s rule; the page shows what came of it.
+//! What Tutio changes of the screen for a film, if the person said it may, and undoes when they
+//! leave the player:
 //!
-//! All of it happens on one thread: turning HDR on takes a second or more, which neither mpv nor
-//! the page can wait for.
+//! - Smart HDR (docs/smart-hdr.md): an HDR film on a screen that shows HDR, with HDR off in Windows.
+//!   What a screen is worth is `tutio_core::hdr`'s rule; the page shows what came of it.
+//! - Frame Rate Matching (docs/frame-rate-matching.md): in full screen, the screen at the film's
+//!   own rate. Which one that is, is `tutio_core::rate`'s rule.
+//!
+//! All of it happens on one thread: either takes a second or more, which neither mpv nor the page
+//! can wait for.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,13 +16,15 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tutio_player::{Hdr, Player, PlayerEvent};
 use tutio_shell::hdr::Screen;
+use tutio_shell::rate;
 
 use crate::screen::{self, Found};
 
-/// The screen stays in HDR this long after a film stops: another one may be opening.
+/// The screen stays as it is this long after a film stops, or leaves full screen: another one may be
+/// opening, or the same one come back.
 const LINGER: Duration = Duration::from_secs(3);
 /// How long the film waits for the screen, at most, and then for its picture to be back.
 const TURNS_ON: Duration = Duration::from_secs(3);
@@ -38,9 +44,14 @@ pub enum Word {
     Film {
         film: Option<Hdr>,
         shown: bool,
+        fps: Option<f64>,
     },
     /// Whether Tutio may turn HDR on; `None`: the person was never asked.
     Wish(Option<bool>),
+    /// Whether the screen may go to the film's rate.
+    MatchRate(bool),
+    /// Whether the film fills the screen: in a window, the rest of the desktop is in use too.
+    Full(bool),
     Stopped,
     /// The screens go back now, with no wait for another film. In both, nothing is ever sent back:
     /// it is dropped once that is done.
@@ -58,60 +69,80 @@ pub struct Told {
     offer: bool,
 }
 
-/// What Smart HDR does to the world, for the tests to stand in for.
+/// What is done to the world, for the tests to stand in for.
 trait World {
     /// The screen the film is on.
     fn screen(&self) -> Option<Found>;
     fn set_hdr(&self, path: &str, on: bool) -> bool;
+    /// `None`: back to the person's own.
+    fn set_rate(&self, path: &str, rate: Option<u32>) -> bool;
     /// Holds the film while the screen is dark; whether it was going on.
     fn hold(&self) -> bool;
     fn go_on(&self);
-    /// The screen is in HDR and ready.
-    fn settle(&self, path: &str);
+    /// The screen shows its picture again, and the one at `hdr` is in HDR.
+    fn settle(&self, hdr: Option<&str>);
     /// The screens noted as turned on.
     fn noted(&self) -> Vec<String>;
     fn note(&self, paths: &[String]);
     fn tell(&self, told: Option<Told>);
+    /// The screen went to this rate for the film.
+    fn tell_rate(&self, rate: u32);
+}
+
+/// A screen Tutio has at a film's rate. Nothing is noted of it: should Tutio end without undoing it,
+/// Windows does.
+#[derive(PartialEq)]
+struct Rated {
+    path: String,
+    /// What the person has it at.
+    usual: u32,
+    rate: u32,
 }
 
 /// The film that is open.
 #[derive(Default)]
 struct Film {
-    /// What the player said of it last.
-    told: Option<(Option<Hdr>, bool)>,
+    /// What the player said of it last: its HDR, whether that is shown, and its frames a second.
+    told: Option<(Option<Hdr>, bool, Option<f64>)>,
     /// Its screen's HDR was seen to: turned on for it, or off by the person while it played. Once a
     /// film, or nobody could turn it off in Windows with one playing.
     seen_to: bool,
 }
 
-struct SmartHdr<W> {
+struct Screens<W> {
     world: W,
     linger: Duration,
     wish: Option<bool>,
+    matches: bool,
+    full: bool,
     /// None between one that stopped and the next: a late word of it changes nothing.
     film: Option<Film>,
     /// The screens Tutio turned HDR on for and has still to put back; the note says the same. One
     /// unplugged meanwhile stays here until it is back.
     owed: Vec<String>,
+    rated: Option<Rated>,
 }
 
-impl<W: World> SmartHdr<W> {
+impl<W: World> Screens<W> {
     fn new(world: W) -> Self {
         Self {
             linger: LINGER,
             wish: None,
+            matches: false,
+            full: false,
             film: None,
             owed: world.noted(),
+            rated: None,
             world,
         }
     }
 
-    fn hear_film(&mut self, format: Option<Hdr>, shown: bool) {
+    fn hear_film(&mut self, format: Option<Hdr>, shown: bool, fps: Option<f64>) {
         let Some(film) = &mut self.film else {
             return;
         };
-        let was = film.told.replace((format, shown));
-        if was.is_some_and(|(_, was_shown)| was_shown) && !shown {
+        let was = film.told.replace((format, shown, fps));
+        if was.is_some_and(|(_, was_shown, _)| was_shown) && !shown {
             // The person turned it off in Windows, or took the window to another screen.
             film.seen_to = true;
             if let Some(here) = self.world.screen()
@@ -128,25 +159,42 @@ impl<W: World> SmartHdr<W> {
         let Some(film) = &mut self.film else {
             return;
         };
-        let Some((format, shown)) = film.told else {
+        let Some((format, shown, fps)) = film.told else {
             return;
         };
-        let Some(format) = format else {
-            return self.world.tell(None);
-        };
         let here = self.world.screen();
-        let could = here
-            .as_ref()
+        let could = format
+            .and(here.as_ref())
             .filter(|f| !shown && !film.seen_to && !f.screen.on && f.screen.gains);
         let offer = could.is_some() && self.wish.is_none();
-        if let Some(found) = could
-            && self.wish == Some(true)
-        {
-            film.seen_to = true;
-            self.turn_on(&found.path);
+        let turns_on = could
+            .filter(|_| self.wish == Some(true))
+            .map(|f| f.path.clone());
+        film.seen_to |= turns_on.is_some();
+        let rated = here.as_ref().and_then(|found| self.rate_for(fps?, found));
+        let new_rate = rated != self.rated;
+        if turns_on.is_some() || new_rate {
+            if turns_on.is_some() {
+                // The film was moved to another screen, and opened again.
+                self.put_back();
+            }
+            // Once for both.
+            let going = self.world.hold();
+            let in_hdr = turns_on.filter(|path| self.turn_on(path));
+            // Last, and the same one again too: HDR sets the screen up anew.
+            let did = self.set_rate(rated);
+            if in_hdr.is_some() || did {
+                self.world.settle(in_hdr.as_deref());
+            }
+            if going {
+                self.world.go_on();
+            }
+            if let Some(rated) = self.rated.as_ref().filter(|_| new_rate && did) {
+                self.world.tell_rate(rated.rate);
+            }
         }
         let screen = here.map(|f| f.screen);
-        self.world.tell(Some(Told {
+        self.world.tell(format.map(|format| Told {
             format,
             shown,
             screen,
@@ -154,27 +202,62 @@ impl<W: World> SmartHdr<W> {
         }));
     }
 
-    fn turn_on(&mut self, path: &str) {
-        // The film was moved to another screen, and opened again.
-        self.put_back();
-        let going = self.world.hold();
+    /// The rate the screen `here` is to be at, for a film of `fps`. `None`: the person's own.
+    fn rate_for(&self, fps: f64, here: &Found) -> Option<Rated> {
+        if !self.matches || !self.full {
+            return None;
+        }
+        let ours = self.rated.as_ref().filter(|rated| rated.path == here.path);
+        let usual = ours.map_or(here.rate, |rated| rated.usual);
+        Some(Rated {
+            path: here.path.clone(),
+            usual,
+            rate: rate::best(fps, usual, &here.rates)?,
+        })
+    }
+
+    /// Whether the screen changed. Refused, the one it was at is still to undo.
+    fn set_rate(&mut self, rated: Option<Rated>) -> bool {
+        let other = |had: &Rated| rated.as_ref().is_none_or(|new| new.path != had.path);
+        let mut did = false;
+        if let Some(had) = self.rated.as_ref().filter(|had| other(had)) {
+            did = self.world.set_rate(&had.path, None);
+            if !did {
+                return false;
+            }
+            self.rated = None;
+        }
+        if let Some(new) = rated
+            && self.world.set_rate(&new.path, Some(new.rate))
+        {
+            did = true;
+            self.rated = Some(new);
+        }
+        did
+    }
+
+    /// Whether Windows did.
+    fn turn_on(&mut self, path: &str) -> bool {
         // Before the change: cut short in the middle, it is still undone at the next start.
         self.owed.retain(|p| p != path);
         self.owed.push(path.to_owned());
         self.world.note(&self.owed);
-        if self.world.set_hdr(path, true) {
-            self.world.settle(path);
-        } else {
+        let did = self.world.set_hdr(path, true);
+        if !did {
             // Windows refuses while another desktop is in front (locked, a permission asked), and
             // still writes it down as the person's choice, for the next time it sets the screen up.
             self.put_back();
         }
-        if going {
-            self.world.go_on();
-        }
+        did
     }
 
-    /// Every screen as it was. One that isn't there stays owed.
+    /// Every screen as the person has it.
+    fn let_go(&mut self) {
+        self.set_rate(None);
+        self.put_back();
+    }
+
+    /// Every screen out of HDR that was. One that isn't there stays owed.
     fn put_back(&mut self) {
         let owed = self.owed.clone();
         let left: Vec<_> = owed
@@ -204,30 +287,51 @@ impl<W: World> SmartHdr<W> {
             };
             match word {
                 Ok(Word::Opening) => (back_at, self.film) = (None, Some(Film::default())),
-                Ok(Word::Film { film, shown }) => self.hear_film(film, shown),
+                Ok(Word::Film { film, shown, fps }) => self.hear_film(film, shown, fps),
                 Ok(Word::Wish(wish)) => {
                     if std::mem::replace(&mut self.wish, wish) != wish {
                         self.look();
                     }
                 }
+                Ok(Word::MatchRate(matches)) => {
+                    if std::mem::replace(&mut self.matches, matches) != matches {
+                        self.look();
+                    }
+                }
+                Ok(Word::Full(full)) => {
+                    // Said at every step of a window being resized too.
+                    if std::mem::replace(&mut self.full, full) != full && self.film.is_some() {
+                        back_at = None;
+                        if full {
+                            self.look();
+                        } else if self.rated.is_some() {
+                            back_at = Some(Instant::now() + self.linger);
+                        }
+                    }
+                }
                 Ok(Word::Stopped) => {
                     self.film = None;
-                    back_at = (!self.owed.is_empty()).then(|| Instant::now() + self.linger);
+                    let changed = !self.owed.is_empty() || self.rated.is_some();
+                    back_at = changed.then(|| Instant::now() + self.linger);
                 }
                 Ok(Word::LetGo(waits)) => {
                     (back_at, self.film) = (None, None);
-                    self.put_back();
+                    self.let_go();
                     drop(waits);
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     back_at = None;
-                    self.put_back();
+                    match self.film {
+                        // Still on, in a window.
+                        Some(_) => self.look(),
+                        None => self.let_go(),
+                    }
                 }
                 Ok(Word::Closed(waits)) => break Some(waits),
                 Err(RecvTimeoutError::Disconnected) => break None,
             }
         };
-        self.put_back();
+        self.let_go();
         waits
     }
 }
@@ -246,6 +350,15 @@ impl World for Here {
     fn set_hdr(&self, path: &str, on: bool) -> bool {
         screen::set_hdr(path, on)
     }
+    fn set_rate(&self, path: &str, rate: Option<u32>) -> bool {
+        let did = screen::set_rate(path, rate);
+        if did {
+            // mpv draws in a window of ours, where Windows doesn't tell it of this. 0: as it finds.
+            let hertz = rate.map_or(0.0, rate::hertz).to_string();
+            let _ = self.player.set_property("display-fps-override", &hertz);
+        }
+        did
+    }
     fn hold(&self) -> bool {
         let paused = self.player.get_property("pause").ok().flatten();
         let going = paused.as_deref() == Some("no");
@@ -257,9 +370,9 @@ impl World for Here {
             let _ = self.player.set_property("pause", "no");
         }
     }
-    fn settle(&self, path: &str) {
+    fn settle(&self, hdr: Option<&str>) {
         let until = Instant::now() + TURNS_ON;
-        while !screen::in_hdr(path) && Instant::now() < until {
+        while hdr.is_some_and(|path| !screen::in_hdr(path)) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(100));
         }
         std::thread::sleep(SETTLES);
@@ -273,11 +386,19 @@ impl World for Here {
         }
     }
     fn tell(&self, told: Option<Told>) {
-        let event = PlayerEvent::Property {
-            name: "hdr".into(),
-            value: serde_json::to_value(told).unwrap_or_default(),
-        };
-        let _ = self.app.emit("player", event);
+        self.tell_page("hdr", serde_json::to_value(told).unwrap_or_default());
+    }
+    fn tell_rate(&self, rate: u32) {
+        self.tell_page("screen-rate", rate::hertz(rate).into());
+    }
+}
+
+impl Here {
+    fn tell_page(&self, name: &str, value: serde_json::Value) {
+        let name = name.into();
+        let _ = self
+            .app
+            .emit("player", PlayerEvent::Property { name, value });
     }
 }
 
@@ -359,6 +480,7 @@ pub fn keep(
     (words, heard): (Sender<Word>, Receiver<Word>),
 ) -> Keeper {
     let held = Arc::<AtomicBool>::default();
+    follow_window(&app, words.clone());
     let here = Here {
         app,
         player,
@@ -366,10 +488,31 @@ pub fn keep(
     };
     std::thread::spawn(move || {
         // The player goes before the word that it is over.
-        let waits = SmartHdr::new(here).run(&heard);
+        let waits = Screens::new(here).run(&heard);
         drop(waits);
     });
     Keeper { words, held }
+}
+
+/// Says whether the film fills the screen, now and as that changes. Minimized, it doesn't.
+fn follow_window(app: &AppHandle, words: Sender<Word>) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let app = app.clone();
+    let say = move || {
+        let full = app.get_webview_window("main").is_some_and(|w| {
+            w.is_fullscreen().unwrap_or_default() && !w.is_minimized().unwrap_or_default()
+        });
+        let _ = words.send(Word::Full(full));
+    };
+    say();
+    window.on_window_event(move |event| {
+        // So do a minimize and full screen arrive.
+        if matches!(event, WindowEvent::Resized(_)) {
+            say();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -380,6 +523,7 @@ mod tests {
     /// A computer with one screen, that writes down what happens to it.
     struct Desk {
         screen: Mutex<Screen>,
+        rate: Mutex<u32>,
         refuses: AtomicBool,
         paused: bool,
         noted: Mutex<Vec<String>>,
@@ -391,6 +535,7 @@ mod tests {
         fn with(nits: f64) -> Self {
             Self {
                 screen: Mutex::new(Screen::new("TV".into(), true, false, Some(nits))),
+                rate: Mutex::new(60),
                 refuses: AtomicBool::new(false),
                 paused: false,
                 noted: Mutex::default(),
@@ -418,7 +563,17 @@ mod tests {
             Some(Found {
                 path: "tv".into(),
                 screen: self.screen.lock().unwrap().clone(),
+                rate: *self.rate.lock().unwrap(),
+                rates: vec![23, 24, 25, 50, 60],
             })
+        }
+        fn set_rate(&self, path: &str, rate: Option<u32>) -> bool {
+            self.did(rate.map_or(format!("{path} usual"), |rate| format!("{path} {rate}")));
+            let does = !self.refuses.load(Ordering::SeqCst);
+            if does {
+                *self.rate.lock().unwrap() = rate.unwrap_or(60);
+            }
+            does
         }
         fn set_hdr(&self, path: &str, on: bool) -> bool {
             self.did(format!("{path} {on}"));
@@ -435,7 +590,7 @@ mod tests {
         fn go_on(&self) {
             self.did("go on");
         }
-        fn settle(&self, _: &str) {
+        fn settle(&self, _: Option<&str>) {
             self.did("settle");
         }
         fn noted(&self) -> Vec<String> {
@@ -448,6 +603,9 @@ mod tests {
         fn tell(&self, told: Option<Told>) {
             self.told.lock().unwrap().push(told);
         }
+        fn tell_rate(&self, rate: u32) {
+            self.did(format!("say {rate}"));
+        }
     }
 
     /// Everything said at once, and then the player closed.
@@ -455,7 +613,7 @@ mod tests {
         let (says, hears) = channel();
         words.into_iter().for_each(|w| says.send(w).unwrap());
         drop(says);
-        SmartHdr::new(desk).run(&hears);
+        Screens::new(desk).run(&hears);
         std::mem::take(&mut desk.did.lock().unwrap())
     }
 
@@ -465,9 +623,9 @@ mod tests {
         // `says` goes in: a check that fails ends the player too.
         std::thread::scope(move |s| {
             s.spawn(move || {
-                let mut hdr = SmartHdr::new(desk);
-                hdr.linger = linger;
-                hdr.run(&hears);
+                let mut screens = Screens::new(desk);
+                screens.linger = linger;
+                screens.run(&hears);
             });
             talk(&|word| {
                 says.send(word).unwrap();
@@ -480,7 +638,23 @@ mod tests {
     }
 
     fn film(film: Option<Hdr>, shown: bool) -> Word {
-        Word::Film { film, shown }
+        let fps = Some(30.0);
+        Word::Film { film, shown, fps }
+    }
+
+    /// One with no HDR.
+    fn film_at(fps: f64) -> Word {
+        Word::Film {
+            film: None,
+            shown: false,
+            fps: Some(fps),
+        }
+    }
+
+    /// A person who wants the screen at the film's rate opens one, in full screen.
+    fn matches(fps: f64) -> [Word; 4] {
+        let wants = Word::MatchRate(true);
+        [wants, Word::Full(true), Word::Opening, film_at(fps)]
     }
 
     /// A person who said yes opens a film in HDR.
@@ -491,6 +665,8 @@ mod tests {
 
     const ON: [&str; 5] = ["hold", "note tv", "tv true", "settle", "go on"];
     const OFF: [&str; 2] = ["tv false", "note "];
+    const TO_24: [&str; 5] = ["hold", "tv 23", "settle", "go on", "say 23"];
+    const BACK_IN_THE_FILM: [&str; 4] = ["hold", "tv usual", "settle", "go on"];
     const AT_ONCE: Duration = Duration::ZERO;
     const IN_A_WHILE: Duration = Duration::from_secs(60);
 
@@ -680,6 +856,111 @@ mod tests {
         assert!(!file.exists());
     }
 
+    #[test]
+    fn the_screen_goes_to_the_films_rate_and_leaving_gives_it_back() {
+        let desk = Desk::with(248.4);
+        let words = matches(23.976).into_iter().chain([Word::Stopped]);
+        assert_eq!(after(&desk, words), [&TO_24[..], &["tv usual"]].concat());
+        // One the screen shows well as it is.
+        assert!(after(&desk, matches(30.0)).is_empty());
+        // The player closes in the middle.
+        assert_eq!(after(&desk, matches(25.0)).last().unwrap(), "tv usual");
+        // Nor in a window, nor before the person says so.
+        for without in 0..2 {
+            let words = matches(23.976).into_iter().enumerate();
+            let words = words.filter(|(n, _)| *n != without).map(|(_, w)| w);
+            assert!(after(&desk, words).is_empty(), "{without}");
+        }
+    }
+
+    #[test]
+    fn out_of_full_screen_the_rate_goes_back_a_while_later() {
+        let desk = Desk::with(248.4);
+        meanwhile(&desk, AT_ONCE, |say| {
+            matches(23.976).into_iter().for_each(|w| drop(say(w)));
+            assert_eq!(say(Word::Full(false)), BACK_IN_THE_FILM);
+            // Again, and with nothing to do for a window being resized.
+            assert!(say(Word::Full(false)).is_empty());
+            assert_eq!(say(Word::Full(true)), TO_24);
+        });
+        meanwhile(&desk, IN_A_WHILE, |say| {
+            matches(23.976).into_iter().for_each(|w| drop(say(w)));
+            assert!(say(Word::Full(false)).is_empty());
+            assert!(say(Word::Full(true)).is_empty(), "it was back in time");
+        });
+    }
+
+    #[test]
+    fn from_one_film_to_the_next_the_rate_only_changes_if_theirs_do() {
+        let desk = Desk::with(248.4);
+        meanwhile(&desk, IN_A_WHILE, |say| {
+            matches(23.976).into_iter().for_each(|w| drop(say(w)));
+            say(Word::Stopped);
+            say(Word::Opening);
+            assert!(say(film_at(23.976)).is_empty());
+            // Straight to the next one's, and by what the person has: 50 is nearer to 60 than 25.
+            say(Word::Opening);
+            let to_50 = ["hold", "tv 50", "settle", "go on", "say 50"];
+            assert_eq!(say(film_at(25.0)), to_50);
+            say(Word::Opening);
+            assert_eq!(say(film_at(30.0)), BACK_IN_THE_FILM);
+            // The next one is in a window.
+            say(Word::Opening);
+            assert_eq!(say(film_at(23.976)), TO_24);
+            say(Word::Stopped);
+            say(Word::Full(false));
+            say(Word::Opening);
+            assert_eq!(say(film_at(23.976)), BACK_IN_THE_FILM);
+        });
+    }
+
+    #[test]
+    fn hdr_and_the_rate_change_in_one_go() {
+        let desk = Desk::with(800.0);
+        let (film, fps) = (Some(Hdr::Hdr10), Some(23.976));
+        let words = [
+            Word::Wish(Some(true)),
+            Word::MatchRate(true),
+            Word::Full(true),
+            Word::Opening,
+            Word::Film {
+                film,
+                shown: false,
+                fps,
+            },
+        ];
+        let once = [
+            "hold", "note tv", "tv true", "tv 23", "settle", "go on", "say 23",
+        ];
+        let back = ["tv usual", "tv false", "note "];
+        assert_eq!(after(&desk, words), [&once[..], &back].concat());
+    }
+
+    #[test]
+    fn a_screen_that_keeps_its_rate_keeps_the_film_going() {
+        let desk = Desk::with(248.4);
+        desk.refuses(true);
+        assert_eq!(after(&desk, matches(23.976)), ["hold", "tv 23", "go on"]);
+    }
+
+    /// The computer was locked when the film stopped.
+    #[test]
+    fn a_rate_that_couldnt_go_back_goes_later() {
+        let desk = Desk::with(248.4);
+        meanwhile(&desk, AT_ONCE, |say| {
+            matches(23.976).into_iter().for_each(|w| drop(say(w)));
+            desk.refuses(true);
+            // Nor does it go to the next film's: it stays at the one it has, still to undo.
+            say(Word::Opening);
+            assert_eq!(say(film_at(25.0)), ["hold", "tv 50", "go on"]);
+            assert_eq!(say(Word::Stopped), ["tv usual"]);
+            desk.refuses(false);
+            // What the person has is still known: 30 is shown well at 60.
+            say(Word::Opening);
+            assert_eq!(say(film_at(30.0)), BACK_IN_THE_FILM);
+        });
+    }
+
     /// As the page reads it.
     #[test]
     fn the_page_gets_the_film_and_the_screen() {
@@ -690,7 +971,7 @@ mod tests {
             told,
             serde_json::json!({
                 "format": "hdr10Plus", "shown": false, "offer": true,
-                "screen": {"name": "TV", "hdr": true, "on": false, "nits": 800.0, "gains": true},
+                "screen": {"name": "TV", "hdr": true, "on": false, "nits": 800.0, "gains": true, "adapts": false},
             })
         );
     }

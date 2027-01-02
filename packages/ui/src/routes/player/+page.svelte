@@ -1074,7 +1074,7 @@
     if (inTauri && !isAndroid) getCurrentWebview().setBackgroundColor({ red: 13, green: 16, blue: 25, alpha: 255 }).catch(() => {});
   }
 
-  const FILE_PROPS = ["time-pos", "seek-refused", "duration", "demuxer-cache-time", "demuxer-cache-idle", "paused-for-cache", "eof-reached", "track-list", "chapter-list", "decoder-overwhelmed", "hdr"];
+  const FILE_PROPS = ["time-pos", "seek-refused", "duration", "demuxer-cache-time", "demuxer-cache-idle", "paused-for-cache", "eof-reached", "track-list", "chapter-list", "decoder-overwhelmed", "hdr", "screen-rate"];
   function onEvent(e: PlayerEvent) {
     const aboutFile = e.type !== "property" || FILE_PROPS.includes(e.name);
     if (aboutFile && !attemptLive) return;
@@ -1237,6 +1237,10 @@
             // What it costs (a dark moment, a setting of Windows) is for a grown-up to weigh.
             if (!hdr?.offer || askedHdr || isKids()) break;
             askedHdr = asksHdr = true;
+            break;
+          case "screen-rate":
+            // Windows, docs/frame-rate-matching.md: it just went dark, and this is why.
+            flash("info", t("rate.matched", { hz: Math.round(Number(e.value)) }), 4000);
             break;
           case "track-list": {
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];

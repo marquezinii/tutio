@@ -89,11 +89,13 @@ pub enum PlayerEvent {
     Tuned {
         learned: String,
     },
-    /// The HDR of the film playing (`None`: it has none), and whether it goes out in HDR, for the
-    /// app to see to the screen. Told again as either changes. Not for the UI.
-    Hdr {
-        film: Option<Hdr>,
+    /// What the app sees to the screen by: the HDR of the film playing (`None`: it has none),
+    /// whether it goes out in HDR, and its frames a second as the file says. Told again as any of
+    /// them changes. Not for the UI.
+    Picture {
+        hdr: Option<Hdr>,
         shown: bool,
+        fps: Option<f64>,
     },
     Shutdown,
 }
@@ -149,7 +151,7 @@ const OBSERVED_SOUND: &[(&str, ffi::Format)] = &[
     ("audio-device-list", ffi::Format::String),
 ];
 
-/// What [`PlayerEvent::Hdr`] is told by. The UI never hears these either.
+/// What [`PlayerEvent::Picture`] is told by. The UI never hears these either.
 const OBSERVED_PICTURE: [(&str, ffi::Format); 2] = [
     (hdr::OBSERVED[0], ffi::Format::String),
     (hdr::OBSERVED[1], ffi::Format::String),
@@ -292,11 +294,15 @@ impl Inner {
         }
     }
 
-    /// The film's HDR, and whether it goes out in it. `None`: there is no picture yet.
-    fn hdr_now(&self) -> Option<(Option<Hdr>, bool)> {
+    /// What there is to say of the picture. `None`: there is none yet.
+    fn picture_now(&self) -> Option<PlayerEvent> {
         let picture = Some(self.json("video-params")).filter(|p| !p.is_null())?;
-        let film = Hdr::of(&self.json("current-tracks/video"), &picture);
-        Some((film, hdr::goes_out(&self.json("video-target-params"))))
+        let fps = self.get_property("container-fps").ok().flatten();
+        Some(PlayerEvent::Picture {
+            hdr: Hdr::of(&self.json("current-tracks/video"), &picture),
+            shown: hdr::goes_out(&self.json("video-target-params")),
+            fps: fps.and_then(|fps| fps.parse().ok()),
+        })
     }
 
     /// How much of a frame's time the graphics card takes to draw it, at `fps` frames a second. mpv
@@ -748,8 +754,8 @@ const LOOK: Duration = Duration::from_millis(150);
 /// How often Decoder AutoTune looks how the film is going.
 const LOOK_AT_FILM: Duration = Duration::from_secs(1);
 
-/// How long after the picture to look at its HDR once more.
-const LOOK_AT_HDR: Duration = Duration::from_millis(500);
+/// How long after the picture to look at it once more.
+const LOOK_AT_PICTURE: Duration = Duration::from_millis(500);
 
 /// What is this player's to look after.
 struct Works {
@@ -772,9 +778,9 @@ fn event_loop(inner: Arc<Inner>, works: Works, mut on_event: impl FnMut(PlayerEv
     // When to look how the film is going, and when that was last done.
     let mut film_at: Option<Instant> = None;
     let mut film_seen = Instant::now();
-    // What was last told of the HDR of the film that is open, and when to look at it again.
-    let mut hdr_told = None;
-    let mut hdr_at: Option<Instant> = None;
+    // What was last told of the picture of the film that is open, and when to look at it again.
+    let mut picture_told = None;
+    let mut picture_at: Option<Instant> = None;
     loop {
         // Waits for mpv, or only until a held position or one of those above is due (mpv's
         // timeout is in seconds, negative for none).
@@ -793,7 +799,7 @@ fn event_loop(inner: Arc<Inner>, works: Works, mut on_event: impl FnMut(PlayerEv
             look_at.map(left),
             act_at.map(left),
             film_at.map(left),
-            hdr_at.map(left),
+            picture_at.map(left),
         ]
         .into_iter()
         .flatten()
@@ -824,12 +830,12 @@ fn event_loop(inner: Arc<Inner>, works: Works, mut on_event: impl FnMut(PlayerEv
         }
         let mut decoded = ffi::decode_event(&inner.api, event);
         if decoded == Some(PlayerEvent::FileLoaded) {
-            hdr_told = None;
+            picture_told = None;
         }
         if decoded == Some(PlayerEvent::PlaybackRestart) {
             // The output may say what it took only after this, and says nothing when it is what it
             // took of the film before.
-            hdr_at = Some(Instant::now() + LOOK_AT_HDR);
+            picture_at = Some(Instant::now() + LOOK_AT_PICTURE);
             inner.tuner().shown();
             if works.shapes {
                 inner.sound_now();
@@ -852,18 +858,18 @@ fn event_loop(inner: Arc<Inner>, works: Works, mut on_event: impl FnMut(PlayerEv
             }
             let of_picture = hdr::OBSERVED.contains(&name.as_str());
             if of_picture && !value.is_null() {
-                hdr_at = Some(now);
+                picture_at = Some(now);
             }
             if of_picture || OBSERVED_SOUND.iter().any(|(n, _)| n == name) {
                 decoded = None;
             }
         }
-        if hdr_at.is_some_and(|at| at <= now) {
-            hdr_at = None;
-            let seen = inner.hdr_now();
-            if let Some((film, shown)) = seen.filter(|_| seen != hdr_told) {
-                hdr_told = seen;
-                on_event(PlayerEvent::Hdr { film, shown });
+        if picture_at.is_some_and(|at| at <= now) {
+            picture_at = None;
+            let seen = inner.picture_now();
+            if let Some(picture) = seen.clone().filter(|_| seen != picture_told) {
+                picture_told = seen;
+                on_event(picture);
             }
         }
         if look_at.is_some_and(|at| at <= now) {

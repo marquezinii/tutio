@@ -131,6 +131,15 @@ pub(super) fn apply_player_prefs(
             None => "ask",
         },
     );
+    // Windows: whether the screen may go to the film's own rate, in full screen.
+    set(
+        "match-rate",
+        if prefs.match_rate == Some(true) {
+            "yes"
+        } else {
+            "no"
+        },
+    );
     // The starting volume is for the first title a player gets; after that the volume the person
     // set in the player carries on to the next episode and to source switches. Counted here and
     // not where players are built: the page builds one (subtitle margin) before the first play.
