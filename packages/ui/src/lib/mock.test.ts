@@ -14,7 +14,7 @@ const NILSON = 4;
 const BIA = 5; // a kids profile
 
 const film = { metaId: "tt1", metaType: "movie", name: "One", poster: null };
-const use = (id: number, pin: string | null = null) => call("profile_switch", { id, pin });
+const use = (id: number, pin: string | null = null, grownUp = false) => call("profile_switch", { id, pin, grownUp });
 const names = async () => (await call("profiles_list")).profiles.map((p) => p.name);
 const signIn = () => call("sync_sign_in", { email: "ana@example.com", password: "a long password", locale: null });
 
@@ -81,7 +81,8 @@ describe("profiles", () => {
     await expect(use(CLARISSA, "0000")).rejects.toThrow("pin_wrong");
     await use(CLARISSA, "1234");
     await use(BIA);
-    await use(ANA); // nobody's PIN stands in the way while the main profile has none
+    await expect(use(ANA)).rejects.toThrow("grown_up_required");
+    await use(ANA, null, true); // no PIN to ask while the main profile has none: a grown-up will do
     mock.changeProfiles([{ id: FELIPE, locked: true }]);
     await use(BIA);
     await expect(use(ANA)).rejects.toThrow("pin_required");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pinAnswer, pinInput, pinReady } from "./pin";
+import { exitNumbers, pinAnswer, pinInput, pinReady } from "./pin";
 
 describe("PIN answers from the backend", () => {
   it("reads each refusal", () => {
@@ -7,7 +7,12 @@ describe("PIN answers from the backend", () => {
     expect(pinAnswer("pin_wrong")).toEqual({ kind: "wrong" });
     expect(pinAnswer("pin_wait:30")).toEqual({ kind: "wait", seconds: 30 });
     expect(pinAnswer("pin_wait:0")).toEqual({ kind: "wait", seconds: 1 });
+    expect(pinAnswer("grown_up_required")).toEqual({ kind: "grownUp" });
     expect(pinAnswer("profile not found")).toBeNull();
+  });
+
+  it("asks a grown-up for four numbers that have a word of one digit", () => {
+    for (let i = 0; i < 200; i++) expect(exitNumbers().join("")).toMatch(/^[1-9]{4}$/);
   });
 
   it("keeps digits only, six at most, and checks four to six", () => {

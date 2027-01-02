@@ -80,14 +80,26 @@ pub fn kids_status(state: Shared<'_>) -> tutio_core::tmdb_service::KidsStatus {
 }
 
 #[tauri::command]
-pub fn profile_switch(state: Shared<'_>, id: i64, pin: Option<String>) -> CmdResult<()> {
-    switch_to(&state, id, pin.as_deref())
+pub fn profile_switch(
+    state: Shared<'_>,
+    id: i64,
+    pin: Option<String>,
+    grown_up: Option<bool>,
+) -> CmdResult<()> {
+    switch_to(&state, id, pin.as_deref(), grown_up == Some(true))
 }
 
 /// Use profile `id` (`tutio_core::store::switch_profile`: the PIN and the pause after wrong
 /// ones).
-fn switch_to(state: &AppState, id: i64, pin: Option<&str>) -> CmdResult<()> {
-    tutio_core::store::switch_profile(&state.store, &state.pin_turn, state.profile(), id, pin)?;
+fn switch_to(state: &AppState, id: i64, pin: Option<&str>, grown_up: bool) -> CmdResult<()> {
+    tutio_core::store::switch_profile(
+        &state.store,
+        &state.pin_turn,
+        state.profile(),
+        id,
+        pin,
+        grown_up,
+    )?;
     *state.profile.lock().unwrap() = id;
     Ok(())
 }

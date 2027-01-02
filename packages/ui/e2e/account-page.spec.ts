@@ -564,12 +564,12 @@ test("a new profile takes a language only if one was chosen, or if it is a child
   }
 });
 
-test("a kids profile says it is left freely while the main one has no PIN", async ({ page }) => {
+test("a kids profile says how it is left while the main one has no PIN", async ({ page }) => {
   const server = household();
   await servePage(page);
   await serveSync(page, server);
   await signIn(page, "#profile/p2");
-  const open = page.getByText("Without a PIN on Ana, Theo can leave this profile and open any other that has none.");
+  const open = page.getByText("Whoever reads well gets through: to lock it, create a PIN on Ana.");
   await expect(page.getByRole("button", { name: "Make it a kids profile" })).toBeVisible();
   await expect(open).toHaveCount(0);
   await page.getByRole("button", { name: "Make it a kids profile" }).click();

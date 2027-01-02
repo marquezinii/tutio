@@ -100,9 +100,10 @@ export async function loadProfiles() {
  * Use profile `id`. A locked one asks its PIN first (over the current screen) and again after a
  * wrong one; the backend decides (`pin_required`, `pin_wrong`, `pin_wait:<s>`), so a PIN set on
  * the account's web page a moment ago is asked even before this list knows it. An empty one asks
- * the backend again. Resolves false
- * when the person gave up on the PIN. On another failure (usually a stale list: the profile
- * was deleted on another device) the list is reloaded and the error rethrown for the caller.
+ * the backend again. Leaving a kids profile with no PIN to ask takes a grown-up all the same
+ * (`grown_up_required`). Resolves false when the person gave up. On another failure (usually a
+ * stale list: the profile was deleted on another device) the list is reloaded and the error
+ * rethrown for the caller.
  */
 export async function switchProfile(id: number): Promise<boolean> {
   const profile = session.profiles.find((p) => p.id === id);
@@ -112,18 +113,21 @@ export async function switchProfile(id: number): Promise<boolean> {
   const grownUp = !profile?.locked && isKids() && !profile?.kids;
   let whose = profile;
   let pin: string | null = null;
+  let answered = false;
   for (;;) {
     if (note && profile) {
-      pin = await askPin(whose ?? profile, note, grownUp);
-      if (pin === null) return false;
+      const said = await askPin(whose ?? profile, note, grownUp);
+      if (said === null) return false;
+      if (note.kind === "grownUp") answered = true;
+      else pin = said;
     }
     try {
-      await api.switchProfile(id, pin);
+      await api.switchProfile(id, pin, answered);
       break;
     } catch (e) {
       const answer = pinAnswer(e);
       if (answer && profile) {
-        if (!note && grownUp) whose = await mainWithPin();
+        if (grownUp && answer.kind !== "grownUp" && (!note || note.kind === "grownUp")) whose = await mainWithPin();
         note = answer;
         continue;
       }

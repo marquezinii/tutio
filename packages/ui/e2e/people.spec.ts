@@ -1,5 +1,5 @@
 import { devices, expect, test, type Page } from "@playwright/test";
-import { androidBack, askedOf, inApp } from "./app";
+import { androidBack, askedOf, grownUp, inApp } from "./app";
 import { MOVIE, pause, watch, webVersion } from "./web";
 
 // Who is watching, their PINs and what the account's page changed meanwhile (R-PROF-4, R-PROF-9,
@@ -225,6 +225,7 @@ test("a device the account no longer takes says so on Home and in the profile me
   await expect(page.getByRole("menuitem", { name: "Sign in again" })).toHaveCount(0);
   await expect(notice).toHaveCount(0);
   await page.getByRole("menuitemradio", { name: /Felipe/ }).click();
+  await grownUp(page);
   await expect(notice).toBeVisible();
   await notice.getByRole("button", { name: "Later" }).click();
   await expect(notice).toHaveCount(0);

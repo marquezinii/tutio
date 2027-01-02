@@ -241,7 +241,7 @@ export type Commands = {
   profile_create: Cmd<{ name: string; color: string; avatar: string | null }, Profile>;
   profile_update: Cmd<{ id: number; name: string; color: string; avatar: string | null }, void>;
   profile_delete: Cmd<{ id: number }, void>;
-  profile_switch: Cmd<{ id: number; pin: string | null }, void>;
+  profile_switch: Cmd<{ id: number; pin: string | null; grownUp: boolean }, void>;
   kids_status: Cmd<None, KidsStatus>;
   watch_history: Cmd<None, LibraryItem[]>;
   forget_title: Cmd<{ uid: string; metaId: string }, void>;

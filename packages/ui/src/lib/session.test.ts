@@ -121,7 +121,7 @@ describe("switchProfile", () => {
     session.profiles = [profile(1, null), profile(3, null)];
     switchProfileApi.mockResolvedValue(undefined);
     await switchProfile(3);
-    expect(switchProfileApi).toHaveBeenCalledWith(3, null);
+    expect(switchProfileApi).toHaveBeenCalledWith(3, null, false);
     expect(session.active).toBe(3);
     expect(session.chosen).toBe(true);
     expect(stored.get("tutio.profileChosen")).toBe("uid-3");
@@ -171,7 +171,7 @@ describe("a locked profile", () => {
     expect(pinPrompt.profile?.id).toBe(2);
     answerPin("1234");
     expect(await done).toBe(true);
-    expect(switchProfileApi).toHaveBeenLastCalledWith(2, "1234");
+    expect(switchProfileApi).toHaveBeenLastCalledWith(2, "1234", false);
   });
 
   it("leaving_a_kids_profile_asks_a_grown_ups_pin", async () => {
@@ -213,6 +213,24 @@ describe("a locked profile", () => {
     expect(pinPrompt.profile?.id).toBe(3);
     answerPin(null);
     await again;
+  });
+
+  // No PIN to ask: a grown-up is asked for all the same, and a PIN set meanwhile after that.
+  it("a_child_leaves_with_a_grown_up_when_there_is_no_pin", async () => {
+    session.active = 2;
+    session.profiles = [profile(1, null), { ...profile(2, null), kids: true }, profile(3, null)];
+    addonsAccess.mockResolvedValue({ mainId: 1 });
+    switchProfileApi.mockReset().mockRejectedValueOnce(new Error("grown_up_required")).mockRejectedValueOnce(new Error("pin_required")).mockResolvedValueOnce(undefined);
+    const done = switchProfile(3);
+    await tick();
+    expect(pinPrompt).toMatchObject({ note: { kind: "grownUp" }, profile: { id: 3 } });
+    answerPin("4729");
+    await tick();
+    expect(switchProfileApi).toHaveBeenLastCalledWith(3, null, true);
+    expect(pinPrompt.note).toEqual({ kind: "required" });
+    answerPin("1234");
+    expect(await done).toBe(true);
+    expect(switchProfileApi).toHaveBeenLastCalledWith(3, "1234", true);
   });
 
   it("giving_up_keeps_the_current_profile", async () => {

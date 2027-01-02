@@ -72,3 +72,14 @@ export const setTo = async (page: Page, name: string) =>
 
 export const tell = (page: Page, event: string, payload: unknown) =>
   page.evaluate(([event, payload]) => (window as unknown as AppWindow).app.tell(event as string, payload), [event, payload] as const);
+
+/** A grown-up lets a child out of its profile: the numbers written out, typed in digits (R-PROF-10). */
+export async function grownUp(page: Page) {
+  const ask = page.getByRole("dialog", { name: "Ask a grown-up for help" });
+  const words = (await ask.locator("b").textContent())!.split(", ");
+  expect(words).toHaveLength(4);
+  const digits = words.map((w) => "one two three four five six seven eight nine".split(" ").indexOf(w) + 1).join("");
+  await ask.getByRole("textbox", { name: "The four numbers" }).fill(digits);
+  await ask.getByRole("button", { name: "Open" }).click();
+  await expect(ask).toHaveCount(0);
+}

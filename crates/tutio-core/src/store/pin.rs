@@ -225,18 +225,20 @@ impl std::fmt::Display for PinRefusal {
 
 /// Use profile `id` while `active` is in use. One with a PIN asks it every time it is chosen,
 /// even when it is the one already in use ("Who's watching?" at launch); leaving a kids profile
-/// asks the main profile's (`Store::pin_guard`). The pause after wrong PINs is
+/// asks the main profile's (`Store::pin_guard`) or, with no PIN to ask, that a grown-up answered
+/// (`grown_up`: the interface asks for numbers written out, as Disney+ does). The pause after wrong PINs is
 /// [`PinTries::unlock`]'s, and the wrong PINs are kept in the store, so reopening the app
 /// doesn't end a pause. On success `id` is saved as the active profile; the app keeps its own
 /// copy. `turn` is held while a PIN is checked, so two tries at once can't both count from the
 /// same record. The error is the code the interface shows (`pin_required`, `pin_wrong`,
-/// `pin_wait:<s>`).
+/// `pin_wait:<s>`, `grown_up_required`).
 pub fn switch_profile(
     store: &std::sync::Mutex<Store>,
     turn: &std::sync::Mutex<()>,
     active: i64,
     id: i64,
     pin: Option<&str>,
+    grown_up: bool,
 ) -> std::result::Result<(), String> {
     let _turn = turn.lock().unwrap();
     let (guard, stored, mut tries) = {
@@ -256,6 +258,9 @@ pub fn switch_profile(
                 store.profile_pin(g).map_err(|e| e.to_string())?,
                 store.pin_tries(g).map_err(|e| e.to_string())?,
             ),
+            None if !grown_up && store.leaves_kids(active, id).map_err(|e| e.to_string())? => {
+                return Err("grown_up_required".into());
+            }
             None => (id, None, PinTries::default()),
         }
     };
@@ -287,7 +292,7 @@ mod switch_tests {
         id: i64,
         pin: Option<&str>,
     ) -> Result<(), String> {
-        switch_profile(store, &Mutex::new(()), *active, id, pin)?;
+        switch_profile(store, &Mutex::new(()), *active, id, pin, false)?;
         *active = id;
         Ok(())
     }
@@ -377,6 +382,41 @@ mod switch_tests {
                 .as_deref(),
             Some(open.to_string().as_str())
         );
+    }
+}
+
+#[cfg(test)]
+mod grown_up_tests {
+    use std::sync::Mutex;
+
+    use super::switch_profile;
+    use crate::Store;
+    use crate::store::hash_pin;
+
+    /// With no PIN to ask, leaving a kids profile still takes a grown-up; and a grown-up's answer
+    /// stands for no PIN (R-PROF-10).
+    #[test]
+    fn leaving_a_kids_profile_without_any_pin_takes_a_grown_up() {
+        let st = Store::open_in_memory().unwrap();
+        let main = st.profiles().unwrap()[0].id;
+        let kid = st.create_profile("Kid", "#fff", None).unwrap().id;
+        let sister = st.create_profile("Sister", "#fff", None).unwrap().id;
+        st.set_account_kids(kid, true).unwrap();
+        st.set_account_kids(sister, true).unwrap();
+        let store = Mutex::new(st);
+        let go =
+            |from, to, grown_up| switch_profile(&store, &Mutex::new(()), from, to, None, grown_up);
+        assert_eq!(go(kid, main, false), Err("grown_up_required".into()));
+        assert_eq!(go(kid, main, true), Ok(()));
+        for (from, to) in [(main, kid), (kid, sister), (kid, kid)] {
+            assert_eq!(go(from, to, false), Ok(()), "nobody leaves");
+        }
+        store
+            .lock()
+            .unwrap()
+            .set_account_pin(main, Some(&hash_pin("1234", &[9; 16], 1_000)))
+            .unwrap();
+        assert_eq!(go(kid, main, true), Err("pin_required".into()));
     }
 }
 

@@ -1,6 +1,6 @@
 import { devices, expect, test, type Locator, type Page } from "@playwright/test";
 import type { MockControls } from "../src/lib/mockPlayer";
-import { inApp } from "./app";
+import { grownUp, inApp } from "./app";
 
 // A small, fixed Cinemeta: the mock backend reads its catalogs and titles from there.
 // Posters only, unless `wide`: then the titles also have the artwork the home hero shows.
@@ -2579,6 +2579,31 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Watch history" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Import titles" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+});
+
+// As Disney+ does: numbers written out, typed in digits. With a PIN on the main profile, it is the PIN.
+test("leaving a kids profile takes a grown-up", async ({ page }) => {
+  await fixedCinemeta(page);
+  await page.goto("/?seed");
+  const gate = page.getByRole("dialog", { name: "Who's watching?" });
+  await gate.getByRole("button", { name: /Bia/ }).click();
+  await page.getByRole("button", { name: /Switch profile/ }).click();
+  await page.getByRole("menuitemradio", { name: /Ana/ }).click();
+  const ask = page.getByRole("dialog", { name: "Ask a grown-up for help" });
+  const box = ask.getByRole("textbox", { name: "The four numbers" });
+  await expect(box).toBeFocused();
+  // Zero is never one of them.
+  await box.fill("0000");
+  await page.keyboard.press("Enter");
+  await expect(ask.getByRole("alert")).toContainText("That's not it.");
+  await expect(box).toHaveValue("");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: /^Profile: Bia/ })).toBeVisible();
+
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.locator("ul.profiles li").filter({ hasText: "Ana" }).getByRole("button", { name: "Use" }).click();
+  await grownUp(page);
+  await expect(page.getByRole("button", { name: /^Profile: Ana/ })).toBeVisible();
 });
 
 // Names in the app's language are asked for as a card comes near the screen (mock.ts knows one).

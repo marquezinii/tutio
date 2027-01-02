@@ -581,7 +581,7 @@ const handlers: Handlers = {
   },
   kids_status: () => ({ kids: isKids(), blocked: blockedNow() }),
   // The backend's PIN rule, short: 1234 opens a locked profile, five wrong ones pause it.
-  profile_switch: ({ id, pin }) => {
+  profile_switch: ({ id, pin, grownUp }) => {
     if (!find(id)) throw new Error("profile not found");
     if (pinGuard(id)) {
       if (Date.now() < pinPausedUntil) throw new Error(`pin_wait:${Math.ceil((pinPausedUntil - Date.now()) / 1000)}`);
@@ -594,7 +594,7 @@ const handlers: Handlers = {
         throw new Error("pin_wrong");
       }
       wrongPins = 0;
-    }
+    } else if (isKids() && !isKids(id) && !grownUp) throw new Error("grown_up_required");
     use(id);
   },
   watch_history: () => {

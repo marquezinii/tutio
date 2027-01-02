@@ -134,12 +134,12 @@ impl Store {
     /// Whose PIN must be typed to go from `active` to `target` (R-PROF-9, R-PROF-10): the
     /// target's own when it has one; leaving a kids profile for one that isn't, the main
     /// profile's when the target has none (so a child can't walk into an open profile); else
-    /// nobody's. With no PIN anywhere a kids profile is left freely.
+    /// nobody's. With no PIN to ask, [`Self::leaves_kids`] still asks for a grown-up.
     pub fn pin_guard(&self, active: i64, target: i64) -> Result<Option<i64>> {
         if self.profile_pin(target)?.is_some() {
             return Ok(Some(target));
         }
-        if active != target && self.is_kids(active)? && !self.is_kids(target)? {
+        if self.leaves_kids(active, target)? {
             let main = self.main_profile_id()?;
             if let Some(main) = main
                 && self.profile_pin(main)?.is_some()
@@ -148,6 +148,11 @@ impl Store {
             }
         }
         Ok(None)
+    }
+
+    /// Whether going from `active` to `target` takes a child out of its profile (R-PROF-10).
+    pub fn leaves_kids(&self, active: i64, target: i64) -> Result<bool> {
+        Ok(active != target && self.is_kids(active)? && !self.is_kids(target)?)
     }
 
     /// Whether `active` may save setting `key` as `value`. A kids profile may not change what
@@ -537,7 +542,7 @@ mod tests {
         s.set_account_pin(locked, Some(&hash)).unwrap();
         s.set_account_kids(kid, true).unwrap();
         s.set_account_kids(kid2, true).unwrap();
-        // No PIN on the main profile: nothing guards the way out.
+        // No PIN on the main profile: none to ask on the way out, which still takes a grown-up.
         assert_eq!(s.pin_guard(kid, open).unwrap(), None);
         assert_eq!(s.pin_guard(kid, locked).unwrap(), Some(locked));
         s.set_account_pin(P, Some(&hash)).unwrap();
@@ -549,6 +554,10 @@ mod tests {
         // Anyone else: only the target's own PIN.
         assert_eq!(s.pin_guard(open, kid).unwrap(), None);
         assert_eq!(s.pin_guard(P, open).unwrap(), None);
+        assert!(s.leaves_kids(kid, open).unwrap());
+        for (from, to) in [(kid, kid), (kid, kid2), (open, kid), (P, open)] {
+            assert!(!s.leaves_kids(from, to).unwrap());
+        }
     }
 
     /// The store itself refuses to delete the main profile, whoever calls it.

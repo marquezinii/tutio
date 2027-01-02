@@ -41,8 +41,9 @@ numbers are stamped by CI when a release is published.
   film they take without stopping, and what you pick by hand. It all stays on the device, and **Forget
   what Tutio learned** in Settings erases it.
 - **Simpler Settings.** Grouped by subject, in fewer and plainer words, with the technical part folded under
-  *Advanced*. Cinema recordings are now left out by default when Tutio picks the source, and a kids profile
-  only sees what is its own.
+  *Advanced*. Cinema recordings are now left out by default when Tutio picks the source.
+- **Kids profiles hold better.** Leaving one now asks for a grown-up, who types four numbers written out,
+  or for the main profile's PIN when there is one. And a child only sees the settings that are its own.
 - **The Android app is on pause.** It keeps working and can still be downloaded, but gets nothing new for
   now, only a fix for something serious. On a phone, [app.tutio.online](https://app.tutio.online) has
   everything above; torrents and some formats (HEVC, DTS) still need an app.

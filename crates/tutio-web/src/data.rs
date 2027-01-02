@@ -252,8 +252,20 @@ impl Web {
         Ok(())
     }
 
-    pub(crate) fn profile_switch(&self, id: i64, pin: Option<&str>) -> Result<(), String> {
-        tutio_core::store::switch_profile(&self.store, &self.pin_turn, self.profile(), id, pin)?;
+    pub(crate) fn profile_switch(
+        &self,
+        id: i64,
+        pin: Option<&str>,
+        grown_up: bool,
+    ) -> Result<(), String> {
+        tutio_core::store::switch_profile(
+            &self.store,
+            &self.pin_turn,
+            self.profile(),
+            id,
+            pin,
+            grown_up,
+        )?;
         *self.profile.lock().unwrap() = id;
         Ok(())
     }

@@ -153,7 +153,7 @@ export const STRINGS = {
     kidsOff: "Deixar de ser infantil",
     kidsSaved: "{name} agora é um perfil infantil.",
     kidsRemoved: "{name} deixou de ser um perfil infantil.",
-    kidsNoPin: "Sem um PIN em {link}, {name} pode sair deste perfil e abrir qualquer outro sem PIN.",
+    kidsNoPin: "Para {name} sair deste perfil, o Tutio pede quatro números escritos por extenso. Quem já lê bem passa: para trancar, crie um PIN em {link}.",
     mainNoKids: "O perfil principal fala pela casa e não pode ser infantil.",
     // One profile: what was watched
     historyTitle: "Histórico",
@@ -384,7 +384,7 @@ export const STRINGS = {
     kidsOff: "Stop being a kids profile",
     kidsSaved: "{name} is now a kids profile.",
     kidsRemoved: "{name} is no longer a kids profile.",
-    kidsNoPin: "Without a PIN on {link}, {name} can leave this profile and open any other that has none.",
+    kidsNoPin: "For {name} to leave this profile, Tutio asks for four numbers written out. Whoever reads well gets through: to lock it, create a PIN on {link}.",
     mainNoKids: "The main profile speaks for the household and can't be a kids profile.",
     historyTitle: "History",
     historyOf: "{name}'s history",

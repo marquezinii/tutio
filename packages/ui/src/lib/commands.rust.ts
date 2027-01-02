@@ -173,7 +173,7 @@ export type RustCommands = {
   preload: { args: { stream?: StreamIn | null; videoId: string; beside?: StreamIn | null }; ret: boolean };
   profile_create: { args: { name: string; color: string; avatar?: string | null }; ret: ProfileOut };
   profile_delete: { args: { id: number }; ret: void };
-  profile_switch: { args: { id: number; pin?: string | null }; ret: void };
+  profile_switch: { args: { id: number; pin?: string | null; grownUp?: boolean | null }; ret: void };
   profile_update: { args: { id: number; name: string; color: string; avatar?: string | null }; ret: void };
   profiles_list: { args: void; ret: ProfilesStateOut };
   progress_get: { args: { videoId: string }; ret: ProgressOut | null };

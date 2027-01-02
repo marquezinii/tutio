@@ -420,10 +420,11 @@ impl Web {
                 arg::<Option<String>>(a, "avatar")?.as_deref(),
             )?),
             "profile_delete" => ok(self.profile_delete(arg(a, "id")?)?),
-            "profile_switch" => {
-                ok(self
-                    .profile_switch(arg(a, "id")?, arg::<Option<String>>(a, "pin")?.as_deref())?)
-            }
+            "profile_switch" => ok(self.profile_switch(
+                arg(a, "id")?,
+                arg::<Option<String>>(a, "pin")?.as_deref(),
+                arg::<Option<bool>>(a, "grownUp")? == Some(true),
+            )?),
             "kids_status" => ok(self.tmdb.kids_status(&self.store, self.profile())),
             // Library, history and lists.
             "continue_watching" => ok(self.continue_watching().await?),
