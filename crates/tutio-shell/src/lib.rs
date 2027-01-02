@@ -146,21 +146,41 @@ fn message_box(text: &str, asks: bool) -> bool {
 }
 
 /// The app could not start: say so instead of vanishing without a word, which is what a panic
-/// does in a windowed app. `data` is the database, when opening it is what failed.
-fn fatal_start(error: &dyn std::fmt::Display, data: Option<&std::path::Path>) -> ! {
-    tracing::error!(%error, ?data, "Tutio could not start");
+/// does in a windowed app. `data` is the database, when opening it is what failed; then the
+/// version that came while the person read about it, if one did, opens instead.
+fn fatal_start(error: &dyn std::fmt::Display, data: Option<(&AppHandle, &std::path::Path)>) -> ! {
+    let file = data.map(|(_, file)| file);
+    tracing::error!(%error, data = ?file, "Tutio could not start");
     #[cfg(target_os = "android")]
     logcat(LOG_ERROR, &format!("Tutio could not start: {error}"));
     #[cfg(windows)]
     {
         // SAFETY: a plain query with no pointers.
         let langid = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
-        let (text, asks) = start_box::start_box(langid, &error.to_string(), data);
-        if message_box(&text, asks) {
+        let (text, asks) = start_box::start_box(langid, &error.to_string(), file);
+        let site = message_box(&text, asks);
+        if let Some((app, _)) = data {
+            install_instead(app);
+        }
+        if site {
             let _ = tauri_plugin_opener::open_url(start_box::SITE, None::<&str>);
         }
     }
     std::process::exit(1)
+}
+
+/// Installs the update that is ready and opens it, instead of this Tutio that couldn't start.
+/// Returns when there is none, or it didn't go in.
+#[cfg(windows)]
+fn install_instead(app: &AppHandle) {
+    let updates = app.state::<update::Updates>();
+    // One that kept failing would only bring the same box back.
+    if updates.status().blocked.is_some() {
+        return;
+    }
+    if let Err(e) = tauri::async_runtime::block_on(updates.apply(app)) {
+        tracing::info!(error = %format!("{e:#}"), "no update to open instead");
+    }
 }
 
 /// Builds and runs the app. `builder` already carries the app's own plugins.
@@ -326,8 +346,10 @@ pub fn run(builder: tauri::Builder<Wry>, context: tauri::Context<Wry>, platform:
                 }
                 #[cfg(not(target_os = "android"))]
                 Err(e) => {
+                    // The version that fixes it still comes, while the box is read.
+                    spawn_update_loop(app.handle().clone(), in_foreground);
                     let dir = app.path().app_data_dir().unwrap_or_default();
-                    fatal_start(&e, Some(&dir.join(state::DATABASE)))
+                    fatal_start(&e, Some((app.handle(), &dir.join(state::DATABASE))))
                 }
             };
             app.manage(state);

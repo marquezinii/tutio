@@ -41,7 +41,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use tauri::plugin::TauriPlugin;
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Manager, Url, Wry};
 use tauri_plugin_updater::{Update, UpdaterBuilder, UpdaterExt};
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -96,8 +96,6 @@ const SPACE_MARGIN: u64 = 128 * 1024 * 1024;
 struct Package {
     update: Update,
     file: PathBuf,
-    /// This very version, to put right an install that was cut short.
-    repair: bool,
 }
 
 /// A release whose package failed its signature check (see [`MAX_BAD_DOWNLOADS`]).
@@ -193,18 +191,26 @@ impl DesktopUpdater {
         problem
     }
 
-    /// Asks the feed for a build newer than this one.
-    async fn ask_feed(&self, app: &AppHandle) -> anyhow::Result<Option<Update>> {
-        builder(app)
-            .timeout(CHECK_TIMEOUT)
-            .configure_client(|c| {
-                c.connect_timeout(CONNECT_TIMEOUT)
-                    .read_timeout(READ_TIMEOUT)
-            })
-            .build()?
-            .check()
-            .await
-            .context("update_check")
+    /// Asks the feed for a build newer than this one (or this very one, when only half of it is
+    /// in place and its package may be gone).
+    async fn ask_feed(&self, app: &AppHandle, dir: &Path) -> anyhow::Result<Option<Update>> {
+        let last = last_install(app, dir);
+        let feeds = updater_config(app, "endpoints").context("update_check")?;
+        first_answer(feeds, |feed| async move {
+            let found = builder(app, last)
+                .endpoints(vec![feed])?
+                .timeout(CHECK_TIMEOUT)
+                .configure_client(|c| {
+                    c.connect_timeout(CONNECT_TIMEOUT)
+                        .read_timeout(READ_TIMEOUT)
+                })
+                .build()?
+                .check()
+                .await?;
+            Ok(found)
+        })
+        .await
+        .context("update_check")
     }
 
     async fn prepare_inner(
@@ -222,7 +228,7 @@ impl DesktopUpdater {
         let since = held.as_ref().map_or(now, |h| h.since);
         let found = match held {
             Some(h) => Some(h.update),
-            None => match self.ask_feed(app).await {
+            None => match self.ask_feed(app, &dir).await {
                 Ok(found) => found,
                 // Nothing was asked: no failure to back off from, only a line to wait for.
                 Err(e) if offline().await => {
@@ -233,10 +239,6 @@ impl DesktopUpdater {
             },
         };
         let Some(update) = found else {
-            // The version this is, but only half of it: still to be put right.
-            if let Some(repair) = self.staged().filter(|p| p.repair) {
-                return Ok(Some(repair.update.version));
-            }
             // Up to date: whatever an earlier version left to install is spent.
             self.set_staged(None);
             tokio::fs::remove_dir_all(&dir).await.ok();
@@ -280,7 +282,6 @@ impl DesktopUpdater {
         self.set_staged(Some(Package {
             update,
             file: file.clone(),
-            repair: false,
         }));
         remove_other_packages(&dir, &file).await;
         Ok(Some(version))
@@ -375,14 +376,8 @@ impl DesktopUpdater {
         if let Some(client) = self.client.get() {
             return Ok(client);
         }
-        let insecure_test_feed = app
-            .config()
-            .plugins
-            .0
-            .get("updater")
-            .and_then(|u| u.get("dangerousAcceptInvalidCerts"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+        let insecure_test_feed =
+            updater_config(app, "dangerousAcceptInvalidCerts").unwrap_or(false);
         let client = reqwest::Client::builder()
             .user_agent(format!(
                 "Tutio/{} (Windows updater)",
@@ -423,8 +418,9 @@ impl Updater for DesktopUpdater {
             let Some(package) = self.staged() else {
                 return Some(Staged::default());
             };
+            // Only said, not forgotten: `lost` has to find it gone to fetch it again, and
+            // Settings asks here every few seconds.
             if !tokio::fs::try_exists(&package.file).await.unwrap_or(false) {
-                self.set_staged(None);
                 return Some(Staged::default());
             }
             let version = package.update.version;
@@ -598,10 +594,45 @@ fn ask_to_reopen(dir: &Path) {
 ///
 /// The extra argument comes last, after `/ARGS`, whose rest the installer hands to the Tutio it
 /// opens (`restart_after_install`); without that it means nothing to it.
-fn builder(app: &AppHandle) -> UpdaterBuilder {
-    app.updater_builder()
+///
+/// After an install that was cut short (`last`), this very version is an update too: to put right
+/// what is only half of it.
+fn builder(app: &AppHandle, last: Option<LastInstall>) -> UpdaterBuilder {
+    let builder = app
+        .updater_builder()
         .on_before_exit(|| {})
-        .installer_arg(installs::AFTER_UPDATE)
+        .installer_arg(installs::AFTER_UPDATE);
+    if last == Some(LastInstall::CutShort) {
+        builder.version_comparator(|current, release| release.version >= current)
+    } else {
+        builder
+    }
+}
+
+/// A value of the updater's part of `tauri.conf.json`.
+fn updater_config<T: serde::de::DeserializeOwned>(app: &AppHandle, key: &str) -> Option<T> {
+    let value = app.config().plugins.0.get("updater")?.get(key)?;
+    serde_json::from_value(value.clone()).ok()
+}
+
+/// What the first feed that answers says; the last one's error when none does. Asked one by one
+/// here and not all by the plugin, where a feed that answers with something else (a web page, a
+/// site put up wrong) ends the look and the next one is never tried.
+async fn first_answer<T, F>(feeds: Vec<Url>, ask: impl Fn(Url) -> F) -> anyhow::Result<T>
+where
+    F: Future<Output = anyhow::Result<T>>,
+{
+    let mut failed = anyhow::anyhow!("no feed to ask");
+    for feed in feeds {
+        match ask(feed.clone()).await {
+            Ok(answer) => return Ok(answer),
+            Err(e) => {
+                tracing::debug!(%feed, error = %format!("{e:#}"), "the feed did not answer");
+                failed = e;
+            }
+        }
+    }
+    Err(failed)
 }
 
 /// What became of the install an earlier run started (`None`: it started none).
@@ -633,21 +664,16 @@ fn installing(app: &AppHandle, version: &str) -> bool {
 /// The package an earlier run left ready, if it is newer than this app (or this very version,
 /// when its install was cut short). Its file is there, not checked yet.
 fn waiting_package(app: &AppHandle, dir: &Path, last: Option<LastInstall>) -> Option<Package> {
-    let repair = last == Some(LastInstall::CutShort);
     let raw = std::fs::read(dir.join(RELEASE_FILE)).ok()?;
     let raw = serde_json::from_slice::<serde_json::Value>(&raw).ok()?;
-    let mut builder = builder(app);
-    if repair {
-        builder = builder.version_comparator(|current, release| release.version >= current);
-    }
     // `None` once this app is as new as the release (installed by hand meanwhile).
-    let update = builder.build().ok()?.restore_update(raw).ok()??;
+    let update = builder(app, last)
+        .build()
+        .ok()?
+        .restore_update(raw)
+        .ok()??;
     let file = dir.join(package_name(&update.version));
-    file.exists().then_some(Package {
-        update,
-        file,
-        repair,
-    })
+    file.exists().then_some(Package { update, file })
 }
 
 /// Whether the package at `file` carries the release's signature (`None`: no file to read). On
@@ -916,6 +942,32 @@ mod tests {
         assert!(write_atomically(&dir, &target, b"new").await.is_err());
         assert!(!target.with_extension("part").exists());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn the_next_feed_is_asked_when_one_does_not_answer() {
+        let feeds = |names: &[&str]| -> Vec<Url> {
+            let url = |n: &&str| format!("https://{n}.test/latest.json").parse().unwrap();
+            names.iter().map(url).collect()
+        };
+        let asked = Mutex::new(Vec::new());
+        let ask = |feed: Url| {
+            let host = feed.host_str().unwrap().to_owned();
+            asked.lock().unwrap().push(host.clone());
+            async move {
+                match host.as_str() {
+                    "page.test" => Err(anyhow::anyhow!("not a feed")),
+                    "down.test" => Err(anyhow::anyhow!("no connection")),
+                    _ => Ok(host),
+                }
+            }
+        };
+        let got = first_answer(feeds(&["page", "good", "spare"]), ask).await;
+        assert_eq!(got.unwrap(), "good.test");
+        assert_eq!(*asked.lock().unwrap(), ["page.test", "good.test"]);
+        let got = first_answer(feeds(&["page", "down"]), ask).await;
+        assert_eq!(got.unwrap_err().to_string(), "no connection");
+        assert!(first_answer(vec![], ask).await.is_err());
     }
 
     #[test]

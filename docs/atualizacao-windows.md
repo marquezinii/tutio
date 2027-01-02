@@ -26,9 +26,11 @@ instalação com vídeo aberto.
 | Rede limitada (celular como roteador) | Esperava, olhando a cada 15 min | Espera, olhando a cada 1 min; se a rede virar limitada no meio, o download para. "Verificar atualizações" baixa mesmo assim |
 | Sem internet ao abrir, volta depois | Tentava em 15 min, 30 min, 1 h... | Olha a cada 1 min até a internet voltar, sem contar como falha |
 | Antivírus segurando o pacote ao instalar | Tentava só no fechamento seguinte | Até 3 tentativas, com 3 s entre elas |
-| Outro programa segurando um arquivo do Tutio | O instalador espera 30 s e desiste sem mudar nada | Igual; a próxima abertura percebe e o próximo fechamento tenta de novo |
+| Outro programa segurando um arquivo do Tutio | O instalador espera 30 s e desiste sem mudar nada | Igual, e agora vale também para o `Tutio.exe` e o desinstalador; a próxima abertura percebe e o próximo fechamento tenta de novo |
 | Antivírus apaga o pacote pronto | Percebia na verificação seguinte, até 6 h depois | Percebe em até 1 min e baixa de novo, uma vez por uso |
-| Instalação cortada no meio, ou que não conseguiu trocar só o `Tutio.exe` | Ficava com peças de duas versões | Percebe ao abrir (o desinstalador, gravado logo depois do último arquivo, é de outra versão) e conserta antes da janela |
+| Instalação cortada no meio, ou que não conseguiu trocar só o `Tutio.exe` | Ficava com peças de duas versões | Percebe ao abrir (o desinstalador, gravado logo depois do último arquivo, é de outra versão) e conserta antes da janela. Sem o pacote em disco, baixa a mesma versão de novo e conserta ao fechar |
+| A versão nova não consegue abrir os dados | Mostrava o aviso e encerrava: nunca mais se atualizava sozinha | Procura e baixa enquanto o aviso está na tela. Ficou pronta: fechar o aviso instala e abre a versão nova. Não ficou: a abertura seguinte continua o download |
+| O tutio.online responde, mas não com o arquivo de versões | Falhava sem tentar o segundo endereço, o do GitHub | Tenta o GitHub |
 | Duas versões em seguida | Baixava a mais nova na verificação seguinte | Igual. Fechar no meio do download da segunda instala a primeira se a segunda não couber no tempo |
 | Aberto por dias com um vídeo pausado | Nunca baixava | Baixa. Vídeo pausado com reserva cheia não precisa da rede. Instala ao fechar |
 
@@ -124,8 +126,30 @@ Esse teste achou dois defeitos, corrigidos:
 Não foi medido com o Windows desligando de verdade. A rede limitada e a falta de internet só têm
 testes de unidade ou leitura do código.
 
+### Revisão de 2027-01-02
+
+Uma cópia de teste sem as correções e outra com elas, contra o mesmo servidor local e o "instalador"
+que só anota como foi chamado:
+
+| O quê | Antes | Agora |
+|---|---|---|
+| O primeiro endereço responde com uma página qualquer | 3 perguntas a ele, nenhuma ao segundo; não atualiza | Pergunta ao segundo, baixa e instala ao fechar |
+| Os dados não abrem (migração que falha) | Encerra sem perguntar por versão nova | Baixa com o aviso na tela; ao fechá-lo, chama o instalador em 0,3 s, com a opção de reabrir. Desiste depois de 3 instalações sem efeito |
+| Pacote pronto apagado com as Configurações abertas | Não voltou em 75 s: a tela percebia primeiro e a falta se perdia | De volta em 60 s |
+| Instalação pela metade e sem o pacote | "Atualizado"; ficava pela metade | Baixa a mesma versão e instala ao fechar |
+
+E o gancho do instalador, compilado com o NSIS do Tauri (tauri-cli 2.13.1) e arquivos presos de
+propósito: com o `uninstall.exe` preso por 5 s, antes ele dizia que deu certo e deixava o antigo (e o
+Tutio instalava tudo de novo ao abrir); agora espera e troca tudo. Preso por 40 s, desiste em 30 s sem
+mudar nada.
+
 ## O que ainda pode falhar
 
+- Um Tutio que cai sozinho (não só não abre os dados) antes dos 2 s da primeira pergunta não se
+  conserta: é preciso reinstalar pelo site.
+- O instalador do Tauri fecha um Tutio aberto antes de copiar. Em 1 de cerca de 200 testes ele
+  desistiu nessa hora, sem mudar nada; a causa não foi descoberta. Ao fechar, a vez seguinte
+  resolve. Em "Reiniciar e atualizar", o Tutio não volta a abrir sozinho.
 - Windows desligar no exato momento em que o instalador grava o `Tutio.exe`: o programa pode não
   abrir mais, e quem não abre não se conserta. É preciso reinstalar pelo site.
 - Os recados entre o Tutio e o instalador dependem do instalador da versão nova. Valem a partir da

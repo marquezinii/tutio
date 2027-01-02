@@ -175,12 +175,14 @@ pub async fn follow(app: &AppHandle, settled: Instant, turns: watch::Sender<Turn
     }
 }
 
-/// What wants the line right now. `settled`: when Tutio counts as opened.
+/// What wants the line right now. `settled`: when Tutio counts as opened (a Tutio that couldn't
+/// start has no home page to load).
 pub async fn scene(app: &AppHandle, settled: Instant) -> Scene {
     if let Some(buffer) = video(app).await {
         return Scene::Video(buffer);
     }
-    if Instant::now() < settled && !app.webview_windows().is_empty() {
+    let opened = app.try_state::<AppState>().is_some() && !app.webview_windows().is_empty();
+    if opened && Instant::now() < settled {
         return Scene::Settling;
     }
     Scene::Quiet
