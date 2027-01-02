@@ -1580,6 +1580,12 @@ async fn gives(web: &Web, status: u16, sources: Value, delay: Duration) -> (Mock
 #[tokio::test]
 async fn an_addon_that_stopped_answering_holds_up_no_play() {
     let (web, page) = web();
+    // Asked for: a cinema recording is left out otherwise.
+    web.store
+        .lock()
+        .unwrap()
+        .set_setting(keys::PLAYER, r#"{"hideCam":false}"#)
+        .unwrap();
     let weak = json!([{ "url": "https://cdn.example.com/cam.mp4", "name": "Film HDCAM 720p" }]);
     let (_a, _) = gives(&web, 200, weak, Duration::ZERO).await;
     let (broken, url) = gives(&web, 503, json!([]), Duration::ZERO).await;
