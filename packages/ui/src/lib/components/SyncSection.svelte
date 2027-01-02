@@ -180,7 +180,7 @@
 
 <section id="sync">
   <header>
-    <h2>{t("sync.title")}</h2>
+    <h2>{t("settings.account")}</h2>
     <p>{t(info?.email ? "sync.textSignedIn" : inWeb ? "sync.textWeb" : "sync.text")}</p>
   </header>
 
@@ -340,7 +340,7 @@
   }
   header p {
     margin: 4px 0 0;
-    color: var(--slate);
+    color: var(--slate-2);
     font-size: 14px;
     max-width: 70ch;
   }

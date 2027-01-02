@@ -97,7 +97,7 @@ describe("update notice", () => {
     // Opened cold: the backend picks up the ready update a moment later.
     updateStatus.mockResolvedValueOnce(status(null, null)).mockResolvedValue(status("1.2.2026", "confirm"));
     await syncNotice();
-    expect(goto).toHaveBeenCalledWith("/settings#atualizacoes");
+    expect(goto).toHaveBeenCalledWith("/settings#sobre");
     expect(updateApply).toHaveBeenCalledTimes(1);
   });
 

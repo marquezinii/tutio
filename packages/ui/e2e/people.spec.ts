@@ -199,10 +199,10 @@ test("asked again after a while, the same person finds the page where they left 
   await page.clock.install();
   await open(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
-  const after = page.getByRole("combobox", { name: "Ask again after" });
+  const after = page.getByRole("combobox", { name: "Ask who's watching after" });
   await after.selectOption("5");
   await after.focus();
-  const row = page.getByRole("heading", { name: "Player shortcuts" });
+  const row = page.getByRole("heading", { name: "Keyboard shortcuts" });
   await row.evaluate((el) => el.scrollIntoView({ block: "start" }));
   const at = await page.evaluate(() => Math.round(scrollY));
   expect(at).toBeGreaterThan(500);
@@ -359,9 +359,7 @@ test.describe("in an iPhone's browser", () => {
     const core = await webVersion(context, { film: {} });
     core.answers.player_prefs_get = {};
     await page.goto("/settings#reproducao");
-    await expect(page.getByText("Prefers sources dubbed in this language.")).toBeVisible();
-    await page.goto("/settings#video");
-    await expect(page.getByLabel("Skip buttons and arrow keys")).toBeVisible();
+    await expect(page.getByLabel("Skip forward and back")).toBeVisible();
     await expect(page.getByLabel("Starting volume")).toHaveCount(0);
     await watch(page);
     await expect(pause(page)).toBeVisible();

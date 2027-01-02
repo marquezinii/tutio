@@ -29,7 +29,7 @@ Data de início da rodada: _____ · Data das perguntas (início + 14 dias): ____
 > - **Android:** o celular pede para permitir instalar apps do navegador. Permita: o app não está
 >   na Play Store.
 >
-> Se algo der errado, no app vá em Ajustes › Sobre › **Relatar um problema por e-mail**.
+> Se algo der errado, no app vá em Ajustes › Ajuda e sobre › **Relatar um problema por e-mail**.
 
 ## 2. Tarefas (mandar junto com o convite)
 

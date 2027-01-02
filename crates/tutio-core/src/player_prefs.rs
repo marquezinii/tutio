@@ -59,6 +59,7 @@ pub struct PlayerPrefs {
     pub torrents: Option<TorrentPolicy>,
     #[serde(deserialize_with = "lenient")]
     pub max_size_gb: Option<f64>,
+    /// Automatic mode leaves cinema recordings out, unless the person wants them too.
     #[serde(deserialize_with = "lenient")]
     pub hide_cam: Option<bool>,
     /// Comma-separated words that rule a source out.
@@ -121,7 +122,7 @@ impl PlayerPrefs {
         let mut prefs = Prefs::for_language(self.quality.unwrap_or_default(), language);
         prefs.torrents = self.torrents.unwrap_or_default();
         prefs.max_size_gb = self.max_size_gb.filter(|g| *g > 0.0);
-        prefs.hide_low_quality = self.hide_cam.unwrap_or(false);
+        prefs.hide_low_quality = self.hide_cam.unwrap_or(true);
         prefs.exclude_words = self
             .exclude_words
             .clone()
@@ -193,11 +194,19 @@ mod tests {
 
     #[test]
     fn source_prefs_follow_the_settings() {
-        let p =
-            PlayerPrefs::parse(r#"{"maxSizeGb":0,"hideCam":true,"excludeWords":" Dubbed, ,HC "}"#);
+        let p = PlayerPrefs::parse(r#"{"maxSizeGb":0,"excludeWords":" Dubbed, ,HC "}"#);
         let prefs = p.source_prefs("en", "tt1:2:3", None, true);
         assert_eq!(prefs.max_size_gb, None, "zero means no limit");
-        assert!(prefs.hide_low_quality);
+        assert!(
+            prefs.hide_low_quality,
+            "cinema recordings are out by default"
+        );
+        let wanted = PlayerPrefs::parse(r#"{"hideCam":false}"#);
+        assert!(
+            !wanted
+                .source_prefs("en", "tt1", None, false)
+                .hide_low_quality
+        );
         assert_eq!(prefs.exclude_words, ["dubbed", "hc"]);
         assert_eq!(prefs.episode, Some((2, 3)));
         assert!(prefs.mobile);

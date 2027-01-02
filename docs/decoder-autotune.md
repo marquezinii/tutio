@@ -93,7 +93,7 @@ normal nunca conta, e uma fonte que nem chegou a abrir não apaga a anotação.
 
 ## Em Ajustes
 
-Em **Vídeo e som**, o botão que ligava a decodificação por hardware agora liga o AutoTune; desligado, só o processador
+Em **Reprodução e som › Avançado**, o botão que ligava a decodificação por hardware agora é o **Desempenho automático (AutoTune)**; desligado, só o processador
 decodifica, como antes. Abaixo dele aparece o que já se sabe deste computador, uma linha por tipo de filme (o que um
 filme só disse ainda não aparece), e **Testar de novo** esquece tudo na hora, também o que o ranking aprendeu sobre
 formatos. Ligar o botão de novo também limpa os formatos: o que o processador sozinho não aguentava, a placa pode aguentar.

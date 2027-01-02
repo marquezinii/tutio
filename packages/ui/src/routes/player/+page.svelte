@@ -535,6 +535,9 @@
   let lastFailure = "";
   // The last search ran and found no link at all: "another source" leads nowhere, the add-ons do.
   let noLinks = $state(false);
+  // Automatic mode leaves cinema recordings out, and a film just out may have nothing else: then
+  // that is said, and the list, which has them, is one press away.
+  const camsHidden = $derived(automatic && playerPrefs.hideCam !== false);
   // It ended with nothing to try because the add-ons didn't answer: worth trying again.
   let unanswered = $state(false);
   // How many of the sources tried didn't fit on this device.
@@ -586,7 +589,7 @@
     noLinks = !tries && !searchFailure;
     unanswered = !tries && !!searchFailure;
     const none = noneLeft(tries, noRoom, failover.engineDown);
-    message = none ? t(none, { n: tries }) : tries ? lastFailure || message : searchFailure || t("player.noSources");
+    message = none ? t(none, { n: tries }) : tries ? lastFailure || message : searchFailure || t(camsHidden ? "player.noSourcesCam" : "player.noSources");
   }
 
   /** Opens `c` where the film is. `before`: it played tonight already, a moment ago (it dropped), or
@@ -2334,8 +2337,8 @@
               <!-- What is likeliest to help comes first. -->
               {#if !request}
                 <button class="btn" onclick={exit}>{t("common.back")}</button>
-              {:else if !noLinks && !unanswered}
-                <button class="btn primary" onclick={otherSource}>{t("player.otherSource")}</button>
+              {:else if !unanswered && (!noLinks || camsHidden)}
+                <button class="btn" class:primary={!noLinks} onclick={otherSource}>{t("player.otherSource")}</button>
               {/if}
               {#if request && !noLinks}
                 <button class="btn" class:primary={unanswered} onclick={tryAgain}>{t("common.retry")}</button>

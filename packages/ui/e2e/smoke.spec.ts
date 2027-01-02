@@ -441,7 +441,7 @@ test("the recap and the intro can be skipped, from the button and with S", async
 test("the recap and the intro go by themselves for who asked for it", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
-  await page.getByText("Goes past them by itself").click();
+  await page.getByText("Skip intros and recaps").click();
   await page.getByRole("link", { name: "Home", exact: true }).click();
   await page.locator('a.card[href*="/movie/"]').first().click();
   await page.getByRole("button", { name: "Watch", exact: true }).click();
@@ -738,6 +738,9 @@ test("a source picked by hand stays, however heavy: the person is told", async (
   expect((await film(page)).starts).toEqual([0]);
 });
 
+/** What needs equipment or a technical eye is folded in Settings › Playback. */
+const advanced = (page: Page) => page.locator("#reproducao summary").click();
+
 test("Settings tell what plays best on this computer, and can have it tested again", async ({ page }) => {
   await openHome(page);
   await page.evaluate(async () => {
@@ -745,6 +748,7 @@ test("Settings tell what plays best on this computer, and can have it tested aga
     await api.setSetting("decoder", JSON.stringify({ kinds: { "hevc 2160 60": { light: true, fits: true, sure: true }, "av1 1080 30": { cpu: true, fits: true, sure: true }, "h264 720 30": {} } }));
   });
   await page.locator('a[href="/settings"]').last().click();
+  await advanced(page);
   const found = page.locator(".option", { hasText: "What works best on this computer" });
   await expect(found.locator("small")).toHaveText(["HEVC 4K 60 fps: graphics card, with a lighter picture", "AV1 1080p: processor", "H.264 720p: graphics card"]);
   await found.getByRole("button", { name: "Test again" }).click();
@@ -775,6 +779,7 @@ test("an HDR film asks once whether Tutio may turn HDR on, and Settings keep the
 
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.locator('a[href="/settings"]').last().click();
+  await advanced(page);
   await expect(smartHdr(page)).toBeChecked();
   const screens = page.locator(".option", { hasText: "Your screens and HDR" });
   await expect(screens.locator("small")).toHaveText([
@@ -797,6 +802,7 @@ test("the question about HDR goes with Esc or by itself, and isn't asked again",
   // Not an answer: nothing was chosen for the films to come.
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.locator('a[href="/settings"]').last().click();
+  await advanced(page);
   await expect(smartHdr(page)).not.toBeChecked();
 });
 
@@ -828,12 +834,14 @@ test("Settings let the screen go to the film's rate, and the player says when it
   await openHome(page);
   const settings = page.locator('a[href="/settings"]').last();
   await settings.click();
+  await advanced(page);
   const option = page.locator("label.switch", { hasText: "Automatic screen rate (Frame Rate Matching)" });
   await expect(option.getByRole("checkbox")).not.toBeChecked();
   await option.click();
   await expect(option.getByRole("checkbox")).toBeChecked();
   await page.locator('a[href="/"]').first().click();
   await settings.click();
+  await advanced(page);
   await expect(option.getByRole("checkbox")).toBeChecked();
 
   await playMock(page);
@@ -1447,6 +1455,35 @@ test("settings change the subtitle size", async ({ page }) => {
   await expect(page.getByLabel("Subtitle size")).toHaveValue("1.5");
 });
 
+// What is kept is "start without them", the name it always had; what is asked is the opposite.
+test("Show subtitles, turned off, is kept as starting without them", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  const show = page.getByRole("checkbox", { name: "Show subtitles" });
+  await expect(show).toBeChecked();
+  await page.locator("label.switch", { has: show }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+  const kept = () =>
+    page.evaluate(async () => {
+      const { api } = await import("/src/lib/api.ts" as string);
+      return (await api.playerPrefs()).subsOff;
+    });
+  expect(await kept()).toBe(true);
+  await page.getByRole("link", { name: "Home" }).first().click();
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await expect(show).not.toBeChecked();
+});
+
+// PINs and kids profiles are set on the account's page: whoever looks for them here is told.
+test("the profile's editor says what a PIN or a kids profile needs", async ({ page }) => {
+  await openHome(page);
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByRole("button", { name: "Add profile" }).click();
+  await expect(page.getByText("For a kids profile or a PIN, create a free account.")).toBeInViewport();
+  await page.locator(".locks").getByRole("link", { name: "Account" }).click();
+  await expect(page.locator("#sync").getByLabel("Email")).toBeInViewport();
+});
+
 // Off by default, switched on and kept (the browser preview stands in for the desktop app).
 test("a sound mode chosen while watching stays for the next titles and shows in settings", async ({ page }) => {
   await openHome(page);
@@ -1470,13 +1507,12 @@ test("a sound mode chosen while watching stays for the next titles and shows in 
   await expect(menu).toBeHidden();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("link", { name: "Settings" }).first().click();
-  const sound = page.getByRole("combobox", { name: "Sound" });
-  await expect(sound).toHaveValue("voices");
-  await expect(sound).toHaveAccessibleDescription(/voices forward/);
-  await sound.selectOption("Even volume");
-  await expect(sound).toHaveAccessibleDescription(/Action scenes come down/);
-  await sound.selectOption("Night");
-  await expect(sound).toHaveAccessibleDescription(/Whispers/);
+  const sound = page.getByRole("radiogroup", { name: "Sound" });
+  await expect(sound.getByRole("radio", { name: /^Clearer voices Speech stands out/ })).toBeChecked();
+  await sound.getByRole("radio", { name: /^Even volume/ }).click();
+  await expect(sound.getByRole("radio", { name: /^Even volume/ })).toBeChecked();
+  await sound.getByRole("radio", { name: /^Night Whispers/ }).click();
+  await expect(sound.getByRole("radio", { checked: true })).toHaveAccessibleName(/^Night/);
   await expect(page.getByRole("slider", { name: "Starting volume" })).toHaveAttribute("max", "130");
 });
 
@@ -1499,7 +1535,7 @@ const linkArrives = (page: Page, address: string) =>
 test("settings let install links open Tutio, and keep it", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
-  const links = page.getByRole("checkbox", { name: "Open install links with Tutio" });
+  const links = page.getByRole("checkbox", { name: "Open “Install” links with Tutio" });
   await expect(links).not.toBeChecked();
   await page.locator("#complementos label.switch", { has: links }).click();
   await expect(links).toBeChecked();
@@ -1654,7 +1690,6 @@ test("only the services this version reaches are named", async ({ page }) => {
   await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
   await page.getByRole("link", { name: "Settings" }).first().click();
   const services = page.locator("section#servicos");
-  await expect(services.getByText("Send what this profile watches to SIMKL, and")).toBeVisible();
   await expect(services.getByRole("listitem")).toHaveCount(1);
   await expect(services).not.toContainText("Trakt");
 });
@@ -1699,7 +1734,7 @@ test("removing a resume card that fails tells the person", async ({ page }) => {
 test("a language that can't be saved is told and the choice goes back", async ({ page }) => {
   await openHome(page, { fail: "language_set" });
   await page.getByRole("link", { name: "Settings" }).first().click();
-  const select = page.getByLabel("Language", { exact: true });
+  const select = page.getByLabel("Tutio's language");
   const errors = await pageErrors(page, async () => {
     await select.selectOption("pt-BR");
     await expect(page.getByRole("status").filter({ hasText: "Couldn't change the language" })).toBeVisible();
@@ -1712,28 +1747,28 @@ test("a language that can't be saved is told and the choice goes back", async ({
 test("each profile has its own language and playback, the device's stay", async ({ page }) => {
   await openHome(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
-  await expect(page.getByRole("heading", { name: "Felipe's profile" })).toBeVisible();
-  await page.getByLabel("Preferred quality").selectOption("hd");
-  await page.getByText("Goes past them by itself").click();
-  await page.getByLabel("Language", { exact: true }).selectOption("pt-BR");
-  await expect(page.getByRole("heading", { name: "Perfil de Felipe" })).toBeVisible();
+  // Each section says whose it is.
+  await expect(page.locator("#idioma")).toContainText("Only for your profile.");
+  await expect(page.locator("#fontes")).toContainText("For every profile on this device.");
+  await page.getByRole("radio", { name: "Save data (720p)" }).click();
+  await page.getByText("Skip intros and recaps").click();
+  await page.getByLabel("Tutio's language").selectOption("pt-BR");
+  await expect(page.locator("#idioma")).toContainText("Só no seu perfil.");
   // Ana never chose one: hers is what this device opened in.
   await page.locator("ul.profiles li").filter({ hasText: "Ana" }).getByRole("button", { name: "Usar" }).click();
-  await expect(page.getByRole("heading", { name: "Ana's profile" })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Skip intros and recaps" })).not.toBeChecked();
-  await expect(page.getByLabel("Preferred quality")).toHaveValue("hd");
+  await expect(page.getByRole("radio", { name: "Save data (720p)" })).toBeChecked();
   await page.locator("ul.profiles li").filter({ hasText: "Felipe" }).getByRole("button", { name: "Use" }).click();
-  await expect(page.getByRole("heading", { name: "Perfil de Felipe" })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Pular aberturas e resumos" })).toBeChecked();
 });
 
 test("a home switch that can't be saved is told and flips back", async ({ page }) => {
   await openHome(page, { fail: "setting_set:ui" });
   await page.getByRole("link", { name: "Settings" }).first().click();
-  const box = page.getByRole("checkbox", { name: /Show Top 10 rows/ });
+  const box = page.getByRole("checkbox", { name: "Top 10" });
   await expect(box).toBeChecked();
   const errors = await pageErrors(page, async () => {
-    await page.getByText("Show Top 10 rows").click();
+    await page.locator("#inicio").getByText("Top 10").click();
     await expect(page.getByRole("status").filter({ hasText: "Couldn't save that change" })).toBeVisible();
   });
   await expect(box).toBeChecked();
@@ -1748,7 +1783,8 @@ test("clearing Continue watching that fails says so, not how many went", async (
   const row = page.locator(".maint").filter({ hasText: "Clear Continue watching" });
   await row.getByRole("button", { name: "Clear" }).click();
   const errors = await pageErrors(page, async () => {
-    await row.getByRole("button", { name: "Press again to clear" }).click();
+    await expect(row).toContainText("Press Clear again to confirm.");
+    await row.getByRole("button", { name: "Clear" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Something went wrong" })).toBeVisible();
   });
   await expect(page.getByText(/Removed \d+ titles? from Continue watching/)).toHaveCount(0);
@@ -2313,7 +2349,7 @@ test.describe("first launch on a phone", () => {
   test("importing is from Stremio or a list, and the keyboard's Go starts it", async ({ page }) => {
     await openHome(page);
     await page.getByRole("link", { name: "Settings", exact: true }).last().tap();
-    await page.getByRole("link", { name: "Your data", exact: true }).tap();
+    await page.getByRole("link", { name: "Backup and import", exact: true }).tap();
     await page.getByRole("link", { name: "Import from Stremio", exact: true }).tap();
     await expect(page.getByRole("heading", { name: "Sign in with your Stremio account" })).toBeVisible();
     await expect(page.getByText("Nuvio")).toHaveCount(0);
@@ -2396,7 +2432,7 @@ test("on a phone the settings' names sit above their choices, none squeezed into
   await page.setViewportSize({ width: 390, height: 844 });
   const columns = () =>
     page.locator(".grid").evaluateAll((all) => (all as HTMLElement[]).filter((grid) => grid.offsetWidth).map((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length));
-  for (const id of ["reproducao", "legendas", "fontes", "video", "aparencia"]) {
+  for (const id of ["idioma", "legendas", "reproducao", "fontes", "aparencia"]) {
     await page.evaluate((to) => void (location.hash = to), id);
     await expect(page.locator(`#${id}`)).toBeVisible();
     expect(new Set(await columns()), id).toEqual(new Set([1]));
@@ -2521,7 +2557,7 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Add profile" })).toHaveCount(0);
   await expect(page.locator("ul.profiles").getByRole("button", { name: "Edit" })).toHaveCount(0);
   // The language decides which country rates its titles: not the kid's to change.
-  await expect(page.getByRole("combobox", { name: "Language", exact: true })).toBeDisabled();
+  await expect(page.getByRole("combobox", { name: "Tutio's language" })).toBeDisabled();
   // Install links are refused, and there is nothing to switch.
   await expect(page.locator("#complementos")).toHaveCount(0);
   await linkArrives(page, "https://addon.example/manifest.json");
@@ -2532,8 +2568,12 @@ test("a kids profile has nothing to manage", async ({ page }) => {
   // Nor to Trakt or SIMKL.
   await expect(page.getByRole("heading", { name: "Connected services" })).toHaveCount(0);
   // Nor when to ask who is watching.
-  await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Ask again after" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Subtitles" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Ask who's watching after" })).toHaveCount(0);
+  // What is everybody's on this device isn't a child's to change.
+  for (const id of ["#conta", "#fontes", "#inicio", "#aparencia", "#dados"]) await expect(page.locator(id), id).toHaveCount(0);
+  await expect(page.locator("#reproducao")).toContainText("Play the next episode");
+  await expect(page.locator("#reproducao").getByRole("radio")).toHaveCount(0);
   // Nor a list of titles in or out of the library.
   await page.getByRole("link", { name: "Library", exact: true }).first().click();
   await expect(page.getByRole("button", { name: "Watch history" })).toBeVisible();
@@ -2609,9 +2649,10 @@ test("a library that can't be read says so and asks again", async ({ page }) => 
 test("a playback setting that isn't saved says so", async ({ page }) => {
   await openHome(page, { fail: "player_prefs_set" });
   await page.getByRole("link", { name: "Settings" }).first().click();
-  await page.getByLabel("Preferred quality").selectOption("hd");
+  const less = page.getByRole("radio", { name: "Save data (720p)" });
+  await less.click();
   await expect(page.getByText("Couldn't save that change")).toBeVisible();
-  await expect(page.getByLabel("Preferred quality"), "back to what is saved").not.toHaveValue("hd");
+  await expect(less, "back to what is saved").not.toBeChecked();
 });
 
 // A family member's device signs in with a code emailed to the account (the mock's is
@@ -2696,6 +2737,7 @@ for (const locale of ["en-US", "pt-BR", "es-ES", "fr-FR", "de-DE"]) {
       for (const href of sections) {
         await page.goto(`/settings?seed${href}`);
         await expect(page.locator(href)).toBeVisible();
+        for (const more of await page.locator(href + " summary").all()) await more.tap();
         expect(await cutOff(page, "main .sections *"), href).toEqual([]);
       }
 
@@ -2731,7 +2773,7 @@ test("changing the viewer on the same profile row clears search and its history"
 test("a failed player setting rolls back both the mode and the slider", async ({ page }) => {
   await openHome(page, { fail: "player_prefs_set" });
   await page.getByRole("link", { name: "Settings" }).first().click();
-  const manual = page.getByRole("radio", { name: /^Manual/ });
+  const manual = page.getByRole("radio", { name: /^Let me choose/ });
   const size = page.getByLabel("Subtitle size");
   const errors = await pageErrors(page, async () => {
     await manual.click();
@@ -2770,8 +2812,10 @@ test("a failed settings read also restores the native controls", async ({ page }
   await size.fill("1.5");
   await expect(page.getByText(/Couldn't save that change/)).toBeVisible();
   await expect(size).toHaveValue("1");
-  await page.locator("#quality").selectOption("best");
-  await expect(page.locator("#quality")).toHaveValue("fhd");
+  const best = page.getByRole("radio", { name: /^Best possible/ });
+  await best.click();
+  await expect(best).not.toBeChecked();
+  await expect(page.getByRole("radio", { name: /^Up to 1080p/ })).toBeChecked();
 });
 
 test("a list of titles goes in through the library, is reviewed first and can be shared", async ({ page }) => {
@@ -2933,7 +2977,7 @@ test.describe("after a while without use", () => {
     await page.clock.install();
     await openHome(page);
     await page.getByRole("link", { name: "Settings" }).first().click();
-    await page.getByRole("combobox", { name: "Ask again after" }).selectOption("5");
+    await page.getByRole("combobox", { name: "Ask who's watching after" }).selectOption("5");
     await page.getByRole("link", { name: "Library", exact: true }).first().click();
     await page.getByRole("button", { name: "Watch history" }).click();
     await page.locator(".activity").getByRole("link", { name: /Show 2/ }).click();

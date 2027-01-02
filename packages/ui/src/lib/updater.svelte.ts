@@ -142,7 +142,7 @@ async function installFromNotice() {
   // Never with a video open: installing closes it. The tap came from a notification left over
   // from before; the dot and Settings still offer the update.
   if (typeof location !== "undefined" && location.pathname.startsWith("/player")) return;
-  await goto("/settings#atualizacoes").catch((e) => console.warn("Settings not opened for the update", e));
+  await goto("/settings#sobre").catch((e) => console.warn("Settings not opened for the update", e));
   for (let waited = 0; waited < REQUEST_WAIT_MS; waited += 500) {
     const s = await refreshUpdates();
     if (s?.ready) {

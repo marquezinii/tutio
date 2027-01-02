@@ -299,7 +299,7 @@ would need the location permission; mobile data is one network), never by its na
 Two routers with the same address and nothing else to tell them apart are one network to Tutio, and
 somebody with the database in hand could check a usual router address against the hash.
 A browser doesn't say which network it is on, so there the network part of it all is left out.
-**Reset source history** in Settings erases everything, and leaving the account does too.
+**Forget what Tutio learned** in Settings erases everything, and leaving the account does too.
 
 ### What it is worth
 

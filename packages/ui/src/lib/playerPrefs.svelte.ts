@@ -16,6 +16,7 @@ export const PLAYER_DEFAULTS: PlayerPrefs = {
   seekStep: 10,
   autoNext: true,
   torrents: "allow",
+  hideCam: true,
   maxSizeGb: 0,
 };
 

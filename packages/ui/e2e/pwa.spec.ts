@@ -206,7 +206,7 @@ test("Home offers to install to who already watches here, until it is put away",
   await expect(hint).toHaveCount(0);
   // Still in Settings.
   await page.goto("/settings");
-  const updates = page.locator("#atualizacoes");
+  const updates = page.locator("#sobre");
   await expect(updates).toBeVisible();
   await offer();
   await expect(updates.getByRole("button", { name: "Install" })).toBeVisible();

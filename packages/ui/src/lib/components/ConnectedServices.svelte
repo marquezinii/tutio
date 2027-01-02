@@ -1,19 +1,21 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   // Settings › Connected services: Trakt and SIMKL for the active profile (R-TRK-*). Hidden
   // when the build can reach neither (no client id) and for a kids profile: the backend then
   // lists nothing. Connecting shows a short code to type on the service's site, as on a TV.
   import { api } from "#lib/api.ts";
   import type { ConnectCode, TrackerInfo, TrackerService } from "#lib/commands.ts";
-  import { errorTextOr, locale, t, timeAgo } from "#lib/i18n/index.svelte.ts";
+  import { errorTextOr, t, timeAgo } from "#lib/i18n/index.svelte.ts";
   import { busyWhileOpen } from "#lib/idle.svelte.ts";
   import { session } from "#lib/session.svelte.ts";
   import Icon from "./Icon.svelte";
 
-  // `shown` tells the page around it, which lists the section in its menu only then.
-  let { shown = $bindable(false) }: { shown?: boolean } = $props();
+  // `shown` tells the page around it, which lists the section in its menu only then. `more`: what
+  // the page puts under the services (Discord's switch); with it the section is there without them.
+  let { shown = $bindable(false), more }: { shown?: boolean; more?: Snippet } = $props();
   let services = $state<TrackerInfo[]>([]);
   $effect(() => {
-    shown = services.length > 0;
+    shown = services.length > 0 || !!more;
   });
   let connecting = $state<{ service: TrackerService; code: ConnectCode } | null>(null);
   // The code is typed on another screen: "who's watching?" must not take this one's place.
@@ -27,8 +29,6 @@
 
   const NAMES: Record<TrackerService, string> = { trakt: "Trakt", simkl: "SIMKL" };
   const name = (service: TrackerService) => NAMES[service];
-  // "Trakt or SIMKL": the ones this version reaches.
-  const offered = $derived(new Intl.ListFormat(locale(), { type: "disjunction" }).format(services.map((s) => name(s.service))));
 
   let refreshGen = 0;
   /** False when a newer one took its place meanwhile, or the page was left. */
@@ -153,11 +153,11 @@
   }
 </script>
 
-{#if services.length}
+{#if shown}
   <section id="servicos">
     <header>
       <h2>{t("services.title")}</h2>
-      <p>{t("services.text", { services: offered })}</p>
+      {#if services.length}<p>{t("services.text")}</p>{/if}
     </header>
     <ul>
       {#each services as s (s.service)}
@@ -221,6 +221,7 @@
     {#if services.some((s) => s.service === "trakt")}
       <p class="note">{t("services.traktNotice")}</p>
     {/if}
+    {@render more?.()}
   </section>
 {/if}
 
@@ -240,7 +241,7 @@
   }
   header p {
     margin: 4px 0 0;
-    color: var(--slate);
+    color: var(--slate-2);
     font-size: 14px;
     max-width: 70ch;
   }

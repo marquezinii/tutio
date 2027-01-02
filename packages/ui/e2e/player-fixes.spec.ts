@@ -552,6 +552,24 @@ test.describe("when a source fails", () => {
     expect(played.map((a) => [url(a), a.args.pickedFor])).toEqual([[`${FILMS}/b.wav`, null]]);
   });
 
+  // A film just out may have nothing else: automatic mode leaves them out, and the list has them.
+  test("with cinema recordings left out, having no source says so and leads to the list", async ({ page, context }) => {
+    const core = await webVersion(context);
+    core.answers.auto_sources = [];
+    await watch(page);
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("No add-on has a source for this title. Cinema recordings are hidden.");
+    await alert.getByRole("button", { name: "Choose another source" }).click();
+    await expect(page).toHaveURL(/\/detail\/movie\//);
+    // Wanted too, there is nothing hidden to tell of.
+    core.answers.player_prefs_get = { hideCam: false };
+    await page.reload();
+    await watch(page);
+    await expect(alert).toContainText("No add-on has a source for this title.");
+    await expect(alert).not.toContainText("Cinema recordings");
+    await expect(alert.getByRole("button", { name: "Choose another source" })).toHaveCount(0);
+  });
+
   // "No add-on has a source" would send the person to change add-ons that are only asleep.
   test("add-ons that didn't answer are asked again, not replaced", async ({ page, context }) => {
     const core = await webVersion(context, { "a.wav": {} });

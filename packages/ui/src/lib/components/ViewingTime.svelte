@@ -1,13 +1,14 @@
 <script lang="ts">
-  // Settings › Time watched (R-LIB-14): what is kept of the profile in use, where it stays, the
-  // switch that stops it and the button that erases it. Nothing here shows any of it.
+  // Settings › History and privacy: the time watched (R-LIB-14) of the profile in use, where it
+  // stays, the switch that stops it and the button that erases it. Nothing here shows any of it.
+  import type { Snippet } from "svelte";
   import { api } from "#lib/api.ts";
   import type { ViewingStatus } from "#lib/commands.ts";
   import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
-  import { activeProfile, session } from "#lib/session.svelte.ts";
+  import { session } from "#lib/session.svelte.ts";
 
-  // `say` shows the page's message.
-  let { signedIn, say }: { signedIn: boolean; say: (text: string) => void } = $props();
+  // `say` shows the page's message; `more`: what else of the profile's the page lets erase.
+  let { signedIn, say, more }: { signedIn: boolean; say: (text: string) => void; more?: Snippet } = $props();
 
   let status = $state<ViewingStatus | null>(null);
   let busy = $state(false);
@@ -43,6 +44,7 @@
     const box = e.currentTarget as HTMLInputElement;
     try {
       await api.setViewing(box.checked);
+      say(t("settings.playerSaved"));
     } catch {
       say(t("settings.notSaved"));
     }
@@ -74,13 +76,13 @@
 
 <section id="tempo">
   <header>
-    <h2>{t("settings.viewing")}</h2>
-    <p>{t(inAccount ? "settings.viewingTextAccount" : "settings.viewingText", { name: activeProfile()?.name ?? "" })}</p>
+    <h2>{t("settings.history")}</h2>
+    {#if session.profiles.length > 1}<p>{t("settings.scopeMine")}</p>{/if}
   </header>
   <label class="line">
     <span class="what">
       <b>{t("settings.viewingKeep")}</b>
-      <small id="viewing-keep">{t("settings.viewingKeepHint")}</small>
+      <small id="viewing-keep">{t(inAccount ? "settings.viewingKeepHintAccount" : "settings.viewingKeepHint")}</small>
     </span>
     <input type="checkbox" checked={status?.on ?? true} disabled={!status} onchange={keep} aria-label={t("settings.viewingKeep")} aria-describedby="viewing-keep" />
     <span class="track" aria-hidden="true"></span>
@@ -93,6 +95,7 @@
     </span>
     <button class={["btn small danger", { armed }]} onclick={erase} disabled={busy || nothing}>{t("settings.viewingErase")}</button>
   </div>
+  {@render more?.()}
 </section>
 
 <style>
@@ -112,7 +115,7 @@
   header p {
     margin: 4px 0 0;
     max-width: 70ch;
-    color: var(--slate);
+    color: var(--slate-2);
     font-size: 14px;
     overflow-wrap: anywhere;
   }

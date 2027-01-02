@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, type Snippet } from "svelte";
+  import { accountPage } from "#lib/accountPage.ts";
   import { chooseLanguage } from "#lib/savedLanguage.ts";
   import { getVersion } from "@tauri-apps/api/app";
   import { AWAY_MS, api, inTauri, inWeb, listen } from "#lib/api.ts";
@@ -34,7 +35,7 @@
   import { filmVolume } from "#lib/filmVolume.svelte.ts";
   import { nitsOf, screenHdr } from "#lib/hdr.ts";
   import { DECODER_KEY, decodedHere, type Decoded, type Way } from "#lib/decoder.ts";
-  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, ScreenInfo, SoundMode, SourceMode, SubStyle, TorrentPolicy } from "#lib/types.ts";
+  import type { AddonsAccess, CatalogRef, PlayerPrefs, Profile, QualityPref, ScreenInfo, SubStyle, TorrentPolicy } from "#lib/types.ts";
   import type { MessageKey } from "#lib/i18n/en.ts";
 
   const MAX_VOLUME = maxVolume(inWeb);
@@ -65,7 +66,8 @@
   let signedIn = $state(false);
   let activeSection = $state("perfis");
 
-  // A kids profile manages no account, add-ons or data (R-PROF-10): those sections stay out.
+  // A kids profile manages no account, add-ons or data, nor what is everybody's on this device
+  // (R-PROF-10): those sections stay out.
   const kids = $derived(isKids());
   // Somebody to choose, or a PIN to ask, and a grown-up to decide it.
   const asksWho = $derived(!kids && (session.profiles.length > 1 || !!activeProfile()?.locked));
@@ -88,41 +90,37 @@
     }
   }
   type Section = [string, MessageKey];
-  const none: Section[] = [];
-  const GROUPS: { label: string; text: string; sections: Section[] }[] = $derived([
+  const grownUps = (...sections: Section[]) => (kids ? [] : sections);
+  // The sound is the device's: a kids profile has none of it there.
+  const playback: MessageKey = $derived(kids ? "settings.playback" : "settings.playbackSound");
+  // By subject, as people look for things; whose a choice is, the section says itself (R-SET-6).
+  const GROUPS: { label: string; sections: Section[] }[] = $derived([
     {
       label: t("settings.groupAccount"),
-      text: t("settings.groupAccountText"),
       sections: [
         ["perfis", "settings.profiles"],
-        ...(kids ? none : ([["complementos", "nav.addons"], ["conta", "settings.account"]] as Section[])),
+        ...grownUps(["conta", "settings.account"]),
+        ["tempo", "settings.history"],
+        // Trakt and SIMKL, only when this build can reach one and the profile may connect
+        // (R-TRK-6), and Discord.
+        ...(servicesShown ? ([["servicos", "services.title"]] as Section[]) : []),
       ],
     },
     {
-      label: t("settings.groupProfile", { name: activeProfile()?.name ?? "" }),
-      text: t(signedIn ? "settings.groupProfileText" : "settings.groupProfileLocal"),
+      label: t("settings.groupWatch"),
       sections: [
-        ["idioma", "settings.language"],
-        ["reproducao", "settings.playback"],
+        ["idioma", "settings.languages"],
         ["legendas", "settings.subtitles"],
-        // Trakt and SIMKL: only when this build can reach one and the profile may connect (R-TRK-6).
-        ...(servicesShown ? ([["servicos", "services.title"]] as Section[]) : none),
-        ["tempo", "settings.viewing"],
+        ["reproducao", playback],
+        ...grownUps(["fontes", "settings.qualityData"]),
       ],
     },
     {
-      label: t("settings.groupDevice"),
-      text: t("settings.groupDeviceText"),
+      label: "Tutio",
       sections: [
-        ["fontes", "settings.sources"],
-        ["video", "settings.video"],
-        ["aparencia", "settings.appearance"],
-        ["inicio", "settings.home"],
-        ...(asksWho ? ([["quem", "profile.whoIsWatching"]] as Section[]) : none),
-        ["atualizacoes", inWeb ? "settings.webApp" : "settings.updates"],
-        ...(kids ? none : ([["dados", "settings.data"]] as Section[])),
+        ...grownUps(["inicio", "settings.home"], ["aparencia", "settings.appearance"], ["complementos", "nav.addons"], ["dados", "settings.data"]),
         // Keyboard shortcuts only mean something where there is a keyboard.
-        ...(isAndroid || touchPlayer ? none : ([["atalhos", "settings.shortcuts"]] as Section[])),
+        ...(isAndroid || touchPlayer ? [] : ([["atalhos", "settings.shortcuts"]] as Section[])),
         ["sobre", "settings.aboutTitle"],
       ],
     },
@@ -195,9 +193,12 @@
   }
 
   const sound = $derived(soundMode(prefs));
-  async function setSound(e: Event) {
-    await savePrefs(soundPatch((e.currentTarget as HTMLSelectElement).value as SoundMode));
-  }
+
+  const QUALITIES: [QualityPref, MessageKey][] = [
+    ["fhd", "settings.qualityFhd"],
+    ["best", "settings.qualityBest"],
+    ["hd", "settings.qualityHd"],
+  ];
 
   const SUB_COLORS: [string, MessageKey][] = [
     ["#FFFFFF", "settings.colorWhite"],
@@ -247,7 +248,7 @@
     } finally {
       clearingContinue = false;
     }
-    flash(tn("settings.continueCleared", cleared));
+    flash(cleared ? tn("settings.continueCleared", cleared) : t("settings.continueNone"));
   }
 
   // Profile editor: null = closed, 0 = new profile.
@@ -307,14 +308,6 @@
     return () => void off.then((f) => f());
   });
 
-  async function setSourceMode(mode: SourceMode) {
-    await setPref("sourceMode", mode);
-  }
-
-  async function setQuality(e: Event) {
-    await setPref("quality", (e.currentTarget as HTMLSelectElement).value as QualityPref);
-  }
-
   async function clearSourceHistory() {
     try {
       await api.clearSourceStats();
@@ -336,7 +329,8 @@
   function flash(text: string) {
     note = text;
     clearTimeout(noteTimer);
-    noteTimer = setTimeout(() => (note = null), 3000);
+    // "Saved" comes with every change, over what is being read: gone as soon as it is seen.
+    noteTimer = setTimeout(() => (note = null), text === t("settings.playerSaved") ? 1500 : 3000);
   }
 
   // The community's times ("Skip intro"): AniSkip's for anime and, but for the browser, IntroDB's
@@ -415,7 +409,7 @@
     try {
       const next = await toggleHomeRow(rowKey(c));
       if (next) hidden = next;
-      else flash(t("settings.homeNotSaved"));
+      flash(t(next ? "settings.playerSaved" : "settings.homeNotSaved"));
     } catch (err) {
       flash(errorTextOr(err, "err.unexpected"));
     }
@@ -436,10 +430,20 @@
   // told.
   async function saveLook(patch: Partial<UiPrefs>) {
     // Failed and "nothing saved" (the saved copy couldn't be read) read the same to the person.
-    if (!(await saveUi(patch).catch(() => false))) flash(t("settings.notSaved"));
+    const saved = await saveUi(patch).catch(() => false);
+    flash(t(saved ? "settings.playerSaved" : "settings.notSaved"));
   }
   const on = (e: Event) => (e.currentTarget as HTMLInputElement).checked;
   type Switch = { [K in keyof UiPrefs]: UiPrefs[K] extends boolean ? K : never }[keyof UiPrefs];
+  // Home's own rows, by the names they have there, in their order.
+  const ROWS: [Switch, () => string][] = [
+    ["showContinue", () => t("home.continue")],
+    ["showTonight", () => t("tonight.lead")],
+    ["showMyList", () => t("home.myList")],
+    ["showTop10", () => "Top 10"],
+    ["showReleases", () => t("catalog.year")],
+    ["showGenres", () => t("settings.rowGenres")],
+  ];
   async function saveSwitch(k: Switch, e: Event) {
     const box = e.currentTarget as HTMLInputElement;
     await saveLook({ [k]: box.checked });
@@ -522,13 +526,18 @@
     }
   }
 
-  // Narrow windows show the sections as one line: the one being read stays in sight.
+  // Narrow windows show the sections as one line, low ones don't fit the whole column: the one being
+  // read stays in sight.
   let side = $state<HTMLElement>();
   let sectionsEl = $state<HTMLElement>();
   $effect(() => {
     const on = side?.querySelector<HTMLElement>(`a[href="#${activeSection}"]`);
-    if (layout.mobile || !side || !on || side.scrollWidth <= side.clientWidth) return;
-    side.scrollTo({ left: on.offsetLeft - side.clientWidth / 2 + on.offsetWidth / 2, behavior: calm() ? "auto" : "smooth" });
+    if (layout.mobile || !side || !on) return;
+    side.scrollTo({
+      left: on.offsetLeft - side.clientWidth / 2 + on.offsetWidth / 2,
+      top: on.offsetTop - side.clientHeight / 2 + on.offsetHeight / 2,
+      behavior: calm() ? "auto" : "smooth",
+    });
   });
 
 </script>
@@ -546,8 +555,99 @@
     <span class="track" aria-hidden="true"></span>
   </label>
 {/snippet}
-{#snippet lookSwitch(k: Switch, label: MessageKey, hint: MessageKey)}
+{#snippet lookSwitch(k: Switch, label: MessageKey, hint: MessageKey | null)}
   {@render option(label, hint, ui[k], (e) => saveSwitch(k, e))}
+{/snippet}
+<!-- One of a few ways, all in sight: nobody opens a list to find out what it holds. -->
+{#snippet card(on: boolean, pick: () => void, label: MessageKey, hint: MessageKey | null)}
+  <button role="radio" class="mode" aria-checked={on} class:on onclick={pick}>
+    <b>{t(label)}</b>
+    {#if hint}<small>{t(hint)}</small>{/if}
+  </button>
+{/snippet}
+<!-- Whose a choice is (R-SET-6), where there is somebody else it could be for. -->
+{#snippet scope(mine: boolean)}
+  {#if session.profiles.length > 1}<p class="scope">{t(mine ? "settings.scopeMine" : "settings.scopeDevice")}</p>{/if}
+{/snippet}
+{#snippet advanced(text: MessageKey, body: Snippet)}
+  <details class="more">
+    <summary><b>{t("settings.advanced")}</b><small>{t(text)}</small></summary>
+    <div class="grid">{@render body()}</div>
+  </details>
+{/snippet}
+
+<!-- PINs and kids profiles are the account's (R-PROF-9, R-PROF-10): said where people look for them. -->
+{#snippet locks()}
+  <p class="small locks">
+    {#if signedIn}
+      {t("onboarding.accountSite")}
+      <button class="link" onclick={() => api.openLink(accountPage(locale())).catch(() => {})}>{t("onboarding.accountSiteLink")}</button>
+    {:else}
+      {t("settings.locksNeedAccount")}
+      <a class="link" href="#conta" onclick={() => pick("conta")}>{t("settings.account")}</a>
+    {/if}
+  </p>
+{/snippet}
+
+{#snippet discordSwitch()}
+  {@render option("settings.discord", "settings.discordHint", discord, setDiscord)}
+{/snippet}
+
+{#snippet clearRow()}
+  <div class="maint">
+    <div>
+      <b>{t("settings.clearContinue")}</b>
+      <!-- The question goes here, not on the button: longer, it would squeeze the text beside it. -->
+      <small role="status">{t(clearArmed ? "settings.confirmClear" : signedIn ? "settings.clearContinueHintAccount" : "settings.clearContinueHint")}</small>
+    </div>
+    <button class="btn small danger" class:armed={clearArmed} onclick={clearContinue}>{t("common.clear")}</button>
+  </div>
+{/snippet}
+
+{#snippet playAdvanced()}
+  {@render option("sound.passthrough", "sound.passthroughHint", prefs.passthrough ?? false, (e) => setPref("passthrough", on(e)))}
+  {@render option("settings.hwdec", "settings.hwdecHint", prefs.hwdec, (e) => setPref("hwdec", on(e)))}
+  {#if prefs.hwdec && decoded.length}
+    <div class="option">
+      <div class="option-text">
+        <b>{t("settings.decoded")}</b>
+        {#each decoded as d (d.film)}<small>{t(DECODED[d.way], { film: d.film })}</small>{/each}
+      </div>
+      <button class="btn small" onclick={decodeAnew}>{t("settings.decodedAgain")}</button>
+    </div>
+  {/if}
+  {#if screens.some((s) => s.gains)}
+    {@render option("hdr.smart", "hdr.smartHint", prefs.smartHdr ?? false, (e) => setPref("smartHdr", on(e)))}
+  {/if}
+  {#if screens.some((s) => s.adapts)}
+    {@render option("rate.match", "rate.matchHint", prefs.matchRate ?? false, (e) => setPref("matchRate", on(e)))}
+  {/if}
+  {#if screens.length}
+    <div class="option">
+      <div class="option-text">
+        <b>{t("hdr.screens")}</b>
+        {#each screens as s, i (i)}<small>{t(screenHdr(s), { name: s.name || t("hdr.thisScreen"), ...nitsOf(s) })}</small>{/each}
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet pickAdvanced()}
+  {@render option("settings.hideCam", "settings.hideCamHint", prefs.hideCam, (e) => setPref("hideCam", on(e)))}
+  <label for="maxsize">{t("settings.maxSize")}</label>
+  <select id="maxsize" class="field select" value={String(prefs.maxSizeGb ?? 0)} onchange={(e) => setPref("maxSizeGb", Number(e.currentTarget.value))}>
+    <option value="0">{t("settings.noLimit")}</option>
+    {#each [2, 4, 8, 15, 25, 40] as gb (gb)}<option value={String(gb)}>{t("settings.upToGb", { n: gb })}</option>{/each}
+  </select>
+  <label for="exclude">{t("settings.excludeWords")}</label>
+  <input id="exclude" class="field" value={prefs.excludeWords ?? ""} onchange={(e) => setPref("excludeWords", e.currentTarget.value)} placeholder={t("settings.excludeWordsPlaceholder")} />
+  <div class="option">
+    <div class="option-text">
+      <b>{t("settings.clearSourceHistory")}</b>
+      <small>{t("settings.sourceHistoryHint")}</small>
+    </div>
+    <button class="btn small" onclick={clearSourceHistory}>{t("common.clear")}</button>
+  </div>
 {/snippet}
 
 <div class="page settings">
@@ -562,14 +662,14 @@
   {#if !opened}
   <nav class="side" aria-label={t("settings.title")} bind:this={side}>
     {#each GROUPS as group (group.sections[0][0])}
-      <span class="side-group">{group.label}{#if layout.mobile}<small>{group.text}</small>{/if}</span>
+      <span class="side-group">{group.label}</span>
       {#each group.sections as [id, label] (id)}
         {@const on = !layout.mobile && activeSection === id}
         <!-- A phone's way to Add-ons, which its bar has no room for: straight to them. -->
         <a href={layout.mobile && id === "complementos" ? "/addons" : `#${id}`} class:active={on} aria-current={on ? "true" : undefined} onclick={() => pick(id)}>
           {t(label)}
           {#if layout.mobile}
-            {#if id === "atualizacoes" && updateNeedsPerson()}<span class="dot" aria-hidden="true"></span>{/if}
+            {#if id === "sobre" && updateNeedsPerson()}<span class="dot" aria-hidden="true"></span>{/if}
             <Icon name="right" size={16} />
           {/if}
         </a>
@@ -579,16 +679,10 @@
   {/if}
 
   <div class="sections" bind:this={sectionsEl}>
-  <!-- As on Netflix: the household and its account, then what is the person's and follows them,
-       then what depends on this device (R-SET-6). -->
-  <header class="group" hidden={layout.mobile}>
-    <h2>{t("settings.groupAccount")}</h2>
-    <p>{t("settings.groupAccountText")}</p>
-  </header>
   <section id="perfis" bind:this={profilesEl} hidden={away("perfis")}>
     <header>
       <h2>{t("settings.profiles")}</h2>
-      <p>{t("settings.profilesText", { max: MAX_PROFILES })}</p>
+      <p>{t("settings.profilesText")}</p>
     </header>
     {#if kids}<p class="small kidsnote">{t("kids.note")}</p>{/if}
     <ul class="profiles">
@@ -613,14 +707,14 @@
         </li>
         {#if open}
           <li class="editing">
-            <ProfileEditor profile={p} canDelete={session.profiles.length > 1 && mayDelete(p.id)} onclose={closeEditor} />
+            <ProfileEditor profile={p} canDelete={session.profiles.length > 1 && mayDelete(p.id)} onclose={closeEditor} note={locks} />
           </li>
         {/if}
       {/each}
     </ul>
 
     {#if editing === 0}
-      <ProfileEditor profile={null} onclose={closeEditor} />
+      <ProfileEditor profile={null} onclose={closeEditor} note={locks} />
     {:else if kids}
       <!-- Nothing to add or change from a kids profile. -->
     {:else if session.profiles.length < MAX_PROFILES}
@@ -629,76 +723,61 @@
       <p class="muted small">{t("settings.profileLimit", { max: MAX_PROFILES })}</p>
     {/if}
 
-  </section>
-
-  {#if !kids}
-    <section id="complementos" hidden={layout.mobile}>
-      <header>
-        <h2>{t("nav.addons")}</h2>
-        <p>{t("settings.addonsText")} {t("settings.familyAddonsText")}</p>
-      </header>
-      <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
-      <!-- The lock is the account's, switched on its web page (R-ADD-4); the app shows and
-           enforces it. -->
-      {#if access?.locked}
-        <p class="small lockinfo"><Icon name="lock" size={14} />{t("settings.addonLockedBy", { main: access.mainName })}</p>
-      {:else if access && signedIn && (access.isMain || session.profiles.length > 1)}
-        <p class="small lockinfo">{t("settings.addonLockOff")}</p>
-      {/if}
-      {#if linksShown}
-        <div class="grid links-switch">
-          {@render option("settings.addonLinks", "settings.addonLinksHint", links, setLinks)}
-        </div>
-      {/if}
-    </section>
-
-    <div id="conta" class="anchor" hidden={away("conta")}><SyncSection bind:hasAccount={signedIn} /></div>
-  {/if}
-
-  <header class="group" hidden={layout.mobile}>
-    <h2>{t("settings.groupProfile", { name: activeProfile()?.name ?? "" })}</h2>
-    <p>{t(signedIn ? "settings.groupProfileText" : "settings.groupProfileLocal")}</p>
-  </header>
-  <section id="idioma" hidden={away("idioma")}>
-    <header>
-      <h2>{t("settings.language")}</h2>
-      <p>{t("settings.languageText")}</p>
-    </header>
-    <!-- The language's country rates a kids profile's titles: not its choice (R-PROF-10). -->
-    <select class="field select" value={locale()} onchange={changeLanguage} aria-label={t("settings.language")} disabled={kids}>
-      {#each LOCALES as l (l.code)}
-        <option value={l.code}>{l.label}</option>
-      {/each}
-    </select>
-    {#if kids}
-      <p class="muted small">{t("kids.languageNote")}</p>
+    {#if asksWho}
+      <div class="grid top">
+        <label for="who">{t("settings.whoAfter")}</label>
+        <select id="who" class="field select" value={idle.minutes} onchange={(e) => flash(t(setIdle(Number(e.currentTarget.value)) ? "settings.playerSaved" : "settings.whoNotKept"))} aria-describedby="who-hint">
+          {#each idleOptions as n (n)}<option value={n}>{n ? minutes.format(n) : t("settings.whoNever")}</option>{/each}
+        </select>
+        <span class="hint under-hint" id="who-hint">{t("settings.whoText")}</span>
+      </div>
     {/if}
   </section>
 
-  <section id="reproducao" hidden={away("reproducao")}>
+  {#if !kids}
+    <div id="conta" class="anchor" hidden={away("conta")}><SyncSection bind:hasAccount={signedIn} /></div>
+  {/if}
+
+  <div hidden={away("tempo")}><ViewingTime {signedIn} say={flash} more={kids ? undefined : clearRow} /></div>
+
+  <div hidden={away("servicos")}><ConnectedServices bind:shown={servicesShown} more={discordOffered && !kids ? discordSwitch : undefined} /></div>
+
+  <section id="idioma" hidden={away("idioma")}>
     <header>
-      <h2>{t("settings.playback")}</h2>
-      <p>{t("settings.playbackText")}</p>
+      <h2>{t("settings.languages")}</h2>
+      {@render scope(true)}
     </header>
     <div class="grid">
+      <!-- The language's country rates a kids profile's titles: not its choice (R-PROF-10). -->
+      <label for="lang">{t("settings.language")}</label>
+      <select id="lang" class="field select" value={locale()} onchange={changeLanguage} disabled={kids}>
+        {#each LOCALES as l (l.code)}
+          <option value={l.code}>{l.label}</option>
+        {/each}
+      </select>
+      {#if kids}<span class="hint under-hint">{t("kids.languageNote")}</span>{/if}
+
       <label for="alang">{t("settings.audioLang")}</label>
-      <select id="alang" class="field select" value={langValue(prefs.audioLangs)} onchange={(e) => setLang("audioLangs", e)}>
+      <select id="alang" class="field select" value={langValue(prefs.audioLangs)} onchange={(e) => setLang("audioLangs", e)} aria-describedby="alang-hint">
         <option value="">{t("settings.langApp")}</option>
         {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
         {#if !isKnownLang(prefs.audioLangs)}<option value={prefs.audioLangs}>{prefs.audioLangs}</option>{/if}
       </select>
-      <span class="hint under-hint">{t(inWeb ? "settings.audioLangWebHint" : "settings.audioLangHint")}</span>
+      <span class="hint under-hint" id="alang-hint">{t("settings.audioLangHint")}</span>
 
-      {@render option("settings.autoNext", "settings.autoNextHint", prefs.autoNext !== false, (e) => setPref("autoNext", on(e)))}
-
-      {@render option("settings.autoSkip", "settings.autoSkipHint", prefs.autoSkip ?? false, (e) => setPref("autoSkip", on(e)))}
+      <label for="slang">{t("settings.subLang")}</label>
+      <select id="slang" class="field select" value={langValue(prefs.subLangs)} onchange={(e) => setLang("subLangs", e)}>
+        <option value="">{t("settings.langApp")}</option>
+        {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
+        {#if !isKnownLang(prefs.subLangs)}<option value={prefs.subLangs}>{prefs.subLangs}</option>{/if}
+      </select>
     </div>
   </section>
 
   <section id="legendas" hidden={away("legendas")}>
     <header>
       <h2>{t("settings.subtitles")}</h2>
-      <p>{t("settings.subtitlesText")}</p>
+      {@render scope(true)}
     </header>
     <div class="sub-preview" aria-hidden="true">
       <span
@@ -711,14 +790,7 @@
       >{t("settings.subSample")}</span>
     </div>
     <div class="grid">
-      {@render option("settings.subsOff", "settings.subsOffHint", prefs.subsOff ?? false, (e) => setPref("subsOff", on(e)))}
-
-      <label for="slang">{t("settings.subLang")}</label>
-      <select id="slang" class="field select" value={langValue(prefs.subLangs)} onchange={(e) => setLang("subLangs", e)} disabled={prefs.subsOff}>
-        <option value="">{t("settings.langApp")}</option>
-        {#each LANG_CHOICES as [codes, name] (codes)}<option value={codes}>{name}</option>{/each}
-        {#if !isKnownLang(prefs.subLangs)}<option value={prefs.subLangs}>{prefs.subLangs}</option>{/if}
-      </select>
+      {@render option("settings.subsShow", "settings.subsShowHint", !prefs.subsOff, (e) => setPref("subsOff", !on(e)))}
 
       <label for="sscale">{t("settings.subSize")}</label>
       <div class="range">
@@ -752,136 +824,121 @@
     </div>
   </section>
 
-  <div hidden={away("servicos")}><ConnectedServices bind:shown={servicesShown} /></div>
-
-  <div hidden={away("tempo")}><ViewingTime {signedIn} say={flash} /></div>
-
-  <header class="group" hidden={layout.mobile}>
-    <h2>{t("settings.groupDevice")}</h2>
-    <p>{t("settings.groupDeviceText")}</p>
-  </header>
-  <section id="fontes" hidden={away("fontes")}>
+  <section id="reproducao" hidden={away("reproducao")}>
     <header>
-      <h2>{t("settings.sources")}</h2>
-      <p>{t("settings.sourcesText")}</p>
-    </header>
-    <div class="modes" role="radiogroup" aria-label={t("settings.sources")}>
-      <button role="radio" class="mode" aria-checked={(prefs.sourceMode ?? "auto") === "auto"} class:on={(prefs.sourceMode ?? "auto") === "auto"} onclick={() => setSourceMode("auto")}>
-        <span class="mode-icon"><Icon name="bolt" size={18} fill /></span>
-        <b>{t("settings.sourceAuto")}</b>
-        <small>{t("settings.sourceAutoHint")}</small>
-      </button>
-      <button role="radio" class="mode" aria-checked={prefs.sourceMode === "manual"} class:on={prefs.sourceMode === "manual"} onclick={() => setSourceMode("manual")}>
-        <span class="mode-icon"><Icon name="addons" size={18} /></span>
-        <b>{t("settings.sourceManual")}</b>
-        <small>{t("settings.sourceManualHint")}</small>
-      </button>
-    </div>
-    <div class="grid top">
-      <label for="quality">{t("settings.quality")}</label>
-      <select id="quality" class="field select" value={prefs.quality ?? "fhd"} onchange={setQuality}>
-        <option value="fhd">{t("settings.qualityFhd")}</option>
-        <option value="best">{t("settings.qualityBest")}</option>
-        <option value="hd">{t("settings.qualityHd")}</option>
-      </select>
-      <!-- A browser reaches no torrent, so there is nothing to choose there. -->
-      {#if !inWeb}
-      <label for="torrents">{t("settings.torrents")}</label>
-      <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)} aria-describedby="torrents-hint">
-        <option value="allow">{t("settings.torrentsAllow")}</option>
-        <option value="avoid">{t("settings.torrentsAvoid")}</option>
-        <option value="never">{t("settings.torrentsNever")}</option>
-      </select>
-      <span class="hint under-hint" id="torrents-hint">{t("settings.torrentsHint")}</span>
-      {/if}
-      <label for="maxsize">{t("settings.maxSize")}</label>
-      <select id="maxsize" class="field select" value={String(prefs.maxSizeGb ?? 0)} onchange={(e) => setPref("maxSizeGb", Number(e.currentTarget.value))}>
-        <option value="0">{t("settings.noLimit")}</option>
-        {#each [2, 4, 8, 15, 25, 40] as gb (gb)}<option value={String(gb)}>{t("settings.upToGb", { n: gb })}</option>{/each}
-      </select>
-      <label for="exclude">{t("settings.excludeWords")}</label>
-      <input id="exclude" class="field" value={prefs.excludeWords ?? ""} onchange={(e) => setPref("excludeWords", e.currentTarget.value)} placeholder={t("settings.excludeWordsPlaceholder")} />
-      {@render option("settings.hideCam", "settings.hideCamHint", prefs.hideCam ?? false, (e) => setPref("hideCam", on(e)))}
-    </div>
-    <div class="row top">
-      <button class="btn small" onclick={clearSourceHistory}>{t("settings.clearSourceHistory")}</button>
-      <span class="muted small">{t("settings.sourceHistoryHint")}</span>
-    </div>
-  </section>
-
-  <section id="video" hidden={away("video")}>
-    <header>
-      <h2>{t("settings.video")}</h2>
-      <p>{t("settings.videoText")}</p>
+      <h2>{t(playback)}</h2>
+      {@render scope(true)}
     </header>
     <div class="grid">
-      <label for="seekstep">{t("settings.seekStep")}</label>
-      <select id="seekstep" class="field select" value={String(prefs.seekStep ?? 10)} onchange={(e) => setPref("seekStep", Number(e.currentTarget.value))}>
-        {#each [5, 10, 15, 30] as n (n)}<option value={String(n)}>{t("settings.seconds", { n })}</option>{/each}
-      </select>
-
-      {#if !filmVolume.fixed}
-        <label for="volume">{t("settings.startVolume")}</label>
-        <div class="range">
-          <input id="volume" class="slider" style:--fill={fill(volume ?? 100, 10, MAX_VOLUME)} type="range" min="10" max={MAX_VOLUME} step="5" bind:value={volume} onchange={(e) => setPref("volume", e.currentTarget.valueAsNumber)} />
-          <span>{Math.min(volume ?? 100, MAX_VOLUME)}%</span>
-        </div>
-      {/if}
-
-      <label for="soundmode">{t("sound.title")}</label>
-      <div class="explained">
-        <select id="soundmode" class="field select" value={sound} onchange={setSound} aria-describedby="soundmode-hint">
-          {#each SOUND_MODES as [mode, name] (mode)}<option value={mode}>{t(name)}</option>{/each}
-        </select>
-        <span class="hint" id="soundmode-hint">{t(SOUND_MODES.find(([m]) => m === sound)![2])}{#if inWeb}{" "}{t("sound.webHint")}{/if}</span>
-      </div>
-
-      <!-- Android always plays full screen, chooses the decoder itself and what a receiver gets:
-           those options would do nothing there. The same goes for a browser's <video>, whose
-           full screen also needs a click. -->
-      {#if !isAndroid && !inWeb}
-        {@render option("settings.startFullscreen", "settings.startFullscreenHint", prefs.startFullscreen ?? false, (e) => setPref("startFullscreen", on(e)))}
-        {@render option("sound.passthrough", "sound.passthroughHint", prefs.passthrough ?? false, (e) => setPref("passthrough", on(e)))}
-
-        {@render option("settings.hwdec", "settings.hwdecHint", prefs.hwdec, (e) => setPref("hwdec", on(e)))}
-        {#if prefs.hwdec && decoded.length}
-          <div class="option">
-            <div class="option-text">
-              <b>{t("settings.decoded")}</b>
-              {#each decoded as d (d.film)}<small>{t(DECODED[d.way], { film: d.film })}</small>{/each}
-            </div>
-            <button class="btn small" onclick={decodeAnew}>{t("settings.decodedAgain")}</button>
-          </div>
-        {/if}
-
-        {#if screens.some((s) => s.gains)}
-          {@render option("hdr.smart", "hdr.smartHint", prefs.smartHdr ?? false, (e) => setPref("smartHdr", on(e)))}
-        {/if}
-        {#if screens.some((s) => s.adapts)}
-          {@render option("rate.match", "rate.matchHint", prefs.matchRate ?? false, (e) => setPref("matchRate", on(e)))}
-        {/if}
-        {#if screens.length}
-          <div class="option">
-            <div class="option-text">
-              <b>{t("hdr.screens")}</b>
-              {#each screens as s, i (i)}<small>{t(screenHdr(s), { name: s.name || t("hdr.thisScreen"), ...nitsOf(s) })}</small>{/each}
-            </div>
-          </div>
-        {/if}
-      {/if}
-
-      {@render option("player.skipAniSkip", inWeb ? "player.skipAniSkipWebHint" : "player.skipAniSkipHint", aniskip, setAniskip)}
-
-      {#if discordOffered && !kids}
-        {@render option("settings.discord", "settings.discordHint", discord, setDiscord)}
-      {/if}
+      {@render option("settings.autoNext", "settings.autoNextHint", prefs.autoNext !== false, (e) => setPref("autoNext", on(e)))}
+      {@render option("settings.autoSkip", "settings.autoSkipHint", prefs.autoSkip ?? false, (e) => setPref("autoSkip", on(e)))}
     </div>
+    {#if !kids}
+      <div class="device">
+        {@render scope(false)}
+        <div class="grid">
+          {@render option("player.skipAniSkip", "player.skipAniSkipHint", aniskip, setAniskip)}
+          <!-- Android always plays full screen, chooses the decoder itself and what a receiver gets:
+               those options would do nothing there. The same goes for a browser's <video>, whose
+               full screen also needs a click. -->
+          {#if !isAndroid && !inWeb}
+            {@render option("settings.startFullscreen", null, prefs.startFullscreen ?? false, (e) => setPref("startFullscreen", on(e)))}
+          {/if}
+
+          <label for="seekstep">{t("settings.seekStep")}</label>
+          <select id="seekstep" class="field select" value={String(prefs.seekStep ?? 10)} onchange={(e) => setPref("seekStep", Number(e.currentTarget.value))}>
+            {#each [5, 10, 15, 30] as n (n)}<option value={String(n)}>{t("settings.seconds", { n })}</option>{/each}
+          </select>
+
+          {#if !filmVolume.fixed}
+            <label for="volume">{t("settings.startVolume")}</label>
+            <div class="range">
+              <input id="volume" class="slider" style:--fill={fill(volume ?? 100, 10, MAX_VOLUME)} type="range" min="10" max={MAX_VOLUME} step="5" bind:value={volume} onchange={(e) => setPref("volume", e.currentTarget.valueAsNumber)} />
+              <span>{Math.min(volume ?? 100, MAX_VOLUME)}%</span>
+            </div>
+          {/if}
+        </div>
+
+        <h3 id="sound">{t("sound.title")}</h3>
+        <div class="modes" role="radiogroup" aria-labelledby="sound">
+          {#each SOUND_MODES as [mode, name, hint] (mode)}
+            {@render card(sound === mode, () => savePrefs(soundPatch(mode)), name, hint)}
+          {/each}
+        </div>
+        {#if inWeb}<p class="hint">{t("sound.webHint")}</p>{/if}
+
+        {#if !isAndroid && !inWeb}{@render advanced("settings.advancedPlay", playAdvanced)}{/if}
+      </div>
+    {/if}
+  </section>
+
+  {#if !kids}
+  <section id="fontes" hidden={away("fontes")}>
+    <header>
+      <h2>{t("settings.qualityData")}</h2>
+      {@render scope(false)}
+    </header>
+    <h3 id="quality">{t("settings.quality")}</h3>
+    <div class="modes" role="radiogroup" aria-labelledby="quality">
+      {#each QUALITIES as [quality, label] (quality)}
+        {@render card((prefs.quality ?? "fhd") === quality, () => setPref("quality", quality), label, null)}
+      {/each}
+    </div>
+    <h3 id="onwatch">{t("settings.onWatch")}</h3>
+    <div class="modes" role="radiogroup" aria-labelledby="onwatch">
+      {@render card((prefs.sourceMode ?? "auto") === "auto", () => setPref("sourceMode", "auto"), "settings.sourceAuto", "settings.sourceAutoHint")}
+      {@render card(prefs.sourceMode === "manual", () => setPref("sourceMode", "manual"), "settings.sourceManual", "settings.sourceManualHint")}
+    </div>
+    <!-- A browser reaches no torrent, so there is nothing to choose there. -->
+    {#if !inWeb}
+      <div class="grid top">
+        <label for="torrents">{t("settings.torrents")}</label>
+        <select id="torrents" class="field select" value={prefs.torrents ?? "allow"} onchange={(e) => setPref("torrents", e.currentTarget.value as TorrentPolicy)} aria-describedby="torrents-hint">
+          <option value="allow">{t("settings.torrentsAllow")}</option>
+          <option value="avoid">{t("settings.torrentsAvoid")}</option>
+          <option value="never">{t("settings.torrentsNever")}</option>
+        </select>
+        <span class="hint under-hint" id="torrents-hint">{t("settings.torrentsHint")}</span>
+      </div>
+    {/if}
+    {@render advanced("settings.advancedPick", pickAdvanced)}
+  </section>
+
+  <section id="inicio" hidden={away("inicio")}>
+    <header>
+      <h2>{t("settings.home")}</h2>
+      {@render scope(false)}
+    </header>
+    {@render lookSwitch("heroAutoplay", "settings.heroAutoplay", "settings.heroAutoplayHint")}
+    {@render lookSwitch("hideSeen", "settings.hideSeen", "settings.hideSeenHint")}
+    <h3>{t("settings.rows")}</h3>
+    <ul class="rows">
+      {#each ROWS as [k, name] (k)}
+        <li>
+          <label class="switch">
+            <input type="checkbox" checked={ui[k]} onchange={(e) => saveSwitch(k, e)} />
+            <span class="track" aria-hidden="true"></span>
+            <span class="row-name">{name()}</span>
+          </label>
+        </li>
+      {/each}
+      {#each catalogs as c, i (`${rowKey(c)}:${i}`)}
+        <li>
+          <label class="switch">
+            <input type="checkbox" checked={!hidden.includes(rowKey(c))} onchange={(e) => toggleCatalog(c, e)} />
+            <span class="track" aria-hidden="true"></span>
+            <span class="row-name">{typeLabel(c.type)}: {catalogName(c)}<small>{c.addonName}</small></span>
+          </label>
+        </li>
+      {/each}
+    </ul>
+    {#if !catalogs.length}<p class="muted">{t("settings.noCatalogs")}</p>{/if}
   </section>
 
   <section id="aparencia" hidden={away("aparencia")}>
     <header>
       <h2>{t("settings.appearance")}</h2>
-      <p>{t("settings.appearanceText")}</p>
+      {@render scope(false)}
     </header>
     <div class="grid">
       <span class="grid-label">{t("settings.posterSize")}</span>
@@ -890,94 +947,31 @@
           <button role="radio" aria-checked={ui.posterSize === v} class:on={ui.posterSize === v} onclick={() => saveLook({ posterSize: v as PosterSize })}>{t(label as MessageKey)}</button>
         {/each}
       </div>
-
-      {@render lookSwitch("heroAutoplay", "settings.heroAutoplay", "settings.heroAutoplayHint")}
-
-      {@render lookSwitch("reduceMotion", "settings.reduceMotion", "settings.reduceMotionHint")}
-      {#if !kids}
-        {@render lookSwitch("hideSeen", "settings.hideSeen", "settings.hideSeenHint")}
-        {#if canLocalize()}{@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}{/if}
-      {/if}
+      {@render lookSwitch("reduceMotion", "settings.reduceMotion", null)}
+      {#if canLocalize()}{@render lookSwitch("localizedArt", "settings.localizedArt", "settings.localizedArtHint")}{/if}
     </div>
   </section>
 
-  <section id="inicio" hidden={away("inicio")}>
+  <section id="complementos" hidden={layout.mobile}>
     <header>
-      <h2>{t("settings.home")}</h2>
-      <p>{t("settings.homeText")}</p>
+      <h2>{t("nav.addons")}</h2>
+      <p>{t("settings.addonsText")}</p>
     </header>
-    {@render lookSwitch("showTonight", "settings.showTonight", "settings.showTonightHint")}
-    {@render lookSwitch("showContinue", "settings.showContinue", "settings.showContinueHint")}
-    {@render lookSwitch("showMyList", "settings.showMyList", "settings.showMyListHint")}
-    {@render lookSwitch("showTop10", "settings.showTop10", "settings.showTop10Hint")}
-    {@render lookSwitch("showReleases", "settings.showReleases", "settings.showReleasesHint")}
-    {@render lookSwitch("showGenres", "settings.showGenres", "settings.showGenresHint")}
-    {#if catalogs.length}
-      <ul class="rows">
-        {#each catalogs as c, i (`${rowKey(c)}:${i}`)}
-          <li>
-            <label class="switch">
-              <input type="checkbox" checked={!hidden.includes(rowKey(c))} onchange={(e) => toggleCatalog(c, e)} />
-              <span class="track" aria-hidden="true"></span>
-              <span class="row-name">{catalogName(c)}<small>{typeLabel(c.type)}, {c.addonName}</small></span>
-            </label>
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="muted">{t("settings.noCatalogs")}</p>
+    <a class="btn" href="/addons"><Icon name="addons" size={18} />{t("detail.manageAddons")}</a>
+    <!-- The lock is the account's, switched on its web page (R-ADD-4); the app shows and
+         enforces it. -->
+    {#if access?.locked}
+      <p class="small lockinfo"><Icon name="lock" size={14} />{t("settings.addonLockedBy", { main: access.mainName })}</p>
+    {:else if access && signedIn && (access.isMain || session.profiles.length > 1)}
+      <p class="small lockinfo">{t("settings.addonLockOff")}</p>
     {/if}
-  </section>
-
-  {#if asksWho}
-    <section id="quem" hidden={away("quem")}>
-      <header>
-        <h2>{t("profile.whoIsWatching")}</h2>
-        <p>{t("settings.whoText")}</p>
-      </header>
-      <div class="grid">
-        <label for="who">{t("settings.whoAfter")}</label>
-        <select id="who" class="field select" value={idle.minutes} onchange={(e) => setIdle(Number(e.currentTarget.value)) || flash(t("settings.whoNotKept"))}>
-          {#each idleOptions as n (n)}<option value={n}>{n ? minutes.format(n) : t("settings.whoNever")}</option>{/each}
-        </select>
-      </div>
-    </section>
-  {/if}
-
-  <section id="atualizacoes" hidden={away("atualizacoes")}>
-    <header>
-      <h2>{t(inWeb ? "settings.webApp" : "settings.updates")}</h2>
-      <p>{t(inWeb ? "settings.updatesTextWeb" : isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</p>
-    </header>
-    <div class="row wrap">
-      {#if upd && tapInstalls(upd) && (upd.blocked || !isAndroid)}
-        {@const allow = upd.blocked === "permission" || upd.blocked === "autoblocker"}
-        <button class="btn primary" onclick={applyUpdate} disabled={updates.applying}>
-          {t(allow ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : inWeb ? "settings.updateReload" : "settings.updateRestart")}
-        </button>
-      {/if}
-      {#if upd?.supported}
-        <button class="btn" onclick={checkUpdates} disabled={!!upd.busy || updates.applying}>
-          {upd.busy ? t("settings.checking") : t("settings.checkNow")}
-        </button>
-      {/if}
-      {#if version}<span class="muted small ver">Tutio {version}</span>{/if}
-    </div>
-    {#if upd?.supported && updateLine}
-      <p class="muted small update-line" role="status">{updateLine}</p>
-    {/if}
-    {#if pwa.offer}
-      <div class="maint">
-        <div>
-          <b>{t("install.title")}</b>
-          <small>{t(`install.${pwa.offer}`)}</small>
-        </div>
-        {#if pwa.offer === "ask"}<button class="btn small primary" onclick={install}>{t("install.button")}</button>{/if}
+    {#if linksShown}
+      <div class="grid links-switch">
+        {@render option("settings.addonLinks", "settings.addonLinksHint", links, setLinks)}
       </div>
     {/if}
   </section>
 
-  {#if !kids}
   <section id="dados" hidden={away("dados")}>
     <header>
       <h2>{t("settings.data")}</h2>
@@ -998,20 +992,6 @@
       </label>
     </div>
     <div role="status">{#if backupSaid}<p class="small said">{backupSaid}</p>{/if}</div>
-    <div class="maint">
-      <div>
-        <b>{t("settings.clearCache")}</b>
-        <small>{t("settings.clearCacheHint")}</small>
-      </div>
-      <button class="btn small" onclick={clearCache}>{t("common.clear")}</button>
-    </div>
-    <div class="maint">
-      <div>
-        <b>{t("settings.clearContinue")}</b>
-        <small>{t(signedIn ? "settings.clearContinueHintAccount" : "settings.clearContinueHint")}</small>
-      </div>
-      <button class="btn small danger" class:armed={clearArmed} onclick={clearContinue}>{clearArmed ? t("settings.confirmClear") : t("common.clear")}</button>
-    </div>
   </section>
   {/if}
 
@@ -1040,29 +1020,69 @@
   </section>
   {/if}
 
-  <section class="about" id="sobre" hidden={away("sobre")}>
-    <img src="/brand/mark-dark-bg.png" alt="" width="52" height="52" />
-    <div>
-      <h2>Tutio {version}</h2>
-      <p>{t("settings.about")}</p>
-      <p class="small">{t("settings.license")}</p>
-      {#if canLocalize()}
-        <!-- TMDB's terms ask apps using its API to say so, in these words. -->
-        <p class="small">
-          <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">TMDB</a> · {t("settings.tmdbNotice")}
-        </p>
-      {/if}
-      <div class="row wrap links">
-        <a class="btn small" href="https://github.com/marquezinii/tutio" target="_blank" rel="noreferrer">{t("settings.sourceCode")}</a>
-        <a class="btn small" href={reportMail} target="_blank" rel="noreferrer">{t("settings.reportByEmail")}</a>
-        <a class="btn small" href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>
-        <a class="btn small" href="https://github.com/marquezinii/tutio/releases" target="_blank" rel="noreferrer">{t("settings.whatsNew")}</a>
-        {#if !kids}<button class="btn small" onclick={() => openOnboarding()}>{t("onboarding.reopenButton")}</button>{/if}
-        <a class="btn small" href="/settings/licenses">{t("settings.notices")}</a>
-        <!-- Tutio is free; support is voluntary and buys cosmetic perks only (README). Ko-fi needs no GitHub account. -->
-        <a class="btn small" href="https://ko-fi.com/vemryx" target="_blank" rel="noreferrer">{t("settings.support")}</a>
-      </div>
+  <section id="sobre" hidden={away("sobre")}>
+    <header>
+      <h2>{t("settings.aboutTitle")}</h2>
+    </header>
+    <div class="row wrap links">
+      <a class="btn" href={reportMail} target="_blank" rel="noreferrer">{t("settings.reportByEmail")}</a>
+      {#if !kids}<button class="btn" onclick={() => openOnboarding()}>{t("onboarding.reopenButton")}</button>{/if}
     </div>
+    {#if !kids}
+      <div class="maint">
+        <div>
+          <b>{t("settings.clearCache")}</b>
+          <small>{t("settings.clearCacheHint")}</small>
+        </div>
+        <button class="btn small" onclick={clearCache}>{t("common.clear")}</button>
+      </div>
+    {/if}
+    {#if pwa.offer}
+      <div class="maint">
+        <div>
+          <b>{t("install.title")}</b>
+          <small>{t(`install.${pwa.offer}`)}</small>
+        </div>
+        {#if pwa.offer === "ask"}<button class="btn small primary" onclick={install}>{t("install.button")}</button>{/if}
+      </div>
+    {/if}
+    <div class="maint about">
+      <img src="/brand/mark-dark-bg.png" alt="" width="44" height="44" />
+      <div>
+        <b>Tutio {version}</b>
+        {#if upd?.supported && updateLine}
+          <small role="status">{updateLine}</small>
+        {:else}
+          <small>{t(isAndroid ? "settings.updatesTextAndroid" : "settings.updatesText")}</small>
+        {/if}
+      </div>
+      {#if upd && tapInstalls(upd) && (upd.blocked || !isAndroid)}
+        {@const allow = upd.blocked === "permission" || upd.blocked === "autoblocker"}
+        <button class="btn small primary" onclick={applyUpdate} disabled={updates.applying}>
+          {t(allow ? "settings.updateAllow" : isAndroid ? "settings.updateInstall" : inWeb ? "settings.updateReload" : "settings.updateRestart")}
+        </button>
+      {/if}
+      {#if upd?.supported}
+        <button class="btn small" onclick={checkUpdates} disabled={!!upd.busy || updates.applying}>
+          {upd.busy ? t("settings.checking") : t("settings.checkNow")}
+        </button>
+      {/if}
+    </div>
+    <p class="small legal">{t("settings.about")} {t("settings.license")}</p>
+    {#if canLocalize()}
+      <!-- TMDB's terms ask apps using its API to say so, in these words. -->
+      <p class="small legal">
+        <a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">TMDB</a> · {t("settings.tmdbNotice")}
+      </p>
+    {/if}
+    <p class="small legal foot">
+      <a href="https://github.com/marquezinii/tutio/releases" target="_blank" rel="noreferrer">{t("settings.whatsNew")}</a>
+      <!-- Tutio is free; support is voluntary and buys cosmetic perks only (README). Ko-fi needs no GitHub account. -->
+      <a href="https://ko-fi.com/vemryx" target="_blank" rel="noreferrer">{t("settings.support")}</a>
+      <a href="https://github.com/marquezinii/tutio/issues/new/choose" target="_blank" rel="noreferrer">{t("settings.reportBug")}</a>
+      <a href="https://github.com/marquezinii/tutio" target="_blank" rel="noreferrer">{t("settings.sourceCode")}</a>
+      <a href="/settings/licenses">{t("settings.notices")}</a>
+    </p>
   </section>
   </div>
   </div>
@@ -1100,10 +1120,14 @@
     top: calc(var(--topbar-h) + 16px);
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
+    max-height: calc(100vh - var(--topbar-h) - 32px);
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
   .side a {
-    padding: 9px 14px;
+    flex: none;
+    padding: 7px 14px;
     border-radius: var(--radius-m);
     color: var(--slate-2);
     font-weight: 600;
@@ -1113,6 +1137,7 @@
       color var(--t-fast);
   }
   .side-group {
+    flex: none;
     padding: 0 14px 6px;
     overflow: hidden;
     color: var(--slate);
@@ -1135,21 +1160,11 @@
   .anchor {
     scroll-margin-top: 8px;
   }
-  .group {
-    margin: 34px 0 14px;
-  }
-  .group:first-child {
-    margin-top: 0;
-  }
-  .group h2 {
-    font-size: 22px;
-    overflow-wrap: anywhere;
-  }
-  .group p {
-    margin: 4px 0 0;
-    max-width: 70ch;
-    color: var(--slate-2);
-    font-size: 14px;
+  /* The app's smallest window still shows every section's name. */
+  @media (max-height: 740px) {
+    .side a {
+      padding-block: 5px;
+    }
   }
   @media (max-width: 900px) {
     /* minmax: no word or row of buttons, in any language, makes the page wider than the screen. */
@@ -1165,7 +1180,8 @@
       min-width: 0;
       margin: 0 calc(-1 * var(--gutter));
       padding: 8px var(--gutter);
-      overflow-x: auto;
+      max-height: none;
+      overflow: auto hidden;
       scrollbar-width: none;
       background: var(--ink);
       transition: top var(--t-med) var(--ease-out);
@@ -1197,6 +1213,7 @@
     position: static;
     flex-direction: column;
     gap: 0;
+    max-height: none;
     margin: 0;
     padding: 0;
     overflow: visible;
@@ -1209,14 +1226,6 @@
     font-family: var(--font-display);
     font-size: 18px;
     white-space: normal;
-  }
-  .side-group small {
-    display: block;
-    margin-top: 2px;
-    color: var(--slate-2);
-    font-family: var(--font-ui);
-    font-size: 13px;
-    font-weight: 400;
   }
   :global(html.mobile) .side a {
     display: flex;
@@ -1260,7 +1269,7 @@
   }
   .sub-preview {
     position: relative;
-    height: 150px;
+    height: 170px;
     margin-bottom: 20px;
     border-radius: var(--radius-m);
     overflow: hidden;
@@ -1346,22 +1355,26 @@
   }
   .modes {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px;
+  }
+  /* Four go two by two: three and one left over look like a mistake. */
+  .modes:has(> :nth-child(4)) {
+    grid-template-columns: repeat(auto-fit, minmax(max(210px, 40%), 1fr));
   }
   .mode {
     display: grid;
-    grid-template-columns: auto 1fr;
-    grid-template-rows: auto auto;
-    column-gap: 12px;
-    row-gap: 2px;
-    align-items: center;
-    text-align: left;
-    padding: 16px;
+    align-content: center;
+    gap: 2px;
+    min-height: 52px;
+    padding: 12px 16px;
+    border: 2px solid transparent;
     border-radius: var(--radius-m);
     background: var(--ink-3);
-    border: 2px solid transparent;
-    transition: border-color 0.15s ease, background 0.15s ease;
+    text-align: left;
+    transition:
+      border-color var(--t-fast),
+      background var(--t-fast);
   }
   .mode:hover {
     background: rgba(255, 255, 255, 0.07);
@@ -1369,26 +1382,13 @@
   .mode.on {
     border-color: var(--snow);
   }
-  .mode-icon {
-    grid-row: span 2;
-    width: 38px;
-    height: 38px;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    background: rgba(255, 255, 255, 0.1);
-  }
-  .mode.on .mode-icon {
-    background: var(--snow);
-    color: var(--ink);
-  }
   .mode small {
     color: var(--slate-2);
     font-size: 13px;
     line-height: 1.35;
   }
   .top {
-    margin-top: 16px;
+    margin-top: 20px;
   }
   .kidsnote {
     margin: 0 0 12px;
@@ -1404,6 +1404,17 @@
   .links-switch {
     margin-top: 18px;
   }
+  .locks {
+    margin: 0;
+    color: var(--slate-2);
+  }
+  .link {
+    padding: 0;
+    color: var(--snow);
+    font-size: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
   section {
     padding: 24px;
     border-radius: var(--radius-l);
@@ -1417,10 +1428,73 @@
   h2 {
     font-size: 20px;
   }
-  header p {
+  h3 {
+    margin: 24px 0 10px;
+    font-family: var(--font-ui);
+    font-size: 15px;
+    font-weight: 600;
+  }
+  header + h3 {
+    margin-top: 0;
+  }
+  header p,
+  .scope {
     margin: 4px 0 0;
-    color: var(--slate);
+    max-width: 70ch;
+    color: var(--slate-2);
     font-size: 14px;
+  }
+  /* What is everybody's on this device, after what is the person's. */
+  .device {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .device .scope {
+    margin: 4px 0 8px;
+    color: var(--snow);
+    font-weight: 600;
+  }
+  .more {
+    margin-top: 24px;
+    border-top: 1px solid var(--line);
+  }
+  .more summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    padding: 18px 0 0;
+    cursor: pointer;
+    list-style: none;
+  }
+  .more summary::-webkit-details-marker {
+    display: none;
+  }
+  .more summary b {
+    font-weight: 600;
+  }
+  .more summary b::after {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin: 0 4px 3px 10px;
+    border: solid var(--slate-2);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    transition: transform var(--t-fast) var(--ease-out);
+  }
+  .more[open] summary b::after {
+    margin-bottom: 0;
+    transform: rotate(-135deg);
+  }
+  .more summary small {
+    color: var(--slate-2);
+    font-size: 13px;
+  }
+  .more .grid {
+    margin-top: 16px;
   }
   .profiles {
     list-style: none;
@@ -1482,22 +1556,9 @@
     gap: 10px;
     margin-top: 10px;
   }
-  .row.top {
-    margin-top: 18px;
-  }
   .row.wrap {
     flex-wrap: wrap;
     margin: 0;
-  }
-  .row.wrap.links {
-    margin-top: 18px;
-  }
-  .ver {
-    margin-left: 6px;
-  }
-  .update-line {
-    margin: 10px 0 0;
-    font-variant-numeric: tabular-nums;
   }
   .select {
     width: min(320px, 100%);
@@ -1517,11 +1578,6 @@
   }
   .grid .field {
     width: min(360px, 100%);
-  }
-  /* A choice with what the chosen one does under it. */
-  .explained {
-    display: grid;
-    gap: 6px;
   }
   .range {
     display: flex;
@@ -1570,9 +1626,6 @@
     line-height: 1.45;
     color: var(--slate-2);
   }
-  .option + .rows {
-    margin-top: 12px;
-  }
   .rows .switch {
     flex-direction: row-reverse;
     justify-content: space-between;
@@ -1617,7 +1670,7 @@
   }
   .hint {
     font-size: 13px;
-    color: var(--slate);
+    color: var(--slate-2);
   }
   /* Under its choice: the last column, which on a phone is the only one. */
   .under-hint {
@@ -1646,7 +1699,7 @@
   .row-name small {
     font-weight: 500;
     font-size: 12.5px;
-    color: var(--slate);
+    color: var(--slate-2);
   }
   .file {
     position: relative;
@@ -1675,17 +1728,27 @@
     margin: 0;
     color: var(--slate-2);
   }
-  .about {
-    display: flex;
-    gap: 18px;
-    align-items: flex-start;
+  .about small {
+    font-variant-numeric: tabular-nums;
   }
-  .about p {
-    margin: 6px 0 0;
+  .legal {
+    margin: 16px 0 0;
+    max-width: 80ch;
     color: var(--slate-2);
   }
-  .about > div {
-    min-width: 0;
+  .legal + .legal {
+    margin-top: 8px;
+  }
+  .foot {
+    max-width: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+  }
+  .foot a {
+    padding: 4px 0;
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .small {
     font-size: 12.5px;
@@ -1697,9 +1760,6 @@
   @media (max-width: 760px) {
     .grid {
       grid-template-columns: minmax(0, 1fr);
-    }
-    .row.top {
-      flex-wrap: wrap;
     }
     /* The buttons go under the name when there isn't room for both. */
     .profiles li:not(.editing) {
@@ -1715,9 +1775,8 @@
       gap: 8px;
       margin-left: auto;
     }
-    /* Beside the mark, "Report a problem by email" is wider than a small phone in Spanish. */
     .about {
-      flex-direction: column;
+      flex-wrap: wrap;
     }
     .row .btn:not(.small) {
       height: auto;

@@ -38,8 +38,11 @@ numbers are stamped by CI when a release is published.
   skips the ones that don't open, the ten-second notices and the "1080p" that isn't. Fewer failed
   tries before the film starts.
 - **And it learns with you.** Which sources play well on each network and on this device, how heavy a
-  film they take without stopping, and what you pick by hand. It all stays on the device, and **Reset
-  source history** in Settings erases it.
+  film they take without stopping, and what you pick by hand. It all stays on the device, and **Forget
+  what Tutio learned** in Settings erases it.
+- **Simpler Settings.** Grouped by subject, in fewer and plainer words, with the technical part folded under
+  *Advanced*. Cinema recordings are now left out by default when Tutio picks the source, and a kids profile
+  only sees what is its own.
 - **The Android app is on pause.** It keeps working and can still be downloaded, but gets nothing new for
   now, only a fix for something serious. On a phone, [app.tutio.online](https://app.tutio.online) has
   everything above; torrents and some formats (HEVC, DTS) still need an app.

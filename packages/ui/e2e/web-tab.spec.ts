@@ -319,7 +319,7 @@ test("without an account, Settings says where what you do here is kept", async (
   await webVersion(context);
   await page.goto("/settings");
   await expect(page.locator("#sync")).toContainText("stays only in this browser");
-  await expect(page.locator("#sync")).toContainText("export a backup");
+  await expect(page.locator("#sync")).toContainText("is lost if you clear its data");
 });
 
 // What the account says of itself is a whole sentence here: beside the button, on a phone, it was

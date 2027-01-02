@@ -147,7 +147,7 @@ test("a kids profile keeps what it has seen, and isn't offered to hide it", asyn
   await nav(page, "Explore");
   await expect(page.locator(".poster-grid").getByRole("link", { name: /Film 1\b.*Seen/ })).toBeVisible();
   await nav(page, "Settings");
-  await expect(page.getByRole("checkbox", { name: /Reduce motion/ })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Show subtitles" })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /Hide what I've seen/ })).toHaveCount(0);
 });
 

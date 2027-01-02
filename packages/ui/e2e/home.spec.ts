@@ -205,14 +205,14 @@ test("the highlight stops when the system asks for less motion while it turns", 
   await expect(page.locator(".hero .fill")).toHaveCount(0);
   await page.waitForTimeout(1000);
   await expect(current(page)).toHaveAttribute("aria-label", before!);
-  await expect(hero(page).getByRole("button", { name: "Rotate the home highlight" })).toHaveCount(0);
+  await expect(hero(page).getByRole("button", { name: "Change the title at the top by itself" })).toHaveCount(0);
 });
 
 for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 720 }]) {
   test(`the highlight can be stopped where it turns (${size.width} wide)`, async ({ page }) => {
     await page.setViewportSize(size);
     await openHome(page, { film: { background: WIDE } });
-    const rotate = hero(page).getByRole("button", { name: "Rotate the home highlight" });
+    const rotate = hero(page).getByRole("button", { name: "Change the title at the top by itself" });
     await expect(rotate).toHaveAttribute("aria-pressed", "true");
     // Beside the dots, over none of them.
     const [button, dots] = [(await rotate.boundingBox())!, (await page.locator(".hero .dots button").last().boundingBox())!];
@@ -225,8 +225,8 @@ for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 720 }]) 
     await page.getByRole("link", { name: "Settings", exact: true }).locator("visible=true").first().click();
     // On a phone Settings is a list of its sections.
     const phone = size.width < 700;
-    if (phone) await page.getByRole("link", { name: "Appearance", exact: true }).click();
-    await expect(page.getByRole("checkbox", { name: /Rotate the home highlight/ })).not.toBeChecked();
+    if (phone) await page.getByRole("link", { name: "Home screen", exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: "Change the title at the top by itself" })).not.toBeChecked();
     // Which title Watch is about is said with it.
     await page.goBack();
     if (phone) await page.goBack();

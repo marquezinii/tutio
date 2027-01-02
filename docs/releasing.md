@@ -24,7 +24,9 @@
   app (opened again without internet too) and the account page's sign-in at 360 px. Before the
   release: the Windows app over the new libmpv, a film played after a broken source, and Android's
   signed build installed over the public one, with its library and profile kept.
-- **With the next release**: the web app and the site (its help says what automatic mode learns from).
+- **With the next release**: the web app with the account page (its "Show subtitles" and the way to the
+  backup say what the apps now say) and the site (its help says what automatic mode learns from; its help
+  and privacy policy name the settings by their new names).
 - **Still to try, with a real account**: a password changed with an emailed code, a closed tab that
   leaves the list of devices, and the account page's other screens over the live server (they pass
   over the local stack). Also an update of the installed web app from one deploy to the next.
@@ -301,7 +303,7 @@ one of `.github/actions`.
 | `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | APK signature. Phones only accept updates signed with the same key. Only the `android-sign` jobs (CI and Release) see them |
 | `TUTIO_SUPABASE_URL`, `TUTIO_SUPABASE_KEY` | Official sync backend baked into the apps |
 | `TUTIO_TRAKT_CLIENT_ID`, `TUTIO_SIMKL_CLIENT_ID` | The Trakt and SIMKL apps' public client ids, baked into both apps (Settings › Connected services). Without one, that service isn't offered. Neither app has a client secret |
-| `TUTIO_DISCORD_APP_ID` | The Discord application's public id, baked into the Windows app (Settings › Video and sound, "Show what I'm watching on Discord"). Without it the switch isn't offered |
+| `TUTIO_DISCORD_APP_ID` | The Discord application's public id, baked into the Windows app (Settings › Connected services, "Show what I'm watching on Discord"). Without it the switch isn't offered |
 | `TUTIO_TMDB_TOKEN` | TMDB "API Read Access Token" (themoviedb.org › Settings › API) baked into the apps: official titles, synopses, posters and logos in the app's language. Without it the apps show the add-ons' data. Locally, set the same variable before `pnpm dev` / a build, or at run time, to try it |
 
 The keys themselves live outside the repository (the maintainer keeps them backed up). Losing

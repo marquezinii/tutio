@@ -23,6 +23,7 @@ describe("player preferences", () => {
   it("the_defaults_are_what_the_backend_assumes", async () => {
     const { PLAYER_DEFAULTS } = await load();
     expect(PLAYER_DEFAULTS).toEqual({
+      hideCam: true,
       hwdec: true,
       subScale: 1,
       subColor: "#FFFFFF",

@@ -33,7 +33,7 @@ O Windows dá as taxas em números inteiros: 23 é 23,976, 59 é 59,94 e 119 é 
 
 ## O que ele faz
 
-**Só com a permissão da pessoa**, em Ajustes → Vídeo e som, desligada de fábrica: a tela escurece na ida e na volta. A
+**Só com a permissão da pessoa**, em Ajustes → Reprodução e som → Avançado, desligada de fábrica: a tela escurece na ida e na volta. A
 opção só aparece se alguma tela do computador tem uma taxa melhor para algum filme. Vale para este aparelho.
 
 **Só em tela cheia.** Numa janela, o resto do computador está em uso e ficaria a 24 Hz junto. Minimizar conta como sair.

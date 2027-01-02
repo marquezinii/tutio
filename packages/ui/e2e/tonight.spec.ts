@@ -129,7 +129,7 @@ test("Home asks for the time, and Settings can take the question away", async ({
   await expect(cards(page).first()).toBeVisible();
 
   await page.getByRole("link", { name: "Settings" }).first().click();
-  const shown = page.getByRole("checkbox", { name: /^Show “What to watch tonight\?”/ });
+  const shown = page.getByRole("checkbox", { name: "What to watch tonight?" });
   await page.locator("label.switch", { has: shown }).click();
   await expect(shown).not.toBeChecked();
   await page.getByRole("link", { name: "Home", exact: true }).first().click();

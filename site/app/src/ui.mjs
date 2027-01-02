@@ -950,9 +950,10 @@ async function savePref(p, line, control, change, back) {
 /** The saved choice, if it is of the type the apps read (packages/ui/src/lib/saved.ts). */
 const chosen = (p, field, type, otherwise) => (typeof p.prefs[field] === type ? p.prefs[field] : otherwise);
 
-function prefToggle(p, line, name, byDefault) {
-  const read = () => chosen(p, name, "boolean", byDefault);
-  const el = toggle(read(), () => savePref(p, line, el, { [name]: el.checked }, () => (el.checked = read())));
+/** `inverse`: the switch asks the opposite of what is saved ("Show subtitles" over `subsOff`). */
+function prefToggle(p, line, name, byDefault, inverse = false) {
+  const read = () => chosen(p, name, "boolean", byDefault) !== inverse;
+  const el = toggle(read(), () => savePref(p, line, el, { [name]: el.checked !== inverse }, () => (el.checked = read())));
   return el;
 }
 
@@ -1043,8 +1044,8 @@ function subtitlesSection(p) {
       return h("label", { title: S[label] }, el, dot);
     }),
   );
-  const off = prefToggle(p, line, "subsOff", false);
-  const spoken = langSelect(p, line, "subLangs", { disabled: off.checked });
+  const shown = prefToggle(p, line, "subsOff", false, true);
+  const spoken = langSelect(p, line, "subLangs", { disabled: !shown.checked });
   const style = prefSelect(p, line, "subStyle", [["outline", S.styleOutline], ["shadow", S.styleShadow], ["box", S.styleBox]], {
     read: () => (["shadow", "box"].includes(p.prefs.subStyle) ? p.prefs.subStyle : "outline"),
   });
@@ -1053,7 +1054,7 @@ function subtitlesSection(p) {
   const height = range("subPos", 100, { min: "70", max: "100", step: "1" }, (n) => (n >= 100 ? S.subPosBottom : tr("subPosUp", { n: 100 - n })));
   /** The sample as the player draws them, from what the controls say right now. */
   const draw = () => {
-    spoken.disabled = off.checked;
+    spoken.disabled = !shown.checked;
     sample.className = style.value === "outline" ? "" : style.value;
     sample.style.color = colors.querySelector(":checked")?.value ?? "";
     sample.style.fontSize = `${Math.round(20 * size.el.valueAsNumber)}px`;
@@ -1064,7 +1065,7 @@ function subtitlesSection(p) {
     S.subsTitle,
     S.subsLead,
     h("div", { className: "sample", attrs: { "aria-hidden": "true" } }, sample),
-    setting("sub-off", S.subsOff, S.subsOffHint, off),
+    setting("sub-show", S.subsShow, S.subsShowHint, shown),
     setting("sub-lang", S.subLang, null, spoken),
     ranged("sub-size", S.subSize, null, size),
     h("div", { className: "setting" }, colors),

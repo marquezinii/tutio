@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { api } from "#lib/api.ts";
   import { AVATARS, INITIAL_AVATAR } from "#lib/avatars.ts";
   import { errorTextOr, t } from "#lib/i18n/index.svelte.ts";
@@ -10,15 +11,17 @@
   /**
    * Name, portrait and colour of one profile (`profile`), or of a new one (`null`). Used by
    * Settings › Profiles and the first-launch guide. `canDelete`: what the core allows
-   * (store/household.rs); `onclose` runs after a save, a delete or Cancel. Its buttons stay in
-   * view, `--editor-foot` above the edge.
+   * (store/household.rs); `onclose` runs after a save, a delete or Cancel; `note` goes under the
+   * name, where it is seen before the long list of avatars. The buttons stay in view,
+   * `--editor-foot` above the edge.
    */
   let {
     profile,
     canDelete = false,
     tile = 60,
     onclose,
-  }: { profile: Profile | null; canDelete?: boolean; tile?: number; onclose: () => void } = $props();
+    note,
+  }: { profile: Profile | null; canDelete?: boolean; tile?: number; onclose: () => void; note?: Snippet } = $props();
 
   /** A new profile starts on a portrait nobody at home is using yet. */
   function suggestAvatar(): string {
@@ -95,6 +98,7 @@
     <label for="pname">{t("settings.name")}</label>
     <input id="pname" class="field" bind:value={draftName} maxlength="24" placeholder={t("settings.namePlaceholder")}
       onkeydown={(e) => e.key === "Enter" && draftName.trim() && save()} />
+    {@render note?.()}
 
     <span class="lbl">{t("settings.avatar")}</span>
     <div class="avatars" role="radiogroup" aria-label={t("settings.avatar")}>

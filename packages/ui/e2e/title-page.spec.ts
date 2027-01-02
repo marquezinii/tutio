@@ -224,8 +224,8 @@ test("marking a season as seen leaves out what hasn't come out", async ({ page }
 test("picking sources by hand, Watch still means the episode to watch next", async ({ page }) => {
   await home(page);
   await page.getByRole("link", { name: "Settings" }).first().click();
-  await page.getByRole("radio", { name: /^Manual/ }).click();
-  await expect(page.getByRole("radio", { name: /^Manual/ })).toBeChecked();
+  await page.getByRole("radio", { name: /^Let me choose/ }).click();
+  await expect(page.getByRole("radio", { name: /^Let me choose/ })).toBeChecked();
   await page.getByRole("link", { name: "Home" }).first().click();
   // The mock has the series half way through its third episode, and the two before it unmarked.
   await open(page, SERIES);

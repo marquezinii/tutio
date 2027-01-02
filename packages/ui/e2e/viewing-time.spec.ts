@@ -69,22 +69,21 @@ test("a live channel has no place to save: only the time goes", async ({ page, c
   expect(saved(core)).toEqual([]);
 });
 
-/** Settings › Time watched over a log of its own. */
+/** Settings › History and privacy over a log of its own. */
 async function settings(page: Page, core: Core, log = { on: true, empty: false, account: false }) {
   core.answers.viewing_status = () => log;
   core.answers.viewing_set = ({ on }: { on: boolean }) => void (log.on = on);
   core.answers.viewing_erase = () => void (log.empty = true);
   await page.goto("/settings#tempo");
   const card = page.locator("#tempo");
-  await expect(card.getByRole("heading", { name: "Time watched" })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "History and privacy" })).toBeVisible();
   return { log, card, keep: card.getByRole("checkbox", { name: "Keep the time watched" }), erase: card.getByRole("button", { name: "Erase", exact: true }) };
 }
 
 test("settings say what is kept and where, and switch it off", async ({ page, context }) => {
   const core = await webVersion(context);
   const { log, card, keep } = await settings(page, core);
-  await expect(card).toContainText("how long Felipe watches each title");
-  await expect(card).toContainText("stays on this device and goes to nobody else");
+  await expect(card).toContainText("How long and when you watch each title. It stays only on this device.");
   await expect(keep).toBeChecked();
   await card.getByText("Keep the time watched").click();
   await expect(keep).not.toBeChecked();
@@ -96,8 +95,8 @@ test("settings say what is kept and where, and switch it off", async ({ page, co
 test("in an account they say that too", async ({ page, context }) => {
   const core = await webVersion(context);
   const { card } = await settings(page, core, { on: true, empty: false, account: true });
-  await expect(card).toContainText("stays in your account and on its devices");
-  await expect(card).toContainText("For this profile, on every device.");
+  await expect(card).toContainText("It stays only in your account.");
+  await expect(card).toContainText("On every device. Progress and seen marks stay.");
 });
 
 test("a switch that couldn't be saved goes back and says so", async ({ page, context }) => {
@@ -115,7 +114,7 @@ test("a switch that couldn't be saved goes back and says so", async ({ page, con
 test("erasing asks once more, and leaves nothing to erase", async ({ page, context }) => {
   const core = await webVersion(context);
   const { log, card, erase } = await settings(page, core);
-  await expect(card).toContainText("For this profile. Progress and seen marks stay.");
+  await expect(card).toContainText("Progress and seen marks stay.");
   await erase.click();
   await expect(card).toContainText("Press Erase again to confirm.");
   expect(log.empty).toBe(false);

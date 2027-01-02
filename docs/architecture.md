@@ -115,9 +115,9 @@ flowchart TB
   account keys (`account.*`, they sync), device secrets (`sync.*`, the active profile: never in
   backups, gone with the account) and device preferences; `keys::travels_in_backup` says which
   go into a backup file. The interface writes two keys of its own (`home`, `welcome_done`, the
-  latter also named in `keys` because a migration reads it), Settings › Video and sound writes
-  `skip.aniskip` (named in `keys` too: the core's `skip` reads it) and, on the desktop,
-  `discord.presence` (named in `keys`: the core keeps it out of backups and from kids
+  latter also named in `keys` because a migration reads it), Settings › Playback and sound writes
+  `skip.aniskip` (named in `keys` too: the core's `skip` reads it) and, on the desktop, Settings ›
+  Connected services writes `discord.presence` (named in `keys`: the core keeps it out of backups and from kids
   profiles, the desktop's `discord.rs` asks the shell before every update), and an app may
   keep one when nothing else reads it (Android's `update.feed`).
 - **The clock** is `tutio_core::clock`: dates of local changes and the sync server's timestamps.

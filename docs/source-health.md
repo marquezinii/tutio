@@ -103,7 +103,7 @@ A última linha é o preço de errar o palpite em todas as noites: 2 noites boas
 - **Só neste aparelho.** Não sincroniza, não entra no backup e não é enviado a ninguém.
 - **Sem o endereço do add-on**, que costuma ter a chave pessoal: no lugar dele fica um hash.
 - **30 dias.** O mais velho some ao abrir o app.
-- **Zerar histórico das fontes**, em Ajustes, apaga tudo; sair da conta também.
+- **Zerar o que o Tutio aprendeu**, em Ajustes, apaga tudo; sair da conta também.
 - Por hora, e não por dia: o dia é o de quem lê, e às 21 h de Brasília já é o dia seguinte em UTC.
 
 O banco guarda somas, não cada pedido: são no máximo 14 linhas por add-on a cada hora de uso. Os títulos em que

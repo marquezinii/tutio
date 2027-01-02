@@ -58,7 +58,7 @@ Com um filme em HDR:
 
 **A pergunta** aparece sobre o filme, uma vez desde que o Tutio abriu, e some em 20 s ou com Esc. Só os botões são resposta:
 "Ligar HDR" vale para todos os filmes, "Deixar desligado" encerra o assunto. Um perfil infantil não a vê. Em
-Ajustes → Vídeo e som há a mesma escolha, só quando alguma tela ganha com HDR, e uma linha para cada tela.
+Ajustes → Reprodução e som → Avançado há a mesma escolha, só quando alguma tela ganha com HDR, e uma linha para cada tela.
 
 **Ligar e desligar.** A tela escurece por um ou dois segundos, e o filme espera por ela: até 3 s para o Windows pôr a tela em
 HDR, e mais 1 s para a imagem voltar. Se alguém pausar nesse meio-tempo, ele fica em pausa. A tela fica em HDR até
