@@ -23,7 +23,8 @@ use librqbit::dht::Id20;
 use librqbit::limits::LimitsConfig;
 use librqbit::storage::StorageFactoryExt;
 use librqbit::{AddTorrent, AddTorrentOptions, Session, SessionOptions};
-use serde::Serialize;
+use serde::de::value::{Error as ValueError, MapDeserializer};
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 mod select;
@@ -545,7 +546,7 @@ impl StreamEngine {
         closed.push_front(ClosedTorrent {
             info_hash,
             file,
-            peers: live_peers(&handle),
+            peers: known_peers(&handle),
         });
         closed.truncate(CLOSED_KEPT);
     }
@@ -632,7 +633,7 @@ impl StreamEngine {
             .insert(key.clone());
         let _closing = Closing::new(&self.holders, &key);
         self.forget_ahead(&key);
-        let peers = live_peers(&handle);
+        let peers = known_peers(&handle);
         tracing::info!(
             stale = stale_bytes(&progress, file_idx),
             peers = peers.len(),
@@ -977,15 +978,19 @@ fn left_alone(peers: Option<u32>, finished: bool) -> bool {
     peers == Some(0) && !finished
 }
 
-/// The addresses of the peers connected now.
-fn live_peers(handle: &librqbit::ManagedTorrent) -> Vec<SocketAddr> {
+/// The addresses of the peers worth asking again: the ones connected now, and the ones librqbit let
+/// go of because they have it all and the files chosen are all here.
+fn known_peers(handle: &librqbit::ManagedTorrent) -> Vec<SocketAddr> {
     let Some(live) = handle.live() else {
         return Vec::new();
     };
-    live.per_peer_stats_snapshot(Default::default())
+    // librqbit keeps this filter's name to itself: it is only reached by its serialized form.
+    let everybody = MapDeserializer::<_, ValueError>::new([("state", "all")].into_iter());
+    live.per_peer_stats_snapshot(Deserialize::deserialize(everybody).unwrap_or_default())
         .peers
-        .keys()
-        .filter_map(|addr| addr.parse().ok())
+        .into_iter()
+        .filter(|(_, peer)| matches!(peer.state, "live" | "not needed"))
+        .filter_map(|(addr, _)| addr.parse().ok())
         .collect()
 }
 

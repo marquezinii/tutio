@@ -648,6 +648,31 @@ async fn only_the_beginning_of_the_next_episode_comes_ahead() {
     engine.shutdown().await;
 }
 
+/// Once an episode is all here, librqbit lets go of everybody who has the whole torrent, and they are
+/// who has the next one: opened at its turn, or again after a close, it comes from them, with nobody
+/// to look for. (Here nobody could be found: no DHT, no tracker.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn who_had_an_episode_that_is_all_here_is_asked_for_the_next_one() {
+    let swarm = Swarm::of("handed", "pack", &PACK).await;
+    let seeder = swarm.seeder(0, None).await;
+    let engine = swarm.engine().await;
+    swarm.meet(&engine, &seeder).await;
+    engine.open(&swarm.source(), &episode(1)).await.unwrap();
+    swarm.came(&engine, 0, FILM).await;
+    assert_eq!(engine.stats(&swarm.hash).unwrap().peers, 0, "let go");
+
+    engine.open(&swarm.source(), &episode(2)).await.unwrap();
+    swarm.came(&engine, 1, FILM).await;
+    engine.close(&swarm.hash).await.unwrap();
+    engine.close(&swarm.hash).await.unwrap();
+    assert!(engine.torrent(&swarm.hash).is_none());
+
+    engine.open(&swarm.source(), &episode(1)).await.unwrap();
+    swarm.came(&engine, 0, FILM).await;
+    engine.shutdown().await;
+    seeder.stop().await;
+}
+
 /// At its turn, an episode opened ahead needs room only for what is still to come of it; without
 /// that much, the episodes watched make place first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
