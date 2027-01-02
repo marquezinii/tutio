@@ -23,6 +23,9 @@ numbers are stamped by CI when a release is published.
   HDR sources there, and a browser no longer gets Dolby Vision it would show in purple and green.
 - **Frame Rate Matching: films without the jerks.** Turn it on in Settings, and in full screen your screen
   goes to the film's own rate, such as 24 Hz, when it takes it, and back when you leave. Windows only.
+- **Audio Normalizer: no more reaching for the volume.** *Even volume*, a new sound mode, keeps conversations
+  as loud as they are, brings action scenes down to them and whispers up. It is in Settings and in the
+  player's audio menu; a film plays as it was mixed until you choose it.
 - **Closing Tutio while a film opens no longer crashes it.** That crash also kept a waiting update from
   being installed.
 - **See how your add-ons are doing.** On the Add-ons page, each one that gives sources says whether it is

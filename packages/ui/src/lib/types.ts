@@ -434,7 +434,7 @@ export type TorrentPolicy = "allow" | "avoid" | "never";
 export type SubStyle = "outline" | "shadow" | "box";
 
 /** How films sound (`tutio_core::sound`, docs/som.md). */
-export type SoundMode = "original" | "voices" | "night";
+export type SoundMode = "original" | "voices" | "even" | "night";
 
 export interface PlayerPrefs {
   audioLangs?: string;

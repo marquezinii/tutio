@@ -180,6 +180,10 @@ mod tests {
             mode(r#"{"normalize":false,"soundMode":"voices"}"#),
             SoundMode::Voices
         );
+        assert_eq!(
+            mode(r#"{"normalize":true,"soundMode":"even"}"#),
+            SoundMode::Even
+        );
         // A mode from a newer app reads as unset.
         assert_eq!(
             mode(r#"{"normalize":true,"soundMode":"cinema"}"#),

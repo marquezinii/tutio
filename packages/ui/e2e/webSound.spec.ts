@@ -190,6 +190,8 @@ test("a film whose server allows it takes a sound mode, at the same moment", asy
   await expectLevel(page, expected("voices"));
   // From one mode to another without loading anything.
   const requests = asked.length;
+  await set(page, "sound-mode", "even");
+  await expectLevel(page, expected("even"));
   await set(page, "sound-mode", "night");
   await expectLevel(page, expected("night"));
   await set(page, "sound-mode", "original");

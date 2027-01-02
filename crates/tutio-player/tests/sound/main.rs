@@ -346,13 +346,15 @@ fn a_film_in_surround_on_two_speakers() {
     louder.row("Original at 130 %", &film);
     let voices = play("voices", "100");
     voices.row("Clearer voices", &film);
+    let even = play("even", "100");
+    even.row("Even volume", &film);
     let night = play("night", "100");
     night.row("Night", &film);
 
     // The defect, as it was: past full scale in the loud scenes, at 100 % already.
     assert!(mpv.whole.over() > 0 && mpv.whole.true_peak() > 0.0);
     // And as it is: nothing past it, at any volume, in any mode.
-    for heard in [&original, &louder, &voices, &night] {
+    for heard in [&original, &louder, &voices, &even, &night] {
         assert_eq!(heard.whole.over(), 0);
         assert!(heard.whole.true_peak() < 0.0, "{}", heard.whole.true_peak());
     }
@@ -374,6 +376,17 @@ fn a_film_in_surround_on_two_speakers() {
     assert!(voices.over_rest(TALK) > original.over_rest(TALK) + 4.0);
     assert!(voices.over_rest(ACTION) > original.over_rest(ACTION) + 12.0);
     assert!(voices.breathing(&film) < 0.2);
+    // Even volume: the whisper comes up and the action down, close to a conversation that stays as
+    // loud as it was, with the music under it as it was. More is left of the film than in Night.
+    assert!(even.voice_at(WHISPER) > original.voice_at(WHISPER) + 4.0);
+    let climb = |h: &Heard| h.loud(ACTION) - h.loud(TALK);
+    assert!(climb(&even) < climb(&original) - 9.0);
+    assert!(climb(&even) > climb(&night) + 1.0);
+    assert!((even.loud(TALK) - original.loud(TALK)).abs() < 1.5);
+    assert!((even.over_rest(TALK) - original.over_rest(TALK)).abs() < 1.0);
+    assert!(even.over_rest(ACTION) > 0.0);
+    assert!((8.0..13.0).contains(&even.whole.range()));
+    assert!(even.breathing(&film) < night.breathing(&film));
     // Night: the whisper comes up, the action comes down to the conversation.
     assert!(night.voice_at(WHISPER) > original.voice_at(WHISPER) + 5.0);
     assert!(night.loud(ACTION) - night.loud(TALK) < 4.0);
@@ -381,7 +394,7 @@ fn a_film_in_surround_on_two_speakers() {
     assert!(night.whole.peak() <= -11.9, "{}", night.whole.peak());
     assert!(night.breathing(&film) < old.breathing(&film));
     // Changing modes in a conversation is no jump in volume.
-    for heard in [&voices, &night] {
+    for heard in [&voices, &even, &night] {
         let step = heard.loud(TALK) - original.loud(TALK);
         assert!(step.abs() < 2.5, "{step}");
     }
@@ -495,6 +508,7 @@ fn a_real_film() {
             ("Original", "original", "100"),
             ("Original at 130 %", "original", "130"),
             ("Clearer voices", "voices", "100"),
+            ("Even volume", "even", "100"),
             ("Night", "night", "100"),
         ] {
             studio.player.set_property("volume", volume).unwrap();
@@ -529,6 +543,8 @@ fn a_film_in_stereo() {
     louder.row("Original at 130 %", &film);
     let voices = play("voices", "100");
     voices.row("Clearer voices", &film);
+    let even = play("even", "100");
+    even.row("Even volume", &film);
     let night = play("night", "100");
     night.row("Night", &film);
 
@@ -536,17 +552,21 @@ fn a_film_in_stereo() {
     assert_eq!(original.whole.channels, source.whole.channels);
     // Louder than the file, still nothing distorts.
     assert!(louder.loud(TALK) > original.loud(TALK) + 6.5);
-    for heard in [&louder, &voices, &night] {
+    for heard in [&louder, &voices, &even, &night] {
         assert_eq!(heard.whole.over(), 0);
         assert!(heard.whole.true_peak() < 0.0, "{}", heard.whole.true_peak());
     }
     // The voice can't be taken out of a stereo mix; the loud scenes can come closer to it.
     let climb = |h: &Heard| h.loud(ACTION) - h.loud(TALK);
     assert!(climb(&voices) < climb(&original) - 6.0);
-    assert!(climb(&night) < climb(&voices));
+    assert!(climb(&even) < climb(&original) - 9.0);
+    assert!(climb(&even) < climb(&voices) && climb(&night) < climb(&even));
+    assert!(even.voice_at(WHISPER) > original.voice_at(WHISPER) + 6.0);
+    assert!((even.loud(TALK) - original.loud(TALK)).abs() < 1.5);
+    assert!(even.breathing(&film) < night.breathing(&film));
     assert!(night.voice_at(WHISPER) > original.voice_at(WHISPER) + 5.0);
     assert!(night.breathing(&film) < old.breathing(&film));
-    for heard in [&voices, &night] {
+    for heard in [&voices, &even, &night] {
         let step = heard.loud(TALK) - original.loud(TALK);
         assert!(step.abs() < 2.5, "{step}");
     }
@@ -566,6 +586,8 @@ fn a_film_in_surround_on_a_surround_system() {
     original.row("Original", &film);
     let voices = play("voices");
     voices.row("Clearer voices", &film);
+    let even = play("even");
+    even.row("Even volume", &film);
     let night = play("night");
     night.row("Night", &film);
     assert_eq!(
@@ -574,6 +596,9 @@ fn a_film_in_surround_on_a_surround_system() {
     );
     assert_eq!(voices.whole.channels.len(), 6);
     assert!(voices.over_rest(ACTION) > original.over_rest(ACTION) + 10.0);
+    let climb = |h: &Heard| h.loud(ACTION) - h.loud(TALK);
+    assert!(climb(&even) < climb(&original) - 8.0);
+    assert!(even.voice_at(WHISPER) > original.voice_at(WHISPER) + 3.0);
     assert!(night.loud(ACTION) - night.loud(TALK) < 6.0);
     assert!(night.voice_at(WHISPER) > original.voice_at(WHISPER) + 3.0);
 }
@@ -604,7 +629,7 @@ fn every_kind_of_file_plays_in_every_mode() {
         ("7.1", 8, false, 48000),
     ] {
         let file = Clip::new(&clip(rate, n), sides);
-        for m in ["original", "voices", "night"] {
+        for m in ["original", "voices", "even", "night"] {
             for speed in ["1", "1.5"] {
                 studio.player.set_sound(mode(m));
                 studio.player.set_property("speed", speed).unwrap();
@@ -625,7 +650,7 @@ fn every_kind_of_file_plays_in_every_mode() {
                 );
                 // The mode's filters are really there: a tone this loud comes out well under it.
                 // (Clearer voices has no reason to turn a shouting centre channel down.)
-                let quieter = m == "night" || (m == "voices" && n <= 2);
+                let quieter = matches!(m, "night" | "even") || (m == "voices" && n <= 2);
                 assert_eq!(
                     out.loudness() < -5.0,
                     quieter,
@@ -702,7 +727,7 @@ fn changes_during_playback_leave_no_gap() {
         )));
         let mut last = 0.0;
         for step in [
-            "voices", "night", "original", "130", "115", "100", "night", "voices",
+            "voices", "night", "original", "130", "115", "100", "even", "night", "voices",
         ] {
             studio.wait("position", |e| {
                 matches!(e, PlayerEvent::Property { name, value }
@@ -834,7 +859,7 @@ fn the_reference_cases_are_what_ffmpegs_filters_do() {
     let steady = |c: f64, s: f64| vec![(1.5, c, s)];
     let steps = vec![(1.0, -30.0, -45.0), (1.0, -30.0, -8.0), (2.5, -30.0, -45.0)];
     let mut cases = Vec::new();
-    for m in ["original", "voices", "night"] {
+    for m in ["original", "voices", "even", "night"] {
         for (layout, tones) in [
             ("5.1", steady(-50.0, -120.0)),
             ("5.1", steady(-30.0, -40.0)),

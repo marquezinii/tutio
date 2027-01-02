@@ -146,7 +146,8 @@ turn them on again.
 
 1. `PAUSED = []` and `ANDROID_PAUSED: "false"` (`release-plan.test.mjs` fails while they disagree), and take
    `open-pull-requests-limit` out of the Gradle entry.
-2. Get CI green, then go through the emulator flow (`apps/android/maestro/smoke.yaml`) and a real phone.
+2. Get CI green (`SoundTest.kt` counts 27 sound cases; since the Even volume mode there are 36), then go
+   through the emulator flow (`apps/android/maestro/smoke.yaml`) and a real phone.
 3. Decide on developer verification (under Pending): registering costs US$ 25 and an ID, with or
    without the Play Store. The store asks for more: 12 testers for 14 days on a new personal account, an
    AAB, and a build without the updater.

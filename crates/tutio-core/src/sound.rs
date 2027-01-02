@@ -15,6 +15,9 @@ pub enum SoundMode {
     Original,
     /// Conversations over the music and the effects.
     Voices,
+    /// Conversations as loud as they were, whispers and action closer to them: no reaching for the
+    /// volume in the middle of a film.
+    Even,
     /// Whispers come up, explosions come down: a film at a low volume, late.
     Night,
 }
@@ -60,6 +63,7 @@ pub struct Shape {
 struct Shapes {
     original: Shape,
     voices: Shape,
+    even: Shape,
     night: Shape,
 }
 
@@ -69,6 +73,7 @@ impl SoundMode {
         match name {
             "original" => Some(Self::Original),
             "voices" => Some(Self::Voices),
+            "even" => Some(Self::Even),
             "night" => Some(Self::Night),
             _ => None,
         }
@@ -80,6 +85,7 @@ impl SoundMode {
         match self {
             Self::Original => all.original,
             Self::Voices => all.voices,
+            Self::Even => all.even,
             Self::Night => all.night,
         }
     }
@@ -89,7 +95,12 @@ impl SoundMode {
 mod tests {
     use super::*;
 
-    const ALL: [SoundMode; 3] = [SoundMode::Original, SoundMode::Voices, SoundMode::Night];
+    const ALL: [SoundMode; 4] = [
+        SoundMode::Original,
+        SoundMode::Voices,
+        SoundMode::Even,
+        SoundMode::Night,
+    ];
 
     #[test]
     fn names_are_the_stored_ones() {
@@ -107,6 +118,25 @@ mod tests {
         let s = SoundMode::Original.shape();
         assert_eq!((s.voice_db, s.rest_db), (0.0, 0.0));
         assert!(s.rest.is_none() && s.surround.is_none() && s.stereo.is_none());
+    }
+
+    /// Even works like Night, only less: it turns later, by less, and leaves the peaks alone. So its
+    /// gain never moves faster than Night's, which was measured on a real film (`docs/som.md`).
+    #[test]
+    fn even_is_gentler_than_night_everywhere() {
+        let (even, night) = (SoundMode::Even.shape(), SoundMode::Night.shape());
+        for (e, n) in [
+            (even.rest, night.rest),
+            (even.surround, night.surround),
+            (even.stereo, night.stereo),
+        ] {
+            let (e, n) = (e.unwrap(), n.unwrap());
+            assert!(e.ratio < n.ratio && e.threshold_db > n.threshold_db);
+            assert!(e.release_ms >= n.release_ms && e.attack_ms >= n.attack_ms);
+        }
+        assert_eq!(even.ceiling_db, SoundMode::Original.shape().ceiling_db);
+        // In a calm scene music and voices keep the balance they were mixed with.
+        assert_eq!((even.voice_db, even.rest_db), (0.0, 0.0));
     }
 
     #[test]

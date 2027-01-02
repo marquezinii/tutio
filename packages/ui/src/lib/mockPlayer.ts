@@ -267,7 +267,7 @@ export function mockSet(name: string, value: string) {
       break;
     // Nothing to report: the sound has no state of its own to show (the page keeps the mode).
     case "sound-mode":
-      if (!["original", "voices", "night"].includes(value)) throw "player_command_refused";
+      if (!["original", "voices", "even", "night"].includes(value)) throw "player_command_refused";
       break;
   }
 }

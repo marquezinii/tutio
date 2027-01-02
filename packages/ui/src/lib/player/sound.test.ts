@@ -20,7 +20,7 @@ describe("sound modes", () => {
     for (const [mode] of SOUND_MODES) {
       const saved = soundPatch(mode);
       expect(soundMode(saved)).toBe(mode);
-      expect(saved.normalize).toBe(mode === "night");
+      expect(saved.normalize).toBe(mode === "night" || mode === "even");
     }
   });
 });

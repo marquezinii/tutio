@@ -39,7 +39,7 @@ const level = (p: Float32Array, from: number, to: number) => {
 
 describe("the sound modes in the browser", () => {
   it("every_mode_sounds_as_it_does_on_windows", () => {
-    expect(CASES).toHaveLength(27);
+    expect(CASES).toHaveLength(36);
     for (const { mode, layout, tones, heard } of CASES) {
       const channels = layout === "5.1" ? 6 : 2;
       // The tones one after the other, a plane for the centre and one for each side.
@@ -85,7 +85,7 @@ describe("the sound modes in the browser", () => {
 
   it("a_change_during_the_film_is_a_fade_with_no_hole", () => {
     const film = planes(6, 3 * RATE, (i, c) => (c === 2 ? sine(i, 1000, -20) : 0));
-    const order = ["original", "voices", "night", "original", "night"];
+    const order = ["original", "voices", "even", "night", "original", "even"];
     const [left] = play(new SoundDsp(RATE, 6, true, MODES.original), film, (at) => MODES[order[Math.min(order.length - 1, Math.floor((at * 2) / RATE))]]);
     const levels = Array.from({ length: (3 * RATE) / 240 }, (_, w) => level(left, w * 240, w * 240 + 240));
     const steps = levels.slice(1).map((l, i) => Math.abs(l - levels[i]));

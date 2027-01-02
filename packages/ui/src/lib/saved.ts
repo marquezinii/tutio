@@ -57,7 +57,7 @@ const PLAYER: Readers<PlayerPrefs> = {
   matchRate: flag,
   volume: amount,
   normalize: flag,
-  soundMode: oneOf("original", "voices", "night"),
+  soundMode: oneOf("original", "voices", "even", "night"),
   passthrough: flag,
   seekStep: amount,
   startFullscreen: flag,

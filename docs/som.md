@@ -11,20 +11,33 @@ modo.
 
 ## Os modos
 
-| | Original | Vozes mais claras | Noite |
-|---|---|---|---|
-| Canal central (as vozes) | como está | +2 dB | +2 dB |
-| Os outros canais | como estão | −2 dB, e o que passa de −30 dB é comprimido 3:1 | igual |
-| O conjunto, surround | como está | como está | acima de −40 dB, 3:1; depois +11 dB |
-| O conjunto, estéreo | como está | acima de −27 dB, 3:1; depois +4 dB | acima de −40 dB, 4:1; depois +12 dB |
-| Teto | −1 dB (só quando o som é tocado) | −1 dB | −12 dB |
+| | Original | Vozes mais claras | Volume equilibrado | Noite |
+|---|---|---|---|---|
+| Canal central (as vozes) | como está | +2 dB | como está | +2 dB |
+| Os outros canais | como estão | −2 dB, e o que passa de −30 dB é comprimido 3:1 | o que passa de −24 dB é comprimido 2,5:1 | como em Vozes mais claras |
+| O conjunto, surround | como está | como está | acima de −34 dB, 1,8:1; depois +6,5 dB | acima de −40 dB, 3:1; depois +11 dB |
+| O conjunto, estéreo | como está | acima de −27 dB, 3:1; depois +4 dB | acima de −36 dB, 3:1; depois +10 dB | acima de −40 dB, 4:1; depois +12 dB |
+| Teto | −1 dB (só quando o som é tocado) | −1 dB | −1 dB | −12 dB |
 
 Depois de uma cena alta, o volume volta ao normal em cerca de 2 s (`releaseMs`). Era 1 s até a
 medição com um filme de verdade, abaixo.
 
+**Volume equilibrado é o Audio Normalizer do Tutio** (2027-01-01): para quem abaixa o volume na luta e
+sobe de novo na conversa. A conversa fica no volume em que estava, a ação desce para perto dela e o
+sussurro sobe. Ele ocupa o meio que faltava:
+
+- "Vozes mais claras" muda o equilíbrio entre voz e música, e em 5.1 quase não mexe na diferença entre
+  cenas (no filme de verdade medido, a variação ficou em 24,3, contra 23,1 do Original).
+- "Noite" aproxima tudo, corta os picos em −12 dB e baixa a conversa 2 dB: é para assistir baixinho.
+- Aqui a ação continua sendo a cena mais alta, e numa cena calma a música fica como foi mixada.
+
+A forma segue a dos perfis de compressão da Dolby para filmes (Film Standard e Film Light): o volume da
+conversa é o ponto que não se mexe, o que está abaixo sobe um pouco, o que está acima desce. É também o
+que a Apple TV faz em "Reduce Loud Sounds".
+
 Os números moram num lugar só, [`crates/tutio-core/src/sound.json`](../crates/tutio-core/src/sound.json).
 O Windows os transforma em filtros do mpv, e o Android (`SoundDsp.kt`) e o navegador
-(`soundDsp.ts`) fazem a mesma conta. Os três são cobrados pelos mesmos 27 casos medidos no libmpv
+(`soundDsp.ts`) fazem a mesma conta. Os três são cobrados pelos mesmos 36 casos medidos no libmpv
 (`crates/tutio-core/tests/sound-cases.json`), com no máximo 0,4 dB de diferença.
 
 **Num arquivo estéreo as vozes já estão misturadas com o resto e não dá para separá-las.** Ali
@@ -48,6 +61,7 @@ quanto a voz fica acima (+) ou abaixo (−) do resto.
 | **Original**, 100 % | −15,2 | 25,1 | −0,5 | 0 | −36,9 | −26,1 | −11,7 | +4,2 | −9,1 |
 | **Original**, 130 % | −11,6 | 22,4 | −0,1 | 0 | −30,0 | −19,2 | −7,7 | +4,2 | −7,9 |
 | **Vozes mais claras** | −22,3 | 16,4 | −4,8 | 0 | −34,9 | −24,9 | −18,9 | **+10,2** | **+11,0** |
+| **Volume equilibrado** | −24,5 | 10,5 | −8,8 | 0 | −32,1 | −25,5 | −21,6 | +3,7 | +1,4 |
 | **Noite** | −27,8 | 5,8 | −13,1 | 0 | −31,3 | −28,1 | −25,8 | +9,2 | +10,0 |
 
 **Filme em estéreo:**
@@ -58,6 +72,7 @@ quanto a voz fica acima (+) ou abaixo (−) do resto.
 | **Original**, 100 % (bit a bit) | −16,8 | 24,9 | −0,2 | 0 | −38,9 | −28,1 | −13,4 | +4,2 | −9,3 |
 | **Original**, 130 % | −12,5 | 23,5 | −0,1 | 0 | −32,0 | −21,2 | −8,6 | +4,2 | −8,1 |
 | **Vozes mais claras** | −25,8 | 12,6 | −8,0 | 0 | −35,0 | −27,6 | −22,5 | +3,4 | −8,2 |
+| **Volume equilibrado** | −25,4 | 9,4 | −7,0 | 0 | −31,5 | −26,9 | −22,0 | +3,3 | −8,3 |
 | **Noite** | −28,1 | 7,0 | −11,6 | 0 | −32,4 | −29,0 | −25,3 | +3,2 | −8,2 |
 
 **Um filme de verdade** (2026-12-22): 4 minutos de *Sintel* (Blender Foundation, CC BY 3.0), com
@@ -89,6 +104,16 @@ O que os números decidiram:
   3,1. Com 3 s subiria 2,1, mas um sussurro logo depois de uma luta ficaria 3 dB mais baixo.
 - **O estéreo do modo Noite não ganhou o +1 dB** que o 5.1 ganhou: ali ele fazia a troca de modo dar
   um salto de 1,9 dB.
+- **Volume equilibrado: a ação fica 4 dB acima da conversa, e não 14** (5 em estéreo, e não 15). A
+  conversa muda menos de 1,5 dB, então trocar de modo não dá salto. Comprimir só o conjunto daria um
+  número parecido, mas levaria a voz junto: em 5.1, no meio da ação, ela ficaria 8 dB abaixo dos efeitos.
+  Segurando antes os outros canais, fica 1 dB acima.
+- **Um filme mixado 8 dB mais baixo continua equilibrado**: a ação fica 6 dB acima da conversa em 5.1 e
+  5 em estéreo, e a conversa sobe 4 dB (6 em estéreo) em direção ao volume dos outros filmes.
+- **Volume equilibrado ainda não foi medido no filme de verdade**, que não estava mais no computador. O
+  que se sabe: ele comprime menos que Noite em todos os pontos, com a mesma volta de 2 s, e um teste
+  cobra isso (`even_is_gentler_than_night_everywhere`); na conversa sintética a voz oscila 2,7 dB, contra
+  4,6 de Noite.
 - **Noite baixa o filme todo.** Por isso o volume cai ao escolhê-lo: a ideia é a pessoa subir o
   volume uma vez e não mexer mais.
 - **Ficaram de fora**, por não ajudarem nas medições: equalização e separação centro/lados em
@@ -135,7 +160,7 @@ gradlew.bat :app:testUniversalDebugUnitTest         # Android, em src-tauri/gen/
 ```
 
 O Android também foi medido inteiro, em 2026-12-21: o emulador (Android 16) gravou a própria saída
-num arquivo enquanto o app tocava um filme em 5.1 e um em estéreo. Nos três modos e a 130 % os
+num arquivo enquanto o app tocava um filme em 5.1 e um em estéreo. Nos três modos que havia e a 130 % os
 níveis bateram com a conta em até 0,1 dB, sem buraco nas trocas, e continuaram iguais depois de uma
 ligação, tocando durante ela e na janelinha. Para repetir, sem som nas caixas: `emulator -audio wav`
 com `QEMU_AUDIO_DRV=wav` e `QEMU_WAV_PATH` apontando para o arquivo.
@@ -151,5 +176,7 @@ soa bem. Falta uma pessoa ouvir:
 2. **Vozes mais claras** em 5.1: se a música recua com naturalidade. No filme medido a voz ganha
    15 dB sobre o resto, o que pode até ser demais para quem gosta da trilha.
 3. **130 %** em caixas de notebook: o limitador não deixa estourar no digital, mas a caixa pode.
-4. **Direto para o receiver**: que um aparelho de verdade aceita. Aqui só foi possível provar que a
+4. **Volume equilibrado**: se a ação ainda tem força, e se a volta do volume depois dela passa
+   despercebida.
+5. **Direto para o receiver**: que um aparelho de verdade aceita. Aqui só foi possível provar que a
    recusa é tratada.

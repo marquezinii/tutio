@@ -3218,7 +3218,7 @@
   }
   .menu.tracks {
     min-width: 424px;
-    max-height: min(420px, calc(100vh - var(--topbar-h) - 160px));
+    max-height: min(458px, calc(100vh - var(--topbar-h) - 160px));
     grid-template-rows: minmax(0, 1fr);
     overflow: hidden;
   }

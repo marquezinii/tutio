@@ -285,6 +285,12 @@ _Avoid_: HDR mode, tone mapping (that is what happens when the screen doesn't ga
 In full screen, the screen at the film's own **rate** (or a multiple of it) instead of the person's **usual** one.
 _Avoid_: refresh rate switching, sync to display (that is mpv changing the sound's speed, which Tutio doesn't do)
 
+**Audio Normalizer** (volume equilibrado):
+The sound mode "Even volume": a conversation as loud as it was mixed, action scenes and whispers closer to it.
+One of the four sound modes, with Original, Clearer voices and Night.
+_Avoid_: normalize (the old switch, which now reads as Night), loudness levelling (between one film and
+another, which Tutio doesn't measure)
+
 **Source history** (histórico das fontes):
 What one **Device** has learned about how each **Add-on**'s **Sources** played there, fading
 with time; it shapes the next ranking. It never leaves the device.

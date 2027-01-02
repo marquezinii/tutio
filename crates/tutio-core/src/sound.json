@@ -15,6 +15,14 @@
     "stereo": { "thresholdDb": -27.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 10.0, "releaseMs": 2000.0, "makeupDb": 4.0 },
     "ceilingDb": -1.0
   },
+  "even": {
+    "voiceDb": 0.0,
+    "restDb": 0.0,
+    "rest": { "thresholdDb": -24.0, "ratio": 2.5, "kneeDb": 12.0, "attackMs": 10.0, "releaseMs": 2000.0, "makeupDb": 0.0 },
+    "surround": { "thresholdDb": -34.0, "ratio": 1.8, "kneeDb": 12.0, "attackMs": 20.0, "releaseMs": 2000.0, "makeupDb": 6.5 },
+    "stereo": { "thresholdDb": -36.0, "ratio": 3.0, "kneeDb": 12.0, "attackMs": 20.0, "releaseMs": 2000.0, "makeupDb": 10.0 },
+    "ceilingDb": -1.0
+  },
   "night": {
     "voiceDb": 2.0,
     "restDb": -2.0,

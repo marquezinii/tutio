@@ -6,6 +6,7 @@ import type { PlayerPrefs, SoundMode } from "../types";
 export const SOUND_MODES: [SoundMode, MessageKey, MessageKey][] = [
   ["original", "sound.original", "sound.originalHint"],
   ["voices", "sound.voices", "sound.voicesHint"],
+  ["even", "sound.even", "sound.evenHint"],
   ["night", "sound.night", "sound.nightHint"],
 ];
 
@@ -16,8 +17,9 @@ export function soundMode(prefs: Pick<PlayerPrefs, "soundMode" | "normalize">): 
   return chosen ?? (prefs.normalize === true ? "night" : "original");
 }
 
-/** What choosing a mode saves: the old switch goes along, for an older app that reads a backup. */
-export const soundPatch = (mode: SoundMode): Partial<PlayerPrefs> => ({ soundMode: mode, normalize: mode === "night" });
+/** What choosing a mode saves: the old switch goes along, for an older app that reads a backup. One
+ * that doesn't know "even" plays Night then, the closest it has. */
+export const soundPatch = (mode: SoundMode): Partial<PlayerPrefs> => ({ soundMode: mode, normalize: mode === "night" || mode === "even" });
 
 /** The loudest the volume goes: past 100 % the apps' players amplify and hold back what would
  * distort; a browser's `<video>` stops at 100 %. */
