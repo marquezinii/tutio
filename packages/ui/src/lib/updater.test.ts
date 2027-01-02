@@ -10,6 +10,13 @@ const goto = vi.fn(async () => {});
 vi.mock("./api", () => ({ api: { updateNotice, updateStatus, updateCheck, updateApply, holdUpdates } }));
 vi.mock("$app/navigation", () => ({ goto }));
 vi.mock("./i18n/index.svelte", () => ({ t: (key: string) => `<${key}>` }));
+let windows = false;
+vi.mock("./platform", async (original) => ({
+  ...(await original<typeof import("./platform")>()),
+  get isDesktopApp() {
+    return windows;
+  },
+}));
 
 const { applyNow, checkNow, holdUpdatesWhileOpen, noticeDue, snoozeNotice, syncNotice, updateNeedsTap, updates } = await import("./updater.svelte");
 
@@ -28,6 +35,7 @@ describe("update notice", () => {
     updates.waitingVersion = null;
     updates.snooze = null;
     updates.applying = false;
+    windows = false;
     vi.stubGlobal("location", { pathname: "/" });
   });
 
@@ -54,6 +62,19 @@ describe("update notice", () => {
     expect(noticeDue(now)).toBe(true);
     updates.status = status("1.2.2026", null); // installs by itself after all
     expect(noticeDue(now)).toBe(false);
+  });
+
+  it("on_windows_it_comes_as_soon_as_the_quiet_installs_gave_up", () => {
+    windows = true;
+    updates.status = status("1.2.2026", null); // installs as Tutio closes: nothing to say
+    expect(noticeDue(now)).toBe(false);
+    updates.status = status("1.2.2026", "retry");
+    expect(noticeDue(now)).toBe(true);
+    vi.setSystemTime(now);
+    snoozeNotice();
+    vi.useRealTimers();
+    expect(noticeDue(now + DAY)).toBe(false);
+    expect(noticeDue(now + 7 * DAY)).toBe(true);
   });
 
   it("days_counted_for_another_version_dont_count", () => {

@@ -1,6 +1,6 @@
 import { devices, expect, test, type Locator, type Page } from "@playwright/test";
 import type { MockControls } from "../src/lib/mockPlayer";
-import { grownUp, inApp } from "./app";
+import { askedOf, grownUp, inApp } from "./app";
 
 // A small, fixed Cinemeta: the mock backend reads its catalogs and titles from there.
 // Posters only, unless `wide`: then the titles also have the artwork the home hero shows.
@@ -2529,6 +2529,20 @@ test("signing out of the Windows app says for how long a copy stays", async ({ p
   const account = page.locator("#sync");
   await account.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(account.getByRole("alert")).toContainText("on this computer for 30 days");
+});
+
+// The quiet installs of a version gave up (R-UPD-3): without this only Settings would say it.
+test("Home on Windows offers the update that wouldn't install by itself", async ({ page }) => {
+  await inApp(page);
+  await fixedCinemeta(page);
+  await page.goto("/?seed&update=retry");
+  // The preview reads the update from the address, which the first click drops.
+  await expect.poll(() => askedOf(page, "update_status"), { timeout: 15_000 }).not.toHaveLength(0);
+  await page.getByRole("dialog", { name: "Who's watching?" }).getByRole("button", { name: /Felipe/ }).click();
+  const notice = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Restart and update" }) });
+  await expect(notice).toContainText("Version 1.2.2026 of Tutio is ready to install.");
+  await notice.getByRole("button", { name: "Restart and update" }).click();
+  await expect.poll(() => askedOf(page, "update_apply")).toHaveLength(1);
 });
 
 test("deleting the profile in use asks who is watching", async ({ page }) => {

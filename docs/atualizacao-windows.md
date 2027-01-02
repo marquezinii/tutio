@@ -30,6 +30,7 @@ instalação com vídeo aberto.
 | Antivírus apaga o pacote pronto | Percebia na verificação seguinte, até 6 h depois | Percebe em até 1 min e baixa de novo, uma vez por uso |
 | Instalação cortada no meio, ou que não conseguiu trocar só o `Tutio.exe` | Ficava com peças de duas versões | Percebe ao abrir (o desinstalador, gravado logo depois do último arquivo, é de outra versão) e conserta antes da janela. Sem o pacote em disco, baixa a mesma versão de novo e conserta ao fechar |
 | A versão nova não consegue abrir os dados | Mostrava o aviso e encerrava: nunca mais se atualizava sozinha | Procura e baixa enquanto o aviso está na tela. Ficou pronta: fechar o aviso instala e abre a versão nova. Não ficou: a abertura seguinte continua o download |
+| 3 instalações da mesma versão sem efeito | Parava de tentar, e só os Ajustes diziam | Para de tentar e avisa na home, com "Reiniciar e atualizar"; "Depois" esconde por 7 dias |
 | O tutio.online responde, mas não com o arquivo de versões | Falhava sem tentar o segundo endereço, o do GitHub | Tenta o GitHub |
 | Duas versões em seguida | Baixava a mais nova na verificação seguinte | Igual. Fechar no meio do download da segunda instala a primeira se a segunda não couber no tempo |
 | Aberto por dias com um vídeo pausado | Nunca baixava | Baixa. Vídeo pausado com reserva cheia não precisa da rede. Instala ao fechar |
@@ -142,6 +143,16 @@ E o gancho do instalador, compilado com o NSIS do Tauri (tauri-cli 2.13.1) e arq
 propósito: com o `uninstall.exe` preso por 5 s, antes ele dizia que deu certo e deixava o antigo (e o
 Tutio instalava tudo de novo ao abrir); agora espera e troca tudo. Preso por 40 s, desiste em 30 s sem
 mudar nada.
+
+E o caminho inteiro com dois instaladores de verdade, de uma cópia com outro nome, outro programa e
+outro identificador (compilação de desenvolvimento), ao lado do Tutio instalado:
+
+| O quê | Resultado |
+|---|---|
+| Fechar com a versão nova pronta | Instalada cerca de 11 s depois, com os ajustes mantidos |
+| `libmpv-2.dll` preso em três fechamentos | Nada muda em nenhum; na abertura seguinte, o aviso na home em 2 s |
+| "Reiniciar e atualizar" no aviso, ainda preso | Depois dos 30 s de espera, a versão antiga reabre e o aviso continua |
+| O mesmo botão, com o arquivo livre | Versão nova instalada e aberta em cerca de 11 s; o aviso some |
 
 ## O que ainda pode falhar
 

@@ -43,6 +43,8 @@
   // Whether the app updates itself the phone's way (its own card and notification): the Android
   // app, or the preview showing it. Not a browser that happens to be narrow.
   const phone = !inWeb && layout.mobile;
+  /** Home says when an update waits for the person. */
+  const tellsUpdates = phone || isDesktopApp;
 
   const isPlayer = $derived(page.url.pathname.startsWith("/player"));
   let scrollY = $state(0);
@@ -237,7 +239,7 @@
       if (accountPageVisited()) api.syncNow().catch(() => {});
     };
     window.addEventListener("focus", onFocus);
-    const stopUpdates = phone ? watchUpdates() : undefined;
+    const stopUpdates = tellsUpdates ? watchUpdates() : undefined;
     return () => {
       stopUpdates?.();
       offSync.then((f) => f(), () => {});
@@ -288,7 +290,7 @@
   // One notice at a time over Home. Signing in again takes the internet: the offline one goes first.
   const homeNotice = $derived.by(() => {
     if (page.url.pathname !== "/") return null;
-    if (phone && noticeDue()) return "update";
+    if (tellsUpdates && noticeDue()) return "update";
     return net.online && signInNoticeDue() ? "signIn" : null;
   });
 

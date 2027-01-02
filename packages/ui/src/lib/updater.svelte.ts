@@ -1,18 +1,20 @@
 // Updates run by themselves in the backend (crates/tutio-shell/src/update.rs): a newer build is
 // found, downloaded and checked in the background and installs when nobody is using Tutio (on
 // the desktop as it closes, on Android once it is in the background). Settings shows where
-// updates stand and lets the person hurry them. Only when Android can't install one without the
-// person does Tutio speak up: a notification when the app is left (UpdatePlugin.kt), a dot on
-// Settings, and after a few days a small notice on the home page (UpdateNotice.svelte).
+// updates stand and lets the person hurry them. Only when one can't install without the person
+// does Tutio speak up, with a small notice on the home page (UpdateNotice.svelte): on Windows
+// once the quiet installs gave up, on Android after a few days of a notification when the app is
+// left (UpdatePlugin.kt) and a dot on Settings.
 import { goto } from "$app/navigation";
 import { api } from "./api";
 import type { UpdateStatus } from "./commands";
 import { t } from "./i18n/index.svelte";
 import { busyWhileOpen } from "./idle.svelte";
 import { onDevice } from "./pageStorage";
+import { isDesktopApp } from "./platform";
 import { amount, savedObject, text } from "./saved";
 
-/** The home page's notice comes this long after the update got ready (the notification first). */
+/** Android: the home page's notice comes this long after the update got ready (the notification first). */
 const NOTICE_AFTER_MS = 3 * 86_400_000;
 /** "Later" on the notice hides it this long, for that version. */
 const SNOOZE_MS = 7 * 86_400_000;
@@ -57,9 +59,10 @@ export async function refreshUpdates(): Promise<UpdateStatus | null> {
 }
 
 /**
- * Android: an update can be ready but held back by the system (Tutio may not install apps
- * yet, or Android 7-11 wants a tap). Nothing pops up for it; Settings in the bottom bar just
- * gets a small dot. Reads the status now and then; returns the cleanup.
+ * An update can be ready but held back: by Android (Tutio may not install apps yet, or Android
+ * 7-11 wants a tap), or on Windows by quiet installs that kept failing. Nothing pops up for it:
+ * Android's bottom bar gets a small dot on Settings, and Home a notice (see noticeDue). Reads
+ * the status now and then; returns the cleanup.
  */
 export function watchUpdates(): () => void {
   const soon = setTimeout(refreshUpdates, 3_000); // what an earlier run left ready
@@ -91,13 +94,17 @@ export function updateNeedsTap(): "install" | "allow" | null {
   return null;
 }
 
-/** The home page's notice: the update has waited for a tap for days and wasn't put off. */
+/** The home page's notice: the update waits for the person, and wasn't put off. */
 export function noticeDue(now = Date.now()): boolean {
   const s = updates.status;
-  const since = updates.waitingSince;
-  if (!s?.ready || !updateNeedsTap() || since === null || now - since < NOTICE_AFTER_MS) return false;
-  // Android counted for another version (a newer one was staged since): not this one's days.
-  if (updates.waitingVersion && updates.waitingVersion !== s.ready) return false;
+  if (!s?.ready || !updateNeedsTap()) return false;
+  // Windows only waits after failing on several closes (`MAX_ATTEMPTS`, installs.rs): no days on top.
+  if (!isDesktopApp) {
+    const since = updates.waitingSince;
+    if (since === null || now - since < NOTICE_AFTER_MS) return false;
+    // Android counted for another version (a newer one was staged since): not this one's days.
+    if (updates.waitingVersion && updates.waitingVersion !== s.ready) return false;
+  }
   const later = updates.snooze;
   // A "later" from the future (the clock was put back) has run out.
   return !(later && later.version === s.ready && now >= later.at && now - later.at < SNOOZE_MS);
