@@ -56,10 +56,9 @@ pessoa e é desfeita quando o processo termina, como for. `SetDisplayConfig` ace
 nela depois que o programa acaba. Para voltar, o Tutio pede a taxa gravada: se a pessoa a mudou durante o filme, vale a nova.
 
 **O mpv precisa ser avisado.** Ele calcula a hora de cada quadro pela taxa da tela, e só a lê de novo quando a janela dele
-abre, muda de tela ou recebe o aviso do Windows (`WM_DISPLAYCHANGE`). Essa janela fica dentro da do Tutio. A documentação
-da Microsoft diz que as de dentro também recebem o aviso; como isso não foi medido aqui, o Tutio o repassa
-(`tell_mpv`), e receber duas vezes não muda nada. Fixar a taxa no mpv (`display-fps-override`) não serve: desfeito, ele
-voltaria à que leu ao abrir a janela, que pode ser a do filme anterior.
+abre, muda de tela ou recebe o aviso do Windows (`WM_DISPLAYCHANGE`). Essa janela fica dentro da do Tutio, e o aviso não
+chega a ela, embora a documentação da Microsoft diga que chega: o Tutio o repassa (`tell_mpv`). Fixar a taxa no mpv
+(`display-fps-override`) não serve: desfeito, ele voltaria à que leu ao abrir a janela, que pode ser a do filme anterior.
 
 No navegador uma página não muda a taxa da tela. No Android nada muda: o app está em pausa.
 
@@ -87,17 +86,19 @@ ninguém vê e confere que ele lê a tela de novo ao ser avisado.
 | Sair da tela cheia e voltar | A taxa voltou a 60 Hz uns 4 s depois, e a 23,976 de novo na volta |
 | Sair do player | 60 Hz uns 4 s depois |
 | Abrir um vídeo de 30 | Nada mudou |
+| Sair da tela cheia com o próximo vídeo ainda abrindo | 60 Hz uns 4 s depois, antes de ele abrir |
+| Parar um filme de 23,976 e abrir logo um de 30 | A tela voltou a 60 Hz, e o mpv, que abriu lendo 23,976, passou a contar 60 |
 | Encerrar o Tutio à força no meio do filme | 60 Hz em 0,9 s, pelo Windows |
 | Pedir a troca com outro desktop à frente | O Windows recusou, sem gravar nada, e o filme seguiu |
 
 **O movimento:** em 20 s seguidos nenhum quadro se perdeu, fora um na troca. O mpv, posto para medir os redesenhos da tela,
 achou 23,97597 por segundo, com 7 milionésimos de segundo de variação: a taxa do filme, com folga.
 
+**O que foi medido com o aviso ao mpv:** a abertura em 23,976, a saída e a volta da tela cheia e as duas linhas com o próximo
+vídeo. A cada troca o mpv leu a tela uma vez só, a do aviso do Tutio. O resto é de quando a taxa era fixada no mpv.
+
 Para repetir só a troca: `TUTIO_RATE_SCREEN="<nome da tela>" cargo test -p tutio-desktop
 a_screen_goes_to_a_films_rate_and_back -- --ignored --nocapture` (a tela escurece duas vezes).
-
-**Essas medições são de quando a taxa era fixada no mpv.** O aviso que a substituiu foi conferido no libmpv do app, mas não
-com uma troca de verdade.
 
 **Só com testes:** a taxa e o HDR trocados juntos, porque nenhuma tela à mão ganha com HDR, e a passagem de um filme para outro
 de taxa diferente. **Não testado:** placas AMD e Intel, TVs e notebooks com taxa dinâmica.

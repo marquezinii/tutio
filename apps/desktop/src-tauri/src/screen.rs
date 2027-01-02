@@ -79,8 +79,8 @@ pub fn set_rate(path: &str, rate: Option<u32>) -> bool {
 }
 
 /// Has the mpv inside `window` read its screen's rate again: it times each frame by that, and only
-/// reads it when its window opens, goes to another screen or is told of a change. Windows may not
-/// tell a window inside another.
+/// reads it when its window opens, goes to another screen or is told of a change. Windows doesn't
+/// tell a window inside another, whatever its documentation says (measured, 2027-01-01).
 pub fn tell_mpv(window: Option<i64>) {
     #[cfg(windows)]
     let _ = window.map(|w| system::tell_mpv(w as isize));
