@@ -1031,6 +1031,7 @@
       <dt>S</dt><dd>{t("player.skipShortcutDo")}</dd>
       <dt>Shift + N</dt><dd>{t("shortcut.nextDo")}</dd>
       <dt>{inWeb ? "" : "F11 · "}{t("shortcut.full")}</dt><dd>{t("shortcut.fullDo")}</dd>
+      <dt>I</dt><dd>{t("diag.title")}</dd>
       <dt>Esc</dt><dd>{t("shortcut.escDo")}</dd>
       <dt>/ · Ctrl + K</dt><dd>{t("shortcut.searchDo")}</dd>
       <!-- The Windows app's own; a browser has its keys for it. -->

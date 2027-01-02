@@ -12,7 +12,7 @@ import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { forgetViewerStorage, inTab } from "./pageStorage";
 import { checkProgram, enterNewVersion, holdProgram, keepProgram, programStatus, watchInstall } from "./pwa.svelte";
 import { emitWeb } from "./webEvents";
-import { hdrScreen, measureCaps, playerWorker, webCommand, webPlay, webPreload, webSet, webStop } from "./webPlayer";
+import { hdrScreen, measureCaps, playerWorker, webCommand, webPlay, webPreload, webSet, webStats, webStop } from "./webPlayer";
 
 export { webListen } from "./webEvents";
 
@@ -73,6 +73,7 @@ const LOCAL: Local = {
   player_command: ({ args }) => webCommand(args),
   player_set: ({ name, value }) => webSet(name, value),
   player_stop: () => webStop(),
+  player_stats: () => webStats(),
   // Whether it may is the core's rule.
   preload: ({ stream, beside }) => webPreload(stream, () => askWorker("web_opens_ahead", { stream, beside })),
 };

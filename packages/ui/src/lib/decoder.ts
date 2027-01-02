@@ -12,6 +12,7 @@ export interface Decoded {
 }
 
 const CODECS: Record<string, string> = { h264: "H.264", hevc: "HEVC", mpeg2video: "MPEG-2", mpeg4: "MPEG-4" };
+export const codecName = (codec: string) => CODECS[codec] ?? codec.toUpperCase();
 const SIZES: Record<string, string> = { "2160": "4K" };
 
 /** One line for each kind of film, the heaviest first. Left out: what can't be read, and another way than the
@@ -31,7 +32,7 @@ export function decodedHere(saved: string | null): Decoded[] {
     .map(({ parts: [codec, lines, fps], how }) => {
       const who = how!.cpu || how!.left ? "processor" : "card";
       return {
-        film: [CODECS[codec] ?? codec.toUpperCase(), SIZES[lines] ?? `${lines}p`, fps === "60" ? "60 fps" : ""].filter(Boolean).join(" "),
+        film: [codecName(codec), SIZES[lines] ?? `${lines}p`, fps === "60" ? "60 fps" : ""].filter(Boolean).join(" "),
         way: how!.fits === false ? "heavy" : how!.light ? `${who}Light` : who,
       };
     });

@@ -976,6 +976,19 @@ test.describe("on a phone", () => {
     await expect(bar(page)).not.toHaveClass(shown, { timeout: 5000 });
   });
 
+  test("the technical panel leaves the film's controls in sight, and its own buttons take a finger", async ({ page, context }) => {
+    await webVersion(context, { "a.wav": {} });
+    await open(page);
+    await page.getByRole("button", { name: "Speed", exact: true }).tap();
+    await page.getByRole("menuitemcheckbox", { name: "Playback diagnostics" }).tap();
+    const panel = page.getByRole("region", { name: "Playback diagnostics" });
+    await expect(panel).toContainText("Loaded ahead");
+    await pause(page).tap();
+    await page.getByRole("button", { name: "Play", exact: true }).tap();
+    await panel.getByRole("button", { name: "Close" }).tap();
+    await expect(panel).toBeHidden();
+  });
+
   test("and after a menu", async ({ page, context }) => {
     await webVersion(context, { "a.wav": {} });
     await open(page);

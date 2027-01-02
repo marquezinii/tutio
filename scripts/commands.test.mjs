@@ -38,6 +38,15 @@ for (const [app, commands] of Object.entries(apps)) {
   });
 }
 
+// An app's own handler is only asked for the names beside it (`Platform::commands`).
+for (const app of Object.keys(apps)) {
+  test(`${app}_names_each_command_of_its_own`, () => {
+    const file = `apps/${app}/src-tauri/src/lib.rs`;
+    const names = [.../commands: &\[([^\]]*)\]/.exec(read(file))[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(names.sort(), handlers(file).sort());
+  });
+}
+
 test("every_command_the_interface_calls_is_registered", () => {
   const map = read("packages/ui/src/lib/commands.ts");
   const called = [...map.matchAll(/^ {2}([a-z_]+): true,$/gm)].map((m) => m[1]);

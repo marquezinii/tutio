@@ -2,6 +2,7 @@
 // screen and its controls can be reviewed and tested in a plain browser. It "plays" a silent
 // 42-minute title: the clock runs, pause/seek/volume/tracks answer like the real engine, by the
 // same "player" events. Never bundled in production builds (only `mock.ts` imports it).
+import type { PlayerStat } from "./commands";
 import type { FilmHdr } from "./hdr";
 import type { BufferAsk } from "./player/buffer";
 import type { Chapter, PlaybackInfo, PlayerEvent, SkipSegment, Stream } from "./types";
@@ -198,6 +199,36 @@ const controls = {
 };
 export type MockControls = typeof controls;
 (globalThis as { tutioMock?: unknown }).tutioMock = controls;
+
+/** The technical panel's numbers: a few of what mpv says, one of them on the move. */
+export const mockStats = (): PlayerStat[] =>
+  Object.entries({
+    "mpv-version": "mpv v0.42.0",
+    "file-format": "mkv",
+    "current-tracks/video/codec": "hevc",
+    "current-tracks/video/codec-profile": "Main 10",
+    "video-params/w": "3840",
+    "video-params/h": "2160",
+    "video-params/primaries": "bt.2020",
+    "video-params/gamma": "pq",
+    "video-params/hw-pixelformat": "p010",
+    "video-target-params/primaries": "bt.709",
+    "video-target-params/gamma": "srgb",
+    "container-fps": "23.976025",
+    "video-bitrate": "24312000",
+    "hwdec-current": "d3d11va",
+    "display-fps": "60",
+    "frame-drop-count": "0",
+    "current-tracks/audio/codec": "eac3",
+    "audio-params/hr-channels": "5.1(side)",
+    "audio-params/samplerate": "48000",
+    "audio-bitrate": "640000",
+    "audio-out-params/hr-channels": "stereo",
+    "audio-out-params/samplerate": "48000",
+    avsync: "0.0004",
+    "cache-speed": String(4e6 + 2e6 * Math.sin(state.time)),
+    "demuxer-cache-duration": String((loadedTo ?? state.time + 240) - state.time),
+  }).map(([name, value]) => ({ name, value }));
 
 export const mockTorrent = (told: (typeof torrent)[number]) => void torrent.push(told);
 

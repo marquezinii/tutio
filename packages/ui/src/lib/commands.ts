@@ -187,6 +187,12 @@ export interface LiveStats {
   done: boolean;
 }
 
+/** One thing the player says of the film, by mpv's name for it (apps/desktop/src-tauri/src/stats.rs). */
+export interface PlayerStat {
+  name: string;
+  value: string;
+}
+
 export type Commands = {
   addons_list: Cmd<None, Addon[]>;
   addon_install: Cmd<{ url: string }, Addon>;
@@ -284,6 +290,8 @@ export type Commands = {
   player_command: Cmd<{ args: string[] }, void>;
   player_set: Cmd<{ name: string; value: string }, void>;
   player_stop: Cmd<None, void>;
+  /** Not on Android. */
+  player_stats: Cmd<None, PlayerStat[]>;
   preload: Cmd<{ stream: Stream | null; videoId: string; beside: Stream | null }, boolean>;
   /** `null`: no torrent plays, or it isn't live yet (before its metadata arrives). */
   torrent_stats: Cmd<None, LiveStats | null>;
@@ -436,6 +444,7 @@ const names: { [K in CommandName]: true } = {
   player_command: true,
   player_set: true,
   player_stop: true,
+  player_stats: true,
   preload: true,
   torrent_stats: true,
   torrent_rest: true,

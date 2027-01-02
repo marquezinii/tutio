@@ -7,7 +7,7 @@ import type { ArgsOf, CommandName, RetOf } from "./commands";
 import { FINISHED, seriesEpisodes, upcoming } from "./episodes";
 import { mockForYou } from "./mockForYou";
 import { mockSaga } from "./mockSaga";
-import { mockAnswers, mockAsked, mockCommand, mockHeights, mockLetGo, mockListen as playerListen, mockPlay, mockPreload, mockReported, mockSet, mockSkipSegments, mockTorrent } from "./mockPlayer";
+import { mockAnswers, mockAsked, mockCommand, mockHeights, mockLetGo, mockListen as playerListen, mockPlay, mockPreload, mockReported, mockSet, mockSkipSegments, mockStats, mockTorrent } from "./mockPlayer";
 import type {
   Addon,
   AddonHealth,
@@ -735,6 +735,7 @@ const handlers: Handlers = {
   player_command: ({ args }) => mockCommand(args),
   player_set: ({ name, value }) => mockSet(name, value),
   player_stop: () => mockLetGo(),
+  player_stats: () => mockStats(),
   preload: ({ stream, videoId }) => mockPreload(stream, videoId),
   torrent_stats: () => null,
   torrent_rest: () => mockTorrent("rest"),

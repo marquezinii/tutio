@@ -78,6 +78,7 @@
     "allow-player-prefs-get",
     "allow-player-prefs-set",
     "allow-player-set",
+    "allow-player-stats",
     "allow-player-stop",
     "allow-preload",
     "allow-profile-create",

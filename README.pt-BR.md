@@ -90,7 +90,7 @@ menos de um segundo. No celular, um app de 25 MB; a meta é 150 MB de memória n
 | **Sincronização (opcional, grátis)** | Perfis, biblioteca, progresso, marcas de visto e addons entre aparelhos. Privada, por diferenças, funciona offline primeiro. A primeira tela oferece *Entrar*, *Criar conta* ou *Continuar sem conta* |
 | **Addons da família** | Os addons são da conta; uma trava na página da conta (tutio.online/conta) os deixa com o perfil principal |
 | **Importar** | Um clique a partir do **Nuvio** (lê os dados locais, sem login) e do **Stremio** (addons e biblioteca da conta) |
-| **Player** | mpv por dentro: todos os codecs, 4K/HDR com decodificação por hardware, faixas de áudio e legenda, modos de som (vozes mais claras, volume equilibrado, noite), o elenco durante o filme, próximo episódio sozinho, atalhos de teclado |
+| **Player** | mpv por dentro: todos os codecs, 4K/HDR com decodificação por hardware, faixas de áudio e legenda, modos de som (vozes mais claras, volume equilibrado, noite), o elenco durante o filme, próximo episódio sozinho, atalhos de teclado, um painel técnico (I) |
 | **Ajustes** | Idioma, tamanho, cor, estilo e posição da legenda com prévia ao vivo; volume inicial, tempo do pulo, tela cheia; filtros de fonte (tamanho máximo, torrents, palavras a evitar, sem gravações de cinema); tamanho das capas e animações |
 | **Torrents** | Motor embutido no próprio app, com avanço e retrocesso; o vídeo só é servido ao seu PC. Como em qualquer app de torrent, assistir também compartilha partes dele com outras pessoas (no máximo 2 Mbit/s) |
 | **Idiomas** | English, Português (Brasil), Español, Français, Deutsch; segue o idioma do sistema |
@@ -137,6 +137,10 @@ movimentos lentos de câmera ficam sem trancos. Fica desligado até você ligar 
 O **Audio Normalizer** acaba com o sobe e desce do volume. No modo de som *Volume equilibrado*, as cenas de
 ação descem e os sussurros sobem, para perto de uma conversa normal. Nada distorce, e a ação continua sendo a
 parte mais alta. No navegador, funciona com as fontes que deixam a página mexer no som delas.
+
+O **Playback Diagnostics** é para quando o filme trava e você quer saber por quê. Aperte I no player: codec,
+tamanho, quem decodifica, quadros perdidos, conexão e quanto está carregado à frente, segundo a segundo. Um
+botão copia tudo para um relato de problema, sem o endereço da sua fonte.
 
 O **Source Health Engine** mostra de quem é a culpa. A página Addons diz como cada addon de fontes foi nos
 últimos 30 dias: quantas vezes e em quanto tempo respondeu, o que deu errado e como as fontes dele

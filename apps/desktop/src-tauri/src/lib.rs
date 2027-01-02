@@ -14,6 +14,7 @@ mod pace;
 mod place;
 mod player;
 mod screen;
+mod stats;
 mod updater;
 
 use tauri::{Window, WindowEvent};
@@ -41,6 +42,7 @@ pub fn run() {
                 "discord_available",
                 "discord_presence",
                 "media_controls",
+                "player_stats",
                 "addon_links_on",
                 "addon_links_set",
                 "addon_link_take",
@@ -49,6 +51,7 @@ pub fn run() {
                 discord::discord_available,
                 discord::discord_presence,
                 media::media_controls,
+                stats::player_stats,
                 links::addon_links_on,
                 links::addon_links_set,
                 links::addon_link_take

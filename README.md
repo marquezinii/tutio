@@ -91,7 +91,7 @@ second. On phones, a 25 MB app; the target is 150 MB of memory on the home scree
 | **Family add-ons** | Add-ons belong to the account; a lock on your account's page (tutio.online/account) leaves them to the main profile |
 | **Connected services** | Per profile and optional: scrobble what you watch to [SIMKL](https://simkl.com) and bring in your history from it; [Trakt](https://trakt.tv) follows once it approves Tutio's app (see [Connected services](#connected-services)) |
 | **Import** | One click from **Nuvio** (reads its local data, no login) and **Stremio** (account add-ons and library) |
-| **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, sound modes (clearer voices, even volume, night), the cast during the film, next episode by itself, keyboard shortcuts |
+| **Player** | mpv inside: every codec, 4K/HDR with hardware decoding, audio and subtitle tracks, sound modes (clearer voices, even volume, night), the cast during the film, next episode by itself, keyboard shortcuts, a technical panel (I) |
 | **Settings** | Subtitle language, size, color, style and position with a live preview; starting volume, skip length, full screen; source filters (max file size, torrents, words to avoid, no cinema recordings); poster size and motion |
 | **Torrents** | Built-in, in-process engine with seeking; its stream is served to your PC only. As with any torrent app, watching one also shares parts of it with other people (at most 2 Mbit/s) |
 | **Languages** | English, Português (Brasil), Español, Français, Deutsch; follows your system |
@@ -137,6 +137,10 @@ camera moves don't jerk. Off until you turn it on in Settings (Windows).
 **Audio Normalizer** ends the reaching for the volume. With the *Even volume* sound mode, action scenes come
 down and whispers come up, closer to a normal conversation. Nothing distorts, and the action is still the
 loudest part. In the browser it works with the sources that let the page handle their sound.
+
+**Playback Diagnostics** is for when a film stutters and you want to know why. Press I in the player: codec,
+size, who decodes it, dropped frames, connection and how much is loaded ahead, second by second. One button
+copies it all for a bug report, without your source's address.
 
 **Source Health Engine** tells you whose fault it is. The Add-ons page says how each source add-on has been
 doing over the last 30 days: how often and how fast it answered, what went wrong and how its sources

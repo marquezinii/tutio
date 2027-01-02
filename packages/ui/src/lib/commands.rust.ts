@@ -69,6 +69,7 @@ export type PlaceOut = "safe" | "unfinished" | "saved" | "different" | "more";
 export type PlayRequestIn = { stream: StreamIn; resumeAt?: number | null; kind?: string | null; videoId?: string | null };
 export type PlaybackInfoOut = { url: string; infoHash: string | null; fileName: string | null };
 export type PlayedIn = { secs: number; utcOffset: number };
+export type PlayerStatOut = { name: string; value: string };
 export type ProfileOut = { id: number; uid: string; name: string; color: string; avatar: string | null; position: number; locked: boolean; kids: boolean };
 export type ProfilesStateOut = { profiles: ProfileOut[]; active: number };
 export type ProgressIn = { videoId: string; metaId: string; metaType: string; name: string; poster?: string | null; background?: string | null; positionSecs: number; durationSecs: number; updatedAt?: number; stream?: string | null };
@@ -166,6 +167,7 @@ export type RustCommands = {
   player_prefs_get: { args: void; ret: unknown };
   player_prefs_set: { args: { changes: unknown }; ret: void };
   player_set: { args: { name: string; value: string }; ret: void };
+  player_stats: { args: void; ret: PlayerStatOut[] };
   player_stop: { args: void; ret: void };
   prefetch_sources: { args: { kind: string; id: string }; ret: number };
   preload: { args: { stream?: StreamIn | null; videoId: string; beside?: StreamIn | null }; ret: boolean };

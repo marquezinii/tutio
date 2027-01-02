@@ -361,6 +361,40 @@ test("a choice made from the keyboard gives the focus back to the button of its 
   await expect(page.getByRole("button", { name: "Audio & subtitles" })).toBeFocused();
 });
 
+test("the technical panel opens from the speed menu or with I, follows the film and stays for the next episode", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openHome(page, { episodes: true });
+  await page.locator('a.card[href="/detail/series/tt2005"]').first().click();
+  await page.getByRole("button", { name: /^Watch/ }).first().click();
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  await expect(pause).toBeVisible();
+  await page.getByRole("button", { name: "Speed", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Playback diagnostics" }).click();
+  const panel = page.getByRole("region", { name: "Playback diagnostics" });
+  await expect(panel).toContainText("HEVC Main 10 · 3840×2160 · 23.976 fps · 24.3 Mbps");
+  await expect(panel).toContainText("Graphics card (d3d11va)");
+  await expect(panel.locator("polyline")).toHaveCount(2);
+
+  await panel.getByRole("button", { name: "Copy as text" }).click();
+  await expect(page.getByText("Copied", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^Source: .+\r?\nVideo: HEVC Main 10 .+\r?\nColor: /);
+
+  // A click on its text is one on the film behind.
+  await panel.getByText("Dropped frames").click({ force: true });
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await page.keyboard.press("Space");
+
+  await page.keyboard.press("Shift+N");
+  await expect(page).toHaveURL(/\/player\?v=tt2005%3A1%3A2$/);
+  await expect(pause).toBeVisible();
+  await expect(panel).toContainText("HEVC");
+  await page.keyboard.press("i");
+  await expect(panel).toBeHidden();
+  await page.keyboard.press("i");
+  await panel.getByRole("button", { name: "Close" }).click();
+  await expect(panel).toBeHidden();
+});
+
 test("subtitles shift earlier or later from the menu and with Z / X, and the menu stays open", async ({ page }) => {
   await openHome(page);
   await page.locator('a.card[href*="/movie/"]').first().click();

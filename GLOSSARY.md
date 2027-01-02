@@ -291,6 +291,10 @@ One of the four sound modes, with Original, Clearer voices and Night.
 _Avoid_: normalize (the old switch, which now reads as Night), loudness levelling (between one film and
 another, which Tutio doesn't measure)
 
+**Playback Diagnostics** (diagnóstico da reprodução):
+The player's technical panel: what plays, who decodes it and how it arrives, as the player measures it now.
+_Avoid_: stats for nerds, debug info, Source health (that is how an add-on has been doing)
+
 **Source history** (histórico das fontes):
 What one **Device** has learned about how each **Add-on**'s **Sources** played there, fading
 with time; it shapes the next ranking. It never leaves the device.

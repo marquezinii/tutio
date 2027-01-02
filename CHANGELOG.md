@@ -26,6 +26,9 @@ numbers are stamped by CI when a release is published.
 - **Audio Normalizer: no more reaching for the volume.** *Even volume*, a new sound mode, brings action
   scenes down and whispers up, closer to a normal conversation. It is in Settings and in the player's audio
   menu; a film plays as it was mixed until you choose it.
+- **Playback Diagnostics: see why a film stutters.** Press I in the player, or open it from the speed menu:
+  codec, size, decoder, dropped frames, connection and how much is loaded ahead, second by second, ready to
+  copy into a bug report. Your source's address never appears in it.
 - **Closing Tutio while a film opens no longer crashes it.** That crash also kept a waiting update from
   being installed.
 - **See how your add-ons are doing.** On the Add-ons page, each one that gives sources says whether it is

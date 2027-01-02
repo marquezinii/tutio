@@ -13,6 +13,7 @@ type PlayerAction =
   | { kind: "skip" }
   | { kind: "nextEpisode" }
   | { kind: "fullscreen" }
+  | { kind: "diagnostics" }
   | { kind: "closeMenu" }
   | { kind: "closeCard" }
   | { kind: "back" };
@@ -95,6 +96,10 @@ export function playerKeyAction(e: KeyLike, ctx: KeyContext): PlayerAction | nul
     case "f":
     case "F":
       return { kind: "fullscreen" };
+    // The technical panel (PlaybackDiagnostics.svelte), as in mpv.
+    case "i":
+    case "I":
+      return { kind: "diagnostics" };
     case "F11":
       return ctx.f11 ? { kind: "fullscreen" } : null;
     case "Escape":

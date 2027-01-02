@@ -297,6 +297,20 @@ test("a playlist whose address doesn't say so plays", async ({ page, context }) 
   await expect.poll(() => position(page)).toBeGreaterThan(0.3);
 });
 
+test("the technical panel says what the browser knows of the film, and nothing it doesn't", async ({ page, context }) => {
+  const core = await webVersion(context, hls("film.m3u8"));
+  core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);
+  await saysOfHls(page, "");
+  await watch(page);
+  await expect(pause(page)).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press("i");
+  const panel = page.getByRole("region", { name: "Playback diagnostics" });
+  await expect(panel).toContainText("· hls");
+  await expect(panel).toContainText(/Connection\s*[\d.,]+ Mbps/);
+  await expect(panel).toContainText(/Loaded ahead\s*[\d.,]+ s/);
+  await expect(panel.getByText("Decoded by")).toHaveCount(0);
+});
+
 test("a playlist the browser says it plays, and doesn't, plays", async ({ page, context }) => {
   const core = await webVersion(context, hls("film.m3u8"));
   core.answers.auto_sources = ({ exclude }: { exclude: string[] }) => (exclude.length ? [] : [source("film.m3u8")]);

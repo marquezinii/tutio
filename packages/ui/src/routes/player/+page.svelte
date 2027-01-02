@@ -6,6 +6,8 @@
   // when they change: the next page starts from what the last one saw. So with Android's
   // picture-in-picture: the next episode may start in the small window.
   const engine = { volume: 100, muted: false, pip: false, pipAvailable: false };
+  // The technical panel stays open from one episode to the next, until Tutio closes.
+  let diagnosed = false;
   // How much of the film is kept loaded. What it learned of the connection goes on to the next title.
   const smartBuffer = new SmartBuffer(
     (ask) => void api.playerSet("buffer", JSON.stringify(ask)).catch(() => {}),
@@ -65,6 +67,7 @@
   import Icon from "#lib/components/Icon.svelte";
   import CastPanel from "#lib/components/CastPanel.svelte";
   import EpisodesPanel from "#lib/components/EpisodesPanel.svelte";
+  import PlaybackDiagnostics from "#lib/components/PlaybackDiagnostics.svelte";
   import PlayerPanel from "#lib/components/PlayerPanel.svelte";
   import Seekbar from "#lib/components/Seekbar.svelte";
   import TitleBar from "#lib/components/TitleBar.svelte";
@@ -227,6 +230,12 @@
   // only shape the sound of some sources and says so for each ("sound-available").
   const sound = $derived(soundMode(playerPrefs));
   let soundOffered = $state(!inWeb);
+  // The technical panel. Android's player has nothing to say for it.
+  let diagnosing = $state(diagnosed && !isAndroid);
+  const showDiagnostics = (on: boolean) => void (diagnosing = diagnosed = on && !isAndroid);
+  const soundNow = $derived(
+    [`${muted ? 0 : volume}%`, ...SOUND_MODES.filter(([mode]) => soundOffered && mode === sound).map(([, name]) => t(name))].join(" · "),
+  );
   // The film's HDR and what the screen makes of it (Windows, docs/smart-hdr.md), and the question
   // whether Tutio may turn HDR on, over the picture for a while.
   let hdr = $state.raw<FilmHdr | null>(null);
@@ -1971,6 +1980,9 @@
       case "fullscreen":
         toggleFullscreen();
         break;
+      case "diagnostics":
+        showDiagnostics(!diagnosing);
+        break;
       case "closeMenu":
         stepBack();
         break;
@@ -2269,6 +2281,9 @@
     <!-- Gesture surface under the controls: taps, double taps and vertical drags. -->
     <div class="gestures" onpointerdown={touchDown} onpointermove={touchMove} onpointerup={touchUp} onpointercancel={() => (drag = null)}></div>
   {/if}
+  {#if diagnosing}
+    <PlaybackDiagnostics source={[sourceLabel, peers].filter(Boolean).join(" · ")} sound={soundNow} say={flash} onclose={() => showDiagnostics(false)} />
+  {/if}
   {#if hint}<div class="hint" role="status"><Icon name={hint.icon} size={20} /><span>{hint.text}</span></div>{/if}
   <div class="ui" class:visible={barUp}>
     {#if !fullscreen && !touchPlayer}<TitleBar bare />{/if}
@@ -2479,6 +2494,13 @@
                     <span class="tick"><Icon name="check" size={16} /></span>{s === 1 ? t("player.speedNormal") : `${s}×`}
                   </button>
                 {/each}
+                {#if !isAndroid}
+                  <div class="sync" role="none">
+                    <button role="menuitemcheckbox" aria-checked={diagnosing} aria-keyshortcuts="I" onclick={() => (showDiagnostics(!diagnosing), closeMenu())}>
+                      <span class="tick"><Icon name="check" size={16} /></span>{t("diag.title")}
+                    </button>
+                  </div>
+                {/if}
               </div>
             {/if}
           </div>
@@ -3210,6 +3232,7 @@
   }
   .menu.narrow {
     min-width: 140px;
+    white-space: nowrap;
   }
   .tracks {
     display: grid;

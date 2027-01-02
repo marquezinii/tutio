@@ -342,6 +342,8 @@ export const api = {
       value: typeof value === "boolean" ? (value ? "yes" : "no") : String(value),
     }),
   playerStop: () => invoke("player_stop"),
+  /** What the technical panel shows of the film, now. */
+  playerStats: () => invoke("player_stats"),
   deviceInsets: () =>
     invoke("device_insets"),
   /** Desktop: whether this build can show "Watching" on Discord (an app ID is built in). */

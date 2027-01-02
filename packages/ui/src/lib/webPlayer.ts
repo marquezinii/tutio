@@ -9,6 +9,7 @@
 // through hls.js, loaded only then. The `<video>` carries no `crossorigin`: video hosts rarely
 // send CORS headers. Only a sound mode changes that, and only for a host that turned out to send
 // them (`Way`, webSound.ts).
+import type { PlayerStat } from "./commands";
 import type { BufferAsk } from "./player/buffer";
 import { FrameWatch, type Going, LOOK_MS, linesOf, PLENTY_SECS } from "./player/frames";
 import { soundMode } from "./player/sound";
@@ -844,6 +845,28 @@ function going(v: HTMLVideoElement): Going {
   if (!seen || !shownPicture || swapping || v.paused || v.seeking || v.ended || speed !== 1) return "off";
   if (!dry && !filling) return "runs";
   return driedAt - v.currentTime >= PLENTY_SECS ? "stuck" : "waits";
+}
+
+/** What a browser knows of the film for the technical panel, under mpv's names. Only hls.js knows more
+ * than the picture: of a file, no browser says the codec, the bit rate or how fast it comes. */
+export function webStats(): PlayerStat[] {
+  const v = video;
+  if (!v?.readyState) return [];
+  const level = hls?.levels[hls.currentLevel];
+  const known = {
+    "file-format": hls ? "hls" : undefined,
+    "current-tracks/video/codec": level?.videoCodec,
+    "current-tracks/audio/codec": level?.audioCodec,
+    "video-params/w": v.videoWidth || undefined,
+    "video-params/h": v.videoHeight || undefined,
+    "container-fps": level?.frameRate || undefined,
+    "video-bitrate": level?.bitrate || undefined,
+    "frame-drop-count": v.getVideoPlaybackQuality?.().droppedVideoFrames,
+    // What it takes the connection for: in bits, where mpv counts bytes.
+    "cache-speed": hls ? hls.bandwidthEstimate / 8 : undefined,
+    "demuxer-cache-duration": bufferedEnd(v) - v.currentTime,
+  };
+  return Object.entries(known).flatMap(([name, value]) => (value === undefined ? [] : [{ name, value: String(value) }]));
 }
 
 /** Plays; where the browser refuses sound before a click on this page, plays muted instead (the
