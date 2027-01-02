@@ -15,7 +15,7 @@ pub struct Screen {
     pub name: String,
     /// It takes HDR, however well it shows it.
     pub hdr: bool,
-    /// The system has it in HDR now.
+    /// The system has it in HDR, or will as soon as it can: the person's choice.
     pub on: bool,
     /// The brightest it gets; `None` when it doesn't say.
     pub nits: Option<f64>,

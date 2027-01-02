@@ -30,6 +30,10 @@ impl tutio_shell::Player for Mpv {
             })),
             // Nor this: how much of the film to keep loaded, in the page's words.
             "buffer" => self.1.set_buffer(serde_json::from_str(value)?)?,
+            "pause" => {
+                self.0.pause_is_theirs();
+                self.1.set_property(name, value)?
+            }
             _ => self.1.set_property(name, value)?,
         }
         Ok(())
@@ -41,6 +45,10 @@ impl tutio_shell::Player for Mpv {
             ["stop"] => {
                 self.0.tell(Word::Stopped);
                 self.1.stop()?
+            }
+            ["cycle", "pause"] => {
+                self.0.pause_is_theirs();
+                self.1.command(args)?
             }
             _ => self.1.command(args)?,
         }
@@ -58,6 +66,10 @@ impl tutio_shell::Player for Mpv {
 
     fn drop_next(&self) -> anyhow::Result<()> {
         Ok(self.1.drop_next()?)
+    }
+
+    fn let_go(&self) {
+        self.0.let_go();
     }
 
     fn get<'a>(&'a self, name: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {

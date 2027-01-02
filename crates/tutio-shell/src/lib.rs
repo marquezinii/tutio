@@ -405,6 +405,7 @@ pub async fn wind_down(app: &AppHandle) {
         state.player.lock().unwrap().clone()
     };
     if let Some(player) = player {
+        let again = player.clone();
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(3),
             tauri::async_runtime::spawn_blocking(move || {
@@ -412,6 +413,8 @@ pub async fn wind_down(app: &AppHandle) {
             }),
         )
         .await;
+        // Has a deadline of its own.
+        let _ = tauri::async_runtime::spawn_blocking(move || again.let_go()).await;
         state.closed_well();
     }
     stop_torrents(app).await;

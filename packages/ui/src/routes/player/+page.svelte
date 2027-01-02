@@ -1237,7 +1237,6 @@
             // What it costs (a dark moment, a setting of Windows) is for a grown-up to weigh.
             if (!hdr?.offer || askedHdr || isKids()) break;
             askedHdr = asksHdr = true;
-            setTimeout(() => (asksHdr = false), ASKS_HDR_MS);
             break;
           case "track-list": {
             tracks = Array.isArray(e.value) ? (e.value as Track[]) : [];
@@ -1562,7 +1561,13 @@
   const nextInCredits = $derived(
     credits && offerNext({ segments, time, duration, following, autoNext, dismissed: creditsChosen }) ? following : null,
   );
-  const hdrQuestion = $derived(asksHdr && mayOffer && !nextInCredits && !menu);
+  const hdrQuestion = $derived(asksHdr && !!hdr?.offer && mayOffer && !nextInCredits && !menu);
+  // Its time runs while it is on the picture, not behind a menu.
+  $effect(() => {
+    if (!hdrQuestion) return;
+    const goes = setTimeout(() => (asksHdr = false), ASKS_HDR_MS);
+    return () => clearTimeout(goes);
+  });
   // The controls are over the film, waiting for data too: what is offered sits above them.
   const barUp = $derived(showUi || status !== "playing" || !!upNext);
   const SKIP_LABEL = { intro: "player.skipIntro", recap: "player.skipRecap", credits: "player.skipCredits" } as const;

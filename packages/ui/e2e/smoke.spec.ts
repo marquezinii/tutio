@@ -774,6 +774,20 @@ test("unanswered, the question about HDR leaves the picture", async ({ page }) =
   await expect(question(page)).toHaveCount(0);
 });
 
+test("the question about HDR waits for its film, and goes with it", async ({ page }) => {
+  await playMock(page);
+  const told: Told = { format: "hdr10", shown: false, screen: TV, offer: true };
+  await filmHdr(page, told);
+  await expect(question(page)).toBeVisible();
+  // HDR was turned on by hand: nothing left to ask, and Esc leaves the player as ever.
+  await filmHdr(page, { ...told, shown: true, offer: false });
+  await expect(question(page)).toHaveCount(0);
+  await page.clock.runFor(21_000);
+  // It wasn't there to be read: the next film in HDR asks.
+  await filmHdr(page, told);
+  await expect(question(page)).toBeVisible();
+});
+
 test("a source that sends again keeps the film, however often it stopped", async ({ page }) => {
   await playMock(page);
   for (let i = 0; i < 4; i++) {

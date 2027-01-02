@@ -31,6 +31,17 @@ pub fn screens(app: &AppHandle) -> Vec<Screen> {
     all(app).into_iter().map(|found| found.screen).collect()
 }
 
+/// Whether the screen `path` is in HDR by now, and not only to be ([`Screen::on`]).
+pub fn in_hdr(path: &str) -> bool {
+    #[cfg(windows)]
+    return system::in_hdr(path);
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// Turns the HDR of the screen `path` on or off; whether Windows did. Takes about a second, with
 /// the screen dark.
 pub fn set_hdr(path: &str, on: bool) -> bool {
@@ -83,6 +94,7 @@ mod system {
         /// 0: SDR, 1: wide colour, 2: HDR.
         mode: i32,
     }
+    const IN_HDR: i32 = 2;
 
     /// `DISPLAYCONFIG_SET_HDR_STATE`.
     #[repr(C)]
@@ -190,9 +202,11 @@ mod system {
         (hdr, hdr && bit(1))
     }
 
+    /// The person's choice counts as on, in HDR by now or not (Windows may wait for the charger):
+    /// it is theirs, and there is nothing for Tutio to turn on.
     fn new_hdr(flags: u32, mode: i32) -> (bool, bool) {
         let bit = |n: u32| flags & (1 << n) != 0;
-        (bit(4) && !bit(3), mode == 2)
+        (bit(4) && !bit(3), bit(5) || mode == IN_HDR)
     }
 
     fn color_2(target: End) -> Option<Color2> {
@@ -287,9 +301,20 @@ mod system {
         found.into_iter().map(|(_, screen)| screen).collect()
     }
 
-    pub fn set_hdr(path: &str, on: bool) -> bool {
+    fn at(path: &str) -> Option<End> {
         let is = |target: &End| named(*target).is_some_and(|(_, p)| p == path);
-        let Some(target) = paths().into_iter().map(|(_, t)| t).find(is) else {
+        paths().into_iter().map(|(_, t)| t).find(is)
+    }
+
+    pub fn in_hdr(path: &str) -> bool {
+        at(path).is_some_and(|target| match color_2(target) {
+            Some(color) => color.mode == IN_HDR,
+            None => hdr(target).1,
+        })
+    }
+
+    pub fn set_hdr(path: &str, on: bool) -> bool {
+        let Some(target) = at(path) else {
             return false;
         };
         // SAFETY: each header says what follows it, and how long it is.
@@ -329,6 +354,8 @@ mod system {
             assert_eq!(new_hdr(0b0101_0001, 0), (true, false));
             assert_eq!(new_hdr(0b0100_0101, 0), (false, false));
             assert_eq!(new_hdr(0b0111_0011, 2), (true, true));
+            // Wanted, and not in HDR yet.
+            assert_eq!(new_hdr(0b0111_0001, 0), (true, true));
             assert_eq!(old_hdr(0b001), (true, false));
             assert_eq!(old_hdr(0b101), (false, false));
             assert_eq!(old_hdr(0b011), (true, true));
@@ -349,6 +376,43 @@ mod system {
                 assert!(f.screen.hdr || !f.screen.on);
             }
             assert!(!set_hdr("no such screen", true));
+        }
+
+        /// The switch itself, on a real screen: only on the one that is named, since it goes dark.
+        #[test]
+        #[ignore = "a screen goes dark: TUTIO_HDR_SCREEN=<its name>"]
+        fn a_screen_goes_to_hdr_and_back() {
+            use std::time::{Duration, Instant};
+            let Ok(name) = std::env::var("TUTIO_HDR_SCREEN") else {
+                return;
+            };
+            let found = || all(None).into_iter().find(|f| f.screen.name == name);
+            let before = found().expect("the screen named");
+            assert!(before.screen.hdr && !before.screen.on, "{before:?}");
+            // How long Windows takes to answer, and the screen to be as asked.
+            let turn = |on: bool| {
+                let asked = Instant::now();
+                let did = set_hdr(&before.path, on);
+                let answered = asked.elapsed();
+                let is =
+                    || in_hdr(&before.path) == on && found().is_some_and(|f| f.screen.on == on);
+                while !is() && asked.elapsed() < Duration::from_secs(5) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                println!(
+                    "on: {on}, answered: {did} in {answered:?}, seen: {} in {:?}",
+                    is(),
+                    asked.elapsed()
+                );
+                did && is()
+            };
+            let on = turn(true);
+            println!("{:?}", found());
+            std::thread::sleep(Duration::from_secs(6));
+            // Before any check: whatever happened, it goes back.
+            let off = turn(false);
+            println!("{:?}", found());
+            assert!(on && off);
         }
     }
 }

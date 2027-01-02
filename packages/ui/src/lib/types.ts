@@ -578,14 +578,12 @@ export type SettingKey =
   | "decoder"
   | "discord.presence";
 
-/** What the page may change in the player: the shell's `allowed_property` and `sound-mode`
- * (scripts/command-types.test.mjs checks they agree). */
 /** One of this computer's screens, by what it says of itself (`tutio_core::hdr::Screen`). */
 export interface ScreenInfo {
   /** Empty when it doesn't say. */
   name: string;
   hdr: boolean;
-  /** Windows has it in HDR now. */
+  /** Windows has it in HDR, or will as soon as it can. */
   on: boolean;
   /** The brightest it gets, when it says. */
   nits: number | null;
@@ -593,6 +591,8 @@ export interface ScreenInfo {
   gains: boolean;
 }
 
+/** What the page may change in the player: the shell's `allowed_property` and `sound-mode`
+ * (scripts/command-types.test.mjs checks they agree). */
 export type PlayerProperty =
   | "volume"
   | "pause"

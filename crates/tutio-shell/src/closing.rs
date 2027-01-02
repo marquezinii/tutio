@@ -229,7 +229,7 @@ async fn drop_player(app: &AppHandle) {
             state.player.lock().unwrap().take()
         };
         if let Some(player) = player {
-            let _ = player.command(&["stop"]);
+            crate::player::end(&*player);
             state.closed_well();
         }
     })

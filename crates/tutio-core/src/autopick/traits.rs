@@ -375,7 +375,7 @@ pub(super) fn read(s: &Stream, text: &str) -> Traits {
 /// layer under it.
 pub(super) fn hdr(text: &str) -> (bool, bool) {
     let any = |words: &[&str]| words.iter().any(|w| has_word(text, w));
-    let plain = any(&["hdr", "hdr10", "hdr10plus", "hlg"]);
+    let plain = any(&["hdr", "hdr10", "hdr10p", "hdr10plus", "hlg"]);
     let dolby_vision = any(&["dv", "dovi", "dolby vision", "dolbyvision"]);
     (plain || dolby_vision, dolby_vision && !plain)
 }
@@ -1328,6 +1328,7 @@ mod tests {
         assert_eq!(t("Movie 1080p").source, Release::Unknown);
         assert!(t("Movie 2160p DV").dolby_vision_only);
         assert!(!t("Movie 2160p DV HDR10").dolby_vision_only);
+        assert!(!t("Movie 2160p DV HDR10P").dolby_vision_only);
         assert!(!t("Movie 2160p DVDRip").dolby_vision_only);
         for hdr in [
             "4K HDR",

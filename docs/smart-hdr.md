@@ -60,10 +60,20 @@ Com um filme em HDR:
 "Ligar HDR" vale para todos os filmes, "Deixar desligado" encerra o assunto. Um perfil infantil não a vê. Em
 Ajustes → Vídeo e som há a mesma escolha, só quando alguma tela ganha com HDR, e uma linha para cada tela.
 
-**Ligar e desligar.** A tela escurece por um ou dois segundos, e o filme espera por ela (3 s no máximo). Fica ligada até
-a pessoa sair do player, e mais 3 s, para não piscar de um episódio para o outro, nem se um deles não for HDR. Ao fechar o Tutio, ela
-volta antes de o programa terminar. Se ele cair no meio, um arquivo (`hdr-on`, na pasta de dados) diz qual era a
-tela, e a próxima abertura desfaz.
+**Ligar e desligar.** A tela escurece por um ou dois segundos, e o filme espera por ela: até 3 s para o Windows pôr a tela em
+HDR, e mais 1 s para a imagem voltar. Se alguém pausar nesse meio-tempo, ele fica em pausa. A tela fica em HDR até
+a pessoa sair do player, e mais 3 s, para não piscar de um episódio para o outro, nem se um deles não for HDR.
+
+**Devolver a tela** é a promessa que não pode falhar:
+
+- Ao fechar o Tutio, ela volta antes de o programa terminar, mesmo no começo do filme, com as legendas ainda chegando.
+- Um arquivo (`hdr-on`, na pasta de dados) lista as telas que o Tutio ligou e ainda não devolveu. Se ele cair no meio, a
+  próxima abertura desfaz.
+- Uma tela desligada no botão ou tirada da tomada continua na lista, e volta ao que era quando aparecer de novo: no filme
+  seguinte, ao fechar ou na próxima abertura.
+- Se a pessoa desligar o HDR pelo Windows com o filme passando, fica desligado até o próximo filme. Se ela o ligar, passa a
+  ser dela.
+- Se o Windows recusar o pedido, o Tutio também o desfaz, porque ele guarda a escolha mesmo assim (veja abaixo).
 
 **O selo**, na barra do player, ao lado da fonte, diz o formato. Aceso, a tela está em HDR; apagado, a imagem foi
 adaptada, e o motivo aparece com o mouse em cima ou com um toque.
@@ -108,9 +118,21 @@ telas:
 | Monitor 4K que aceita HDR | 248 nits | pouco brilho: adapta e não pergunta |
 | Monitor 1080p | "cor avançada", 270 nits | sem HDR; os 270 são inventados |
 
-**Só com testes, nunca numa tela de verdade:** ligar e desligar o HDR do Windows, a espera enquanto a tela escurece e a
-volta depois de uma queda. Nenhuma das duas telas ganha com HDR, então o app não chega a fazer isso ali. Os vídeos
-em Dolby Vision tinham só a marca do arquivo, sem os dados de cena: a cor deles não foi conferida.
+**Ligar e desligar de verdade**, uma vez, no monitor 4K, com um filme em HDR10 tocando no app: o Windows liga em 0,34 s, e
+0,45 s depois o filme já sai em HDR e o selo muda sozinho; desliga em 0,37 s, e tudo fica como era. O quanto a tela
+em si demora a voltar depende dela. Para repetir: `TUTIO_HDR_SCREEN="<nome da tela>" cargo test -p tutio-desktop
+a_screen_goes_to_hdr_and_back -- --ignored --nocapture` (a tela escurece duas vezes).
+
+Numa tentativa anterior o pedido saiu de um desktop que não estava à frente: a tela não mudou, mas o Windows guardou a
+escolha de ligar. A documentação dele prevê a recusa nesse caso (o número do erro não foi anotado), e com o computador
+bloqueado deve ser igual.
+
+**Fechar no começo do filme**, duas vezes, com a tela anotada como ligada pelo Tutio e o filme nos 2 s: a ordem de devolver sai
+0,15 s depois do clique, e o programa termina aos 6,2 s (versão de desenvolvimento).
+
+**Só com testes:** a volta depois de uma queda, e o caminho inteiro com a permissão dada (esperar, ligar,
+seguir), porque nenhuma das duas telas ganha com HDR. Os vídeos em Dolby Vision tinham só a marca do arquivo, sem os dados de
+cena: a cor deles não foi conferida.
 
 ## Limites
 
@@ -118,4 +140,6 @@ em Dolby Vision tinham só a marca do arquivo, sem os dados de cena: a cor deles
   aceita.
 - **Mudar a janela de tela no meio do filme** não liga nem desliga nada: a tela é olhada quando o filme abre.
 - **Dolby Vision sem HDR10 por baixo** continua valendo um pouco menos no automático, também no Windows.
+- **Desligar o computador ou sair da conta do Windows com um filme em HDR** pode não dar tempo de devolver a tela. Ela volta
+  quando o Tutio abrir de novo.
 - **Duas telas espelhadas** contam como a primeira que o Windows listar.
